@@ -144,12 +144,22 @@
     }
     return { n: n + 1, lab: lab, area: area };
   }
-  function candidates(g) {
+  function candidates(g, robust) {
     var w = g.w, h = g.h, bg = round8(blur(g, 15, 45)), d = new Img(w, h), i;
     for (i = 0; i < w * h; i++) { var v = bg.d[i] - g.d[i]; d.d[i] = v < 0 ? 0 : v; }
     d = round8(blur(d, 0.8, 1));
-    var th = otsu(d.d), b = new Uint8Array(w * h);
-    for (i = 0; i < w * h; i++) b[i] = d.d[i] > th ? 1 : 0;
+    var b = new Uint8Array(w * h);
+    if (!robust) { var th = otsu(d.d); for (i = 0; i < w * h; i++) b[i] = d.d[i] > th ? 1 : 0; }
+    else {
+      // Фото живої бджоли: темне тіло «з'їдає» поріг Оцу, і тонкі бліді жилки зникають.
+      // Поріг рахуємо лише по світлих ділянках (фон світліший за 40-й перцентиль): медіана + 4·σ (за MAD).
+      var bgs = Array.prototype.slice.call(bg.d).sort(function (x, y) { return x - y; }), bgt = bgs[Math.floor(0.4 * bgs.length)], dv = [];
+      for (i = 0; i < w * h; i++) if (bg.d[i] > bgt) dv.push(d.d[i]);
+      dv.sort(function (x, y) { return x - y; });
+      var med = dv[dv.length >> 1], ad = dv.map(function (x) { return Math.abs(x - med); }).sort(function (x, y) { return x - y; });
+      var thr = med + 4 * 1.4826 * Math.max(ad[ad.length >> 1], 0.5);
+      for (i = 0; i < w * h; i++) b[i] = d.d[i] > thr && bg.d[i] > bgt ? 1 : 0;
+    }
     b = morph(morph(b, w, h, true), w, h, false);
     var sk0 = thin(b, w, h), cc = components(b, w, h), sl = new Int32Array(cc.n), keep = new Uint8Array(cc.n), any = false, k;
     for (i = 0; i < w * h; i++) if (sk0[i]) sl[cc.lab[i]]++;
@@ -313,8 +323,8 @@
   }
   // Два старти: (1) вільний пошук у канонічній рамці, (2) положення, яке вже дала гіпотеза (точки = еталонне розміщення).
   // Беремо той, де шаблони точок збігаються краще (середнє NCC). Старт (2) рятує крила, де вільний пошук «з'їжджає».
-  function predictCanonical(g) {
-    var w = g.w, h = g.h, C = candidates(g), base = MODEL.mean.map(function (p) { return [p[0] * w, p[1] * w]; });
+  function predictCanonical(g, robust) {
+    var w = g.w, h = g.h, C = candidates(g, robust), base = MODEL.mean.map(function (p) { return [p[0] * w, p[1] * w]; });
     var starts = [];
     if (C.length >= 5) {
       var r = hypSearch(C, distT(C, w, h), w, h, base, { smin: 0.45, smax: 1.6, maxAng: 25 * Math.PI / 180 });
@@ -419,6 +429,7 @@
     if (Cs.length > CAP) { var st = Cs.length / CAP, cc = []; for (var i = 0; i < CAP; i++) cc.push(Cs[Math.floor(i * st)]); Cs = cc; }
     var DT = distT(Cs, w, h), n = Cs.length, anch = MODEL.anchors, Lb = Math.max(box[2] - box[0], box[3] - box[1]), all = [];
     var px = new Float64Array(19), py = new Float64Array(19);
+    var SPAN = Math.hypot(base[18][0] - base[16][0], base[18][1] - base[16][1]), MINLEN = 0.1 * Math.max(w, h);
     for (var ai = 0; ai < anch.length; ai++) for (var aj = ai + 1; aj < anch.length; aj++) {
       var a0 = anch[ai], a1 = anch[aj], tx = base[a1][0] - base[a0][0], ty = base[a1][1] - base[a0][1], tt = tx * tx + ty * ty;
       if (Math.sqrt(tt) <= 80) continue;
@@ -427,6 +438,7 @@
         if (a === c) continue;
         var dx = Cs[c][0] - Cs[a][0], dy = Cs[c][1] - Cs[a][1], qr = (dx * tx + dy * ty) / tt, qi = (dy * tx - dx * ty) / tt;
         var sr = Math.sqrt(qr * qr + qi * qi) * CANW / Lb; if (sr <= 0.45 || sr >= 1.4) continue;
+        if (Math.sqrt(qr * qr + qi * qi) * SPAN < MINLEN) continue; // замале «крило» (волоски, шум): точки не виміряти
         var sc = 0, out = false;
         for (var k = 0; k < 19; k++) {
           var bx = base[k][0] - base[a0][0], by = base[k][1] - base[a0][1], X = qr * bx - qi * by + Cs[a][0], Y = qi * bx + qr * by + Cs[a][1];
@@ -470,52 +482,63 @@
       var pyr = pyramid(g0), K = opts.maxWings || 3, base = MODEL.mean.map(function (p) { return [p[0] * CANW, p[1] * CANW]; });
       var maxY = 0; MODEL.mean.forEach(function (p) { if (p[1] > maxY) maxY = p[1]; });
       var tgt = base.map(function (p) { return [p[0] + 80, p[1] + 80]; }), wings = [];
-      var hyps = [], jobs = [];
       var prog = function (stage, fr) { if (typeof opts.onProgress === 'function') { try { opts.onProgress(stage, Math.max(0, Math.min(1, fr))); } catch (e) { /* колбек не має ламати розрахунок */ } } };
-      prog('search', 0);
-      [false, true].forEach(function (flip) {
-        var gi = flip ? flipX(g) : g, CA = candidates(gi), CB = candidatesBH(gi), C = mergeC(CA, CB);
-        prog('search', flip ? 0.2 : 0.1);
-        if (C.length < 6) return;
-        proposals(CA.mask, CB.mask, gi.w, gi.h).forEach(function (box) { jobs.push({ flip: flip, gi: gi, C: C, box: box }); });
-      });
-      jobs.forEach(function (jb, i) {
-        boxSearch(jb.C, jb.gi.w, jb.gi.h, jb.box, base, 2).forEach(function (hy) { hy.flip = jb.flip; hyps.push(hy); });
-        prog('search', 0.2 + 0.8 * (i + 1) / jobs.length);
-      });
-      prog('search', 1);
-      hyps.sort(function (u, v) { return u.s - v.s; });
-      var hsel = hyps.slice(0, opts.maxCandidates || 8);
-      prog('landmarks', 0);
-      hsel.forEach(function (hy, hi) {
-        var flip = hy.flip;
-        {
-          // точки гіпотези в координатах оригіналу (дзеркального, якщо flip)
-          var Po = hy.P.map(function (p) { return [(p[0] + 0.5) / fs - 0.5, (p[1] + 0.5) / fs - 0.5]; });
-          var n = 19, ma = [0, 0], mb = [0, 0], q; for (q = 0; q < n; q++) { ma[0] += Po[q][0] / n; ma[1] += Po[q][1] / n; mb[0] += tgt[q][0] / n; mb[1] += tgt[q][1] / n; }
-          var s1 = 0, s2 = 0, nn = 0; for (q = 0; q < n; q++) { var ax = Po[q][0] - ma[0], ay = Po[q][1] - ma[1], bx = tgt[q][0] - mb[0], by = tgt[q][1] - mb[1]; s1 += ax * bx + ay * by; s2 += ax * by - ay * bx; nn += ax * ax + ay * ay; }
-          var c = s1 / nn, s = s2 / nn, scale = Math.hypot(c, s);
-          // рівень піраміди: беремо найдрібніший, де збільшення ще >= 0.6 (без ступінчастості)
-          var lvl = 0; while (lvl + 1 < pyr.length && scale * (g0.w / pyr[lvl + 1].w) >= 0.6) lvl++;
-          var src = pyr[lvl], k0 = g0.w / src.w; // координати рівня = оригінал / k0
-          var cl = c * k0, sl = s * k0, mal = [(ma[0] + 0.5) / k0 - 0.5, (ma[1] + 0.5) / k0 - 0.5];
-          if (flip) src = flipX(src);
-          var A = [cl, -sl, mb[0] - cl * mal[0] + sl * mal[1], sl, cl, mb[1] - sl * mal[0] - cl * mal[1]];
-          var wp = warpSim(src, A, CANW + 160, Math.floor(maxY * CANW + 160));
-          var res = predictCanonical(wp.img), iv = wp.inv, ncs = res.ncc.slice().sort(function (a, b) { return a - b; });
-          var vs = veinScore(res.f, res.pts), nccm = res.ncc.reduce(function (a, b) { return a + b; }, 0) / 19;
-          var pts = res.pts.map(function (p) {
-            var x = iv[0] * p[0] + iv[1] * p[1] + iv[2], y = iv[3] * p[0] + iv[4] * p[1] + iv[5];
-            if (flip) x = src.w - 1 - x;
-            return [(x + 0.5) * k0 - 0.5, (y + 0.5) * k0 - 0.5];
-          });
-          var valid = ncs[1] >= VALID.ncc2 && nccm >= VALID.nccm && vs.min >= VALID.veinMin && res.sd <= VALID.sd;
-          wings.push({ landmarks: pts, valid: valid, reliable: valid && res.reliable, mirrored: flip,
-            ncc2: ncs[1], nccMean: nccm, veinMean: vs.mean, veinMin: vs.min, shapeDist: res.sd, upscale: scale,
-            wingLengthPx: Math.hypot(pts[18][0] - pts[16][0], pts[18][1] - pts[16][1]), rotationDeg: Math.atan2(s, c) * 180 / Math.PI });
-        }
-        prog('landmarks', (hi + 1) / hsel.length);
-      });
+      function runPass(robust) {
+        var hyps = [], jobs = [];
+        prog('search', 0);
+        [false, true].forEach(function (flip) {
+          var gi = flip ? flipX(g) : g, CA = candidates(gi), CB = candidatesBH(gi), C = mergeC(CA, CB);
+          if (robust) { // другий прохід: додаємо жилки з порогом по світлих ділянках
+            var CR = candidates(gi, true), mk = new Uint8Array(gi.w * gi.h);
+            for (var ii = 0; ii < mk.length; ii++) mk[ii] = CA.mask[ii] || CR.mask[ii] ? 1 : 0;
+            C = mergeC(mergeC(CR, CA), CB); CA = { mask: mk };
+          }
+          prog('search', flip ? 0.2 : 0.1);
+          if (C.length < 6) return;
+          proposals(CA.mask, CB.mask, gi.w, gi.h).forEach(function (box) { jobs.push({ flip: flip, gi: gi, C: C, box: box }); });
+        });
+        jobs.forEach(function (jb, i) {
+          boxSearch(jb.C, jb.gi.w, jb.gi.h, jb.box, base, 2).forEach(function (hy) { hy.flip = jb.flip; hyps.push(hy); });
+          prog('search', 0.2 + 0.8 * (i + 1) / jobs.length);
+        });
+        prog('search', 1);
+        hyps.sort(function (u, v) { return u.s - v.s; });
+        var hsel = hyps.slice(0, opts.maxCandidates || 8);
+        prog('landmarks', 0);
+        hsel.forEach(function (hy, hi) {
+          var flip = hy.flip;
+          {
+            // точки гіпотези в координатах оригіналу (дзеркального, якщо flip)
+            var Po = hy.P.map(function (p) { return [(p[0] + 0.5) / fs - 0.5, (p[1] + 0.5) / fs - 0.5]; });
+            var n = 19, ma = [0, 0], mb = [0, 0], q; for (q = 0; q < n; q++) { ma[0] += Po[q][0] / n; ma[1] += Po[q][1] / n; mb[0] += tgt[q][0] / n; mb[1] += tgt[q][1] / n; }
+            var s1 = 0, s2 = 0, nn = 0; for (q = 0; q < n; q++) { var ax = Po[q][0] - ma[0], ay = Po[q][1] - ma[1], bx = tgt[q][0] - mb[0], by = tgt[q][1] - mb[1]; s1 += ax * bx + ay * by; s2 += ax * by - ay * bx; nn += ax * ax + ay * ay; }
+            var c = s1 / nn, s = s2 / nn, scale = Math.hypot(c, s);
+            // рівень піраміди: беремо найдрібніший, де збільшення ще >= 0.6 (без ступінчастості)
+            var lvl = 0; while (lvl + 1 < pyr.length && scale * (g0.w / pyr[lvl + 1].w) >= 0.6) lvl++;
+            var src = pyr[lvl], k0 = g0.w / src.w; // координати рівня = оригінал / k0
+            var cl = c * k0, sl = s * k0, mal = [(ma[0] + 0.5) / k0 - 0.5, (ma[1] + 0.5) / k0 - 0.5];
+            if (flip) src = flipX(src);
+            var A = [cl, -sl, mb[0] - cl * mal[0] + sl * mal[1], sl, cl, mb[1] - sl * mal[0] - cl * mal[1]];
+            var wp = warpSim(src, A, CANW + 160, Math.floor(maxY * CANW + 160));
+            var res = predictCanonical(wp.img, robust), iv = wp.inv, ncs = res.ncc.slice().sort(function (a, b) { return a - b; });
+            var vs = veinScore(res.f, res.pts), nccm = res.ncc.reduce(function (a, b) { return a + b; }, 0) / 19;
+            var pts = res.pts.map(function (p) {
+              var x = iv[0] * p[0] + iv[1] * p[1] + iv[2], y = iv[3] * p[0] + iv[4] * p[1] + iv[5];
+              if (flip) x = src.w - 1 - x;
+              return [(x + 0.5) * k0 - 0.5, (y + 0.5) * k0 - 0.5];
+            });
+            var valid = ncs[1] >= VALID.ncc2 && nccm >= VALID.nccm && vs.min >= VALID.veinMin && res.sd <= VALID.sd;
+            wings.push({ landmarks: pts, valid: valid, reliable: valid && res.reliable, mirrored: flip,
+              ncc2: ncs[1], nccMean: nccm, veinMean: vs.mean, veinMin: vs.min, shapeDist: res.sd, upscale: scale,
+              wingLengthPx: Math.hypot(pts[18][0] - pts[16][0], pts[18][1] - pts[16][1]), rotationDeg: Math.atan2(s, c) * 180 / Math.PI });
+          }
+          prog('landmarks', (hi + 1) / hsel.length);
+        });
+      }
+      runPass(false);
+      var good = function (w) { return w.valid || (w.nccMean >= UNCERTAIN.nccm && w.ncc2 >= UNCERTAIN.ncc2 && w.shapeDist <= UNCERTAIN.sd); };
+      // Другий прохід (лише якщо перший нічого не дав): поріг жилок по світлих ділянках — для фото живої бджоли на тлі тіла.
+      if (!wings.some(good) && opts.robustPass !== false) { runPass(true); }
       prog('check', 0);
       var ok = wings.filter(function (w) { return w.valid; });
       // кілька крил: на фото бджоли зверху праве крило виглядає дзеркальним до еталонної орієнтації

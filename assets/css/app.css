@@ -310,3 +310,4 @@ details.card > summary { cursor: pointer; }
 .q-xyhead { display: flex; gap: 1rem; align-items: flex-start; } .q-xyhead p { margin-top: 0; flex: 1; }
 .lead-v { font-size: 1.05rem; margin: .25rem 0 .75rem; }
 canvas.thumb-pts { max-width: 100%; height: auto; border-radius: 8px; background: #111; }
+.q-tips { margin: .75rem 0; } .q-tips ul { margin: .5rem 0 0; padding-left: 1.2rem; } .q-tips summary { cursor: pointer; }

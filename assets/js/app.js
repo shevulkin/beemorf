@@ -272,7 +272,19 @@
     if (!autoAvailable()) return Promise.resolve(null);
     var c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
     var x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0);
-    return detectData(x.getImageData(0, 0, c.width, c.height), onProg).then(function (r) {
+    /* Модуль може пройти фото двічі (другий прохід - для фото живої бджоли) і тоді знову повідомляє
+       search/landmarks від 0. Другий прохід показуємо окремим етапом «Повторний пошук», щоб смужка йшла лише вперед. */
+    var seenLm = false, pass2 = false, lastS = 0;
+    var prog = onProg && function (stage, f) {
+      if (stage === 'search') {
+        if (!pass2 && (seenLm || f < lastS - 0.01)) pass2 = true;
+        lastS = f;
+        return pass2 ? onProg('retry', 0.5 * f) : onProg('search', f);
+      }
+      if (stage === 'landmarks') { if (pass2) return onProg('retry', 0.5 + 0.5 * f); seenLm = true; return onProg('landmarks', f); }
+      return onProg(stage, f);
+    };
+    return detectData(x.getImageData(0, 0, c.width, c.height), prog).then(function (r) {
       var info = (r && r.info) || {};
       if (!r || !r.landmarks || r.landmarks.length !== BMWing.N) return { landmarks: null, reliable: false, info: info, reason: info.reason || NOWING };
       return { landmarks: r.landmarks.map(function (p) { return [+(+p[0]).toFixed(2), +(+p[1]).toFixed(2)]; }), reliable: !!r.reliable, info: info, warning: info.warning || '' };
@@ -330,7 +342,14 @@
       '<label class="btn">' + L('Вибрати папку', 'Choose folder') + '<input type="file" webkitdirectory directory multiple id="q-dir" hidden></label>' +
       '<label class="btn">' + L('Зняти камерою', 'Use camera') + '<input type="file" accept="image/*" capture="environment" id="q-cam" hidden></label>' +
       '<button class="btn" id="q-demo">' + L('Приклад', 'Example') + '</button>' +
-      '</div></div></div>' +
+      '</div></div>' +
+      '<details class="small q-tips"><summary><b>' + L('Як сфотографувати крило телефоном', 'How to photograph a wing with a phone') + '</b></summary><ul>' +
+      '<li>' + L('Відокремте праве переднє крило і покладіть окремо на світле рівне тло (білий папір, предметне скло на білому).', 'Detach the right forewing and lay it alone on a light, flat background (white paper, a slide on white).') + '</li>' +
+      '<li>' + L('Крила не мають накладатися одне на одне, без складок; тіло бджоли в кадр не потрібне.', 'Wings must not overlap or fold; the bee body is not needed in the frame.') + '</li>' +
+      '<li>' + L('Знімайте строго зверху, паралельно крилу, при рівному світлі без тіней і відблисків.', 'Shoot straight from above, parallel to the wing, in even light without shadows or glare.') + '</li>' +
+      '<li>' + L('Крило має бути різким і великим: заповнює кадр або хоча б третину його ширини. Не використовуйте цифровий зум, краще підійдіть ближче або візьміть макролінзу.', 'The wing must be sharp and large: filling the frame or at least a third of its width. Avoid digital zoom; move closer or use a macro lens.') + '</li>' +
+      '<li>' + L('Найточніше - сканер 1200–2400 dpi або камера мікроскопа. Фото живої бджоли розпізнається гірше і частіше потребує перевірки.', 'Most accurate: a 1200–2400 dpi scanner or a microscope camera. Photos of a live bee are recognised worse and more often need checking.') + '</li>' +
+      '</ul></details></div>' +
       '<details class="small q-opts" id="q-opts"><summary>' + L('Масштаб і код проби (необовʼязково)', 'Scale and sample code (optional)') + '</summary><div class="form cols" style="margin-top:.5rem">' +
       '<div class="field"><label>' + L('Масштаб, пікселів на мм', 'Scale, pixels per mm') + '</label><input type="number" step="any" min="0" id="q-ppm" value="' + esc(Q.ppm) + '">' +
       '<div class="help">' + L('1200 dpi = 47,244; 2400 dpi = 94,488. Дає довжини в мм і SCALE у TPS; індекси від масштабу не залежать.', '1200 dpi = 47.244; 2400 dpi = 94.488. Gives lengths in mm and SCALE in TPS; indices do not depend on scale.') + '</div></div>' +
@@ -408,8 +427,9 @@
   /* Етапи аналізу одного фото з частками загальної шкали. Етапи всередині розпізнавання
      (пошук крила, точки, перевірка) приходять від модуля BMAuto через onProgress, якщо він їх повідомляє;
      інакше шкала рухається за оцінкою часу (≈1,3 с на мегапіксель) і перескакує, коли етап справді завершено. */
-  var STAGES = { load: ['Завантаження фото', 0, 8], prep: ['Підготовка зображення', 8, 14], search: ['Пошук крила', 14, 45],
-    landmarks: ['Розстановка точок', 45, 80], check: ['Перевірка крила', 80, 90], classify: ['Класифікація', 90, 100] };
+  var STAGES = { load: ['Завантаження фото', 0, 8], prep: ['Підготовка зображення', 8, 14], search: ['Пошук крила', 14, 40],
+    landmarks: ['Розстановка точок', 40, 62], retry: ['Повторний пошук (фото живої бджоли)', 62, 86],
+    check: ['Перевірка крила', 86, 92], classify: ['Класифікація', 92, 100] };
   function setStage(it, st, f) {
     var g = STAGES[st] || STAGES.search;
     it.stage = st; it.pct = Math.max(it.pct || 0, g[1] + (g[2] - g[1]) * Math.min(1, Math.max(0, f || 0)));
@@ -440,7 +460,7 @@
         if (real) return;
         var f = 1 - Math.exp(-(Date.now() - t0) / est * 1.6); // плавно; довше за оцінку - повільніше, але не стоїть
         var p = 14 + 74 * f;
-        setStage(it, p < 45 ? 'search' : p < 80 ? 'landmarks' : 'check', p < 45 ? (p - 14) / 31 : p < 80 ? (p - 45) / 35 : (p - 80) / 10);
+        setStage(it, p < 40 ? 'search' : p < 62 ? 'landmarks' : 'check', p < 40 ? (p - 14) / 26 : p < 62 ? (p - 40) / 22 : (p - 86) / 6);
       }, 200);
       return tick().then(function () { setStage(it, 'search', 0); return autoDetect(img, function (stage, f) { real = true; setStage(it, stage, f); }); })
         .then(function (r) { clearInterval(timer); setStage(it, 'classify', 0); return autoAvailable() && window.BMAuto.ready ? window.BMAuto.ready().then(function () { return r; }, function () { return r; }) : r; });
