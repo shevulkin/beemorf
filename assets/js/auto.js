@@ -458,16 +458,24 @@
       var pyr = pyramid(g0), K = opts.maxWings || 3, base = MODEL.mean.map(function (p) { return [p[0] * CANW, p[1] * CANW]; });
       var maxY = 0; MODEL.mean.forEach(function (p) { if (p[1] > maxY) maxY = p[1]; });
       var tgt = base.map(function (p) { return [p[0] + 80, p[1] + 80]; }), wings = [];
-      var hyps = [];
+      var hyps = [], jobs = [];
+      var prog = function (stage, fr) { if (typeof opts.onProgress === 'function') { try { opts.onProgress(stage, Math.max(0, Math.min(1, fr))); } catch (e) { /* колбек не має ламати розрахунок */ } } };
+      prog('search', 0);
       [false, true].forEach(function (flip) {
         var gi = flip ? flipX(g) : g, CA = candidates(gi), CB = candidatesBH(gi), C = mergeC(CA, CB);
+        prog('search', flip ? 0.2 : 0.1);
         if (C.length < 6) return;
-        proposals(CA.mask, CB.mask, gi.w, gi.h).forEach(function (box) {
-          boxSearch(C, gi.w, gi.h, box, base, 2).forEach(function (hy) { hy.flip = flip; hyps.push(hy); });
-        });
+        proposals(CA.mask, CB.mask, gi.w, gi.h).forEach(function (box) { jobs.push({ flip: flip, gi: gi, C: C, box: box }); });
       });
+      jobs.forEach(function (jb, i) {
+        boxSearch(jb.C, jb.gi.w, jb.gi.h, jb.box, base, 2).forEach(function (hy) { hy.flip = jb.flip; hyps.push(hy); });
+        prog('search', 0.2 + 0.8 * (i + 1) / jobs.length);
+      });
+      prog('search', 1);
       hyps.sort(function (u, v) { return u.s - v.s; });
-      hyps.slice(0, opts.maxCandidates || 8).forEach(function (hy) {
+      var hsel = hyps.slice(0, opts.maxCandidates || 8);
+      prog('landmarks', 0);
+      hsel.forEach(function (hy, hi) {
         var flip = hy.flip;
         {
           // точки гіпотези в координатах оригіналу (дзеркального, якщо flip)
@@ -494,7 +502,9 @@
             ncc2: ncs[1], nccMean: nccm, veinMean: vs.mean, veinMin: vs.min, shapeDist: res.sd, upscale: scale,
             wingLengthPx: Math.hypot(pts[18][0] - pts[16][0], pts[18][1] - pts[16][1]), rotationDeg: Math.atan2(s, c) * 180 / Math.PI });
         }
+        prog('landmarks', (hi + 1) / hsel.length);
       });
+      prog('check', 0);
       var ok = wings.filter(function (w) { return w.valid; });
       // кілька крил: на фото бджоли зверху праве крило виглядає дзеркальним до еталонної орієнтації
       ok.sort(function (a, b) { return (b.mirrored - a.mirrored) || (b.nccMean - a.nccMean); });
@@ -506,12 +516,14 @@
         info.reason = !wings.length ? 'На фото не знайдено жилкування крила. Завантажте фото крила медоносної бджоли.' :
           (bestW.nccMean >= 0.45 && bestW.shapeDist <= 12 ? 'Знайдено щось схоже на крило, але воно не проходить перевірку крила медоносної бджоли (можлива інша комаха, заднє крило, розмите чи дрібне фото).' :
           'На фото не знайдено переднього крила медоносної бджоли.');
+        prog('check', 1);
         return { landmarks: null, reliable: false, info: info };
       }
       var w = ok[0];
       info.side = w.mirrored ? 'праве (якщо фото зверху)' : 'ліве (якщо фото зверху) або розправлене крило';
       info.mirrored = w.mirrored; info.rotationDeg = w.rotationDeg; info.ncc2 = w.ncc2; info.shapeDist = w.shapeDist; info.wingLengthPx = w.wingLengthPx;
       if (w.wingLengthPx < 250) info.warning = 'Крило дрібне на фото (' + Math.round(w.wingLengthPx) + ' пікс.), індекси орієнтовні. Краще сфотографувати ближче.';
+      prog('check', 1);
       return { landmarks: w.landmarks, reliable: w.reliable && w.wingLengthPx >= 250, info: info };
     });
   }
