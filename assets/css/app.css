@@ -307,3 +307,4 @@ details.card > summary { cursor: pointer; }
 .ci-svg { max-width: 640px; }
 .cv-leg { display: flex; flex-wrap: wrap; gap: .4rem 1rem; margin: .4rem 0; }
 .cv-leg i { display: inline-block; width: .7rem; height: .7rem; border-radius: 50%; margin-right: .35rem; vertical-align: -1px; }
+.q-xyhead { display: flex; gap: 1rem; align-items: flex-start; } .q-xyhead p { margin-top: 0; flex: 1; }

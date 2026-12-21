@@ -512,7 +512,7 @@
     return '<tr class="q-det"><td colspan="14"><div class="q-det-in"><canvas class="q-fig" data-t="' + it.id + '" title="' + L('Збільшити', 'Enlarge') + '"></canvas><div>' +
       '<p class="small" style="margin-top:0">' + L('Жилка a (2–4) ', 'Vein a (2–4) ') + Ln(r.ci_a) + u + L(' · жилка b (1–2) ', ' · vein b (1–2) ') + Ln(r.ci_b) + u +
       (r.centroid_mm ? L(' · розмір центроїда ', ' · centroid size ') + fmt(r.centroid_mm, 3) + L(' мм', ' mm') : '') + '</p>' +
-      '<div class="q-coords">' + it.landmarks.map(function (p, i) { return '<span><b>' + (i + 1) + '</b> ' + Math.round(p[0]) + ', ' + Math.round(it.h - p[1]) + '</span>'; }).join('') + '</div>' +
+      '<div class="q-coords">' + it.landmarks.map(function (p, i) { return '<span><b>' + (i + 1) + '</b> ' + (+p[0]).toFixed(2) + '; ' + (it.h - p[1]).toFixed(2) + '</span>'; }).join('') + '</div>' +
       '<p class="small muted">' + L('Координати в пікселях, y від низу зображення, як у CSV і TPS.', 'Coordinates in pixels, y from the image bottom, as in CSV and TPS.') + '</p>' +
       '<div class="btns"><button class="btn sm" data-z="' + it.id + '">' + L('Збільшити і зберегти PNG', 'Enlarge and save PNG') + '</button><button class="btn sm" data-q="' + it.id + '">' + L('Виправити точки', 'Correct points') + '</button></div>' +
       '</div></div></td></tr>';
@@ -545,13 +545,16 @@
   /* Таблиця координат 19 точок (y від низу, як у CSV/TPS) з мініатюрою крила. */
   function coordTable(done) {
     if (!done.length) return '';
-    var h = '<tr><th></th><th>Файл</th>';
+    var h = '<tr><th>Файл</th><th>Ширина, px</th><th>Висота, px</th>';
     for (var i = 1; i <= BMWing.N; i++) h += '<th>x' + i + '</th><th>y' + i + '</th>';
-    return '<p class="small muted">Пікселі оригінального фото, y від низу зображення, як у CSV і TPS (формат бази Oleksa et al. 2023 та IdentiFly).</p>' +
+    var ppm = parseFloat(Q.ppm) || null;
+    return '<div class="q-xyhead"><p class="small">Первинні дані проби: координати 19 точок кожного крила. З них можна перерахувати будь-яку ознаку: кубітальний індекс, дискоїдальне зміщення, форму крила. ' +
+      'Одиниці: пікселі оригінального фото, x зліва направо, y від нижнього краю (як у CSV бази Oleksa et al. 2023 та IdentiFly). Масштаб: ' + (ppm ? '<b>' + fmt(ppm, 3) + ' пікс/мм</b>' : '<b>не задано</b> (задайте в «Масштаб і код», щоб отримати міліметри)') + '.</p>' +
+      '<button type="button" class="btn sm" id="q-xycopy">Копіювати таблицю</button></div>' +
       '<div class="tbl-wrap"><table class="tbl coordtbl"><thead>' + h + '</tr></thead><tbody>' +
       done.map(function (it) {
-        return '<tr><td><canvas class="q-mini" data-t="' + it.id + '" title="Збільшити"></canvas></td><th>' + esc(it.file) + '</th>' +
-          it.landmarks.map(function (p) { return '<td class="num">' + Math.round(p[0]) + '</td><td class="num">' + Math.round(it.h - p[1]) + '</td>'; }).join('') + '</tr>';
+        return '<tr><th>' + esc(it.file) + '</th><td class="num">' + it.w + '</td><td class="num">' + it.h + '</td>' +
+          it.landmarks.map(function (p) { return '<td class="num">' + (+p[0]).toFixed(2) + '</td><td class="num">' + (it.h - p[1]).toFixed(2) + '</td>'; }).join('') + '</tr>';
       }).join('') + '</tbody></table></div>';
   }
   /* Підсумок проби, як прийнято в морфометрії крил (IdentiFly, DeepWings, Nawrocka 2018, Oleksa 2023):
@@ -707,7 +710,14 @@
     qsa('[data-z]', host).forEach(function (a) { a.addEventListener('click', function (e) { e.stopPropagation(); zoomFig(byId(a.getAttribute('data-z'))); }); });
     qsa('canvas[data-t]', host).forEach(function (c) { c.addEventListener('click', function (e) { e.stopPropagation(); var it = byId(c.getAttribute('data-t')); if (it && it.landmarks) zoomFig(it); }); });
     qsa('tr[data-row]', host).forEach(function (tr) { tr.addEventListener('click', function () { var id = tr.getAttribute('data-row'); Q.open[id] = !Q.open[id]; render(); }); });
+    b0('q-xycopy', function () {
+      var used = qUsed(), hd = ['file', 'image_width_px', 'image_height_px', 'scale_px_per_mm'];
+      for (var i = 1; i <= BMWing.N; i++) hd.push('x' + i, 'y' + i);
+      var rows = [hd.join('\t')].concat(used.map(function (x) { var o = xyCols(x); return [x.file, x.w, x.h, o.scale_px_per_mm].concat(x.landmarks.map(function (p, i) { return o['x' + (i + 1)] + '\t' + o['y' + (i + 1)]; })).join('\t'); }));
+      navigator.clipboard.writeText(rows.join('\n')).then(function () { toast('Скопійовано: вставте в Excel'); }, function () { toast('Не вдалося скопіювати'); });
+    });
     qsa('[data-tab]', host).forEach(function (t) { t.addEventListener('click', function (e) { e.preventDefault(); Q.tab = t.getAttribute('data-tab'); render(); }); });
+    function b0(id, fn) { var el = qs('#' + id, host); if (el) el.addEventListener('click', fn); }
     function b(id, fn) { var el = qs('#' + id, host); if (el) el.addEventListener('click', fn); }
     b('q-opts-t', function () { Q.optsShown = !Q.optsShown; var o = qs('#q-opts'); if (o) { o.hidden = !Q.optsShown; o.open = Q.optsShown; } });
     var base = function () { return (Q.sample || 'beemorf').replace(/[^\w.-]+/g, '_'); };
@@ -810,6 +820,14 @@
     var cols = sh ? sh.fields.map(function (f) { return f.key; }) : Object.keys(objs[0] || {});
     return { name: sh ? sh.sheet : key, rows: [cols].concat(objs.map(function (o) { return cols.map(function (c) { var v = o[c]; return typeof v === 'number' ? Math.round(v * 1e4) / 1e4 : (v == null ? '' : v); }); })) };
   }
+  /* Координати 19 точок (первинні дані, методика 09): пікселі оригінального фото, y від нижнього краю, як у CSV бази Oleksa;
+     разом із розміром зображення і масштабом, щоб будь-яку ознаку можна було перерахувати. */
+  function xyCols(x) {
+    var o = {}, ppm = parseFloat(Q.ppm) || '';
+    x.landmarks.forEach(function (p, i) { o['x' + (i + 1)] = +p[0].toFixed(2); o['y' + (i + 1)] = +(x.h - p[1]).toFixed(2); });
+    o.image_width_px = x.w; o.image_height_px = x.h; o.scale_px_per_mm = ppm; o.coord_units = 'px; y від нижнього краю';
+    return o;
+  }
   function methodSheets() {
     var ppm = parseFloat(Q.ppm) || null, smp = Q.sample || '', all = qDone(), used = qUsed();
     var sgn = function (r) { return r.ds_sign > 0 ? '+' : r.ds_sign < 0 ? '-' : '0'; };
@@ -817,13 +835,10 @@
       return { sample: smp, bee: i + 1, instrument: '', scale: ppm ? ppm + ' пікс/мм' : '', wing_file: x.file, wing_side: 'R',
         ci_a: x.r.ci_a, ci_b: x.r.ci_b, ci_goetze: x.r.ci_goetze, ci_alpatov: x.r.ci_alpatov, ds_sign: sgn(x.r), ds_angle: x.r.ds_angle,
         excluded: x.excl ? 'yes' : 'no', notes: (x.excl ? 'брак: ' + REJECT[x.excl] + '; ' : '') + 'точки: BeeMorf автоматично' + (x.st === 'fixed' ? ', відредаговано' : x.st === 'check' ? ', перевірити точки' : '') };
-    });
+    }).map(function (o, i) { return Object.assign(o, xyCols(all[i])); }); // первинні дані: координати 19 точок у тому самому рядку
+    if (!ppm) body.forEach(function (o) { o.scale = 'не задано: a, b у пікселях'; });
     var wdata = used.map(function (x) { return { file: x.file, sample: smp, resolution: ppm ? Math.round(ppm * 1000) : '', notes: '' }; });
-    var coords = used.map(function (x) {
-      var o = { file: x.file };
-      x.landmarks.forEach(function (p, i) { o['x' + (i + 1)] = +p[0].toFixed(2); o['y' + (i + 1)] = +(x.h - p[1]).toFixed(2); });
-      return o;
-    });
+    var coords = all.map(function (x) { return Object.assign({ file: x.file }, xyCols(x)); });
     var col = function (k) { return stats(used.map(function (x) { return x.r[k]; })).mean; };
     var share = function (f) { return used.length ? 100 * used.filter(f).length / used.length : null; };
     var c = classifyLm(used.map(function (x) { return x.landmarks; }));
