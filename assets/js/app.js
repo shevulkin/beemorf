@@ -19,11 +19,18 @@
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
   }
+  /* Мова інтерфейсу: українська або англійська. Вибір з перемикача (localStorage), інакше за мовою браузера.
+     Числа форматуються за мовою (кома або крапка). L('укр', 'eng') повертає рядок поточною мовою. */
+  // Багатомовність відкладено (Євген, 21.12.2026): поки лише українська. Англійські рядки в L() лишаються заготовкою.
+  var LANG = 'uk';
+  document.documentElement.lang = LANG;
+  function L(uk, en) { return LANG === 'en' ? en : uk; }
+  function setLang(l) { try { localStorage.setItem('bm-lang', l); } catch (e) {} location.reload(); }
   function fmt(v, n) {
     if (v == null || v === '') return '–';
     var x = Number(v);
     if (isNaN(x)) return esc(v);
-    return x.toLocaleString('uk-UA', { minimumFractionDigits: n || 0, maximumFractionDigits: n == null ? 3 : n });
+    return x.toLocaleString(LANG === 'en' ? 'en-GB' : 'uk-UA', { useGrouping: false, minimumFractionDigits: n || 0, maximumFractionDigits: n == null ? 3 : n });
   }
   function toast(msg, err) {
     var t = document.getElementById('toast');
@@ -104,7 +111,7 @@
 
   function nav(path) {
     path = path || location.hash.replace(/^#/, '').split('?')[0];
-    var items = [['#/quick', 'Розрахунок']];
+    var items = [['#/quick', L('Розрахунок', 'Analysis')]];
     if (S.me) {
       items.push(['#/cabinet', 'Кабінет']);
       items.push(['#/docs', 'Документи']);
@@ -113,8 +120,8 @@
       if (window.innerWidth >= 700) items.push(['#/help', 'Довідка']);
       items.push(['#/profile', S.me.picture ? '<img class="avatar" src="' + esc(S.me.picture) + '" alt="Профіль" referrerpolicy="no-referrer">' : 'Профіль']);
     } else {
-      items.push(['#/help', 'Довідка']);
-      items.push(['#/login', 'Увійти']);
+      items.push(['#/help', L('Довідка', 'Help')]);
+      items.push(['#/login', L('Увійти', 'Sign in')]);
     }
     $nav.innerHTML = items.map(function (it) {
       var active = ('#' + path).indexOf(it[0]) === 0;
@@ -217,7 +224,16 @@
         modelUrl: abs(window.BMAuto.modelUrl || 'assets/data/wing_model.json'), image: data });
     });
   }
-  var NOWING = 'Крило не розпізнано. Спробуйте інше фото: ціле переднє крило, чітке, на світлому тлі.';
+  var NOWING = L('Крило не розпізнано. Спробуйте інше фото: ціле переднє крило, чітке, на світлому тлі.', 'Wing not recognised. Try another photo: a whole forewing, sharp, on a light background.');
+  /* Причини відмови модуля BMAuto українською; для англійської версії перекладаємо за початком фрази. */
+  function reasonTxt(t) {
+    if (!t || LANG !== 'en') return t;
+    if (/^На фото не знайдено жилкування/.test(t)) return 'No wing venation found. Upload a photo of a honey bee forewing.';
+    if (/^Знайдено щось схоже/.test(t)) return 'Something wing-like was found, but it fails the honey bee forewing check (another insect, hind wing, blurred or too small photo?).';
+    if (/^На фото не знайдено переднього крила/.test(t)) return 'No honey bee forewing found on the photo.';
+    if (/^Крило дрібне/.test(t)) return 'The wing is small on the photo; indices are approximate. Take the photo closer.';
+    return t;
+  }
   function autoDetect(img) {
     if (!autoAvailable()) return Promise.resolve(null);
     var c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
@@ -258,8 +274,8 @@
     var sd = a.length > 1 ? Math.sqrt(a.reduce(function (s, v) { return s + (v - m) * (v - m); }, 0) / (a.length - 1)) : null;
     return { n: a.length, mean: m, sd: sd };
   }
-  var AUTO_ST = { wait: ['у черзі', ''], stop: ['зупинено', ''], run: ['аналіз…', ''], ok: ['готово', 'ok'], check: ['перевірити точки', 'warn'],
-                  fixed: ['відредаговано', 'p'], need: ['не розпізнано', 'bad'] };
+  var AUTO_ST = { wait: [L('у черзі', 'queued'), ''], stop: [L('зупинено', 'stopped'), ''], run: [L('аналіз…', 'analysing…'), ''], ok: [L('готово', 'done'), 'ok'], check: [L('перевірити точки', 'check points'), 'warn'],
+                  fixed: [L('відредаговано', 'edited'), 'p'], need: [L('не розпізнано', 'not recognised'), 'bad'] };
 
   // ───────────────────────────── розрахунок (без входу, як DeepWings) ───
   /*
@@ -270,21 +286,21 @@
    */
   var Q = { items: [], ppm: '', seq: 0, open: {} };
   function quick() {
-    set('<h1>Розрахунок</h1><div id="q-start">' +
-      '<p class="muted">Завантажте одне чи кілька фото правого переднього крила. Точки ставляться автоматично, ' +
-      'результат зʼявляється одразу. Фото не залишають ваш пристрій.</p>' +
-      (autoAvailable() ? '' : '<div class="callout">Модуль розпізнавання крила не завантажився. Оновіть сторінку.</div>') +
-      '<div class="drop" id="q-drop"><p><b>Перетягніть фото сюди</b><br><span class="small muted">JPG або PNG, можна багато фото або цілу папку</span></p>' +
+    set('<h1>' + L('Розрахунок', 'Wing analysis') + '</h1><div id="q-start">' +
+      '<p class="muted">' + L('Завантажте одне чи кілька фото правого переднього крила. Точки ставляться автоматично, ' +
+      'результат зʼявляється одразу. Фото не залишають ваш пристрій.', 'Upload one or more photos of the right forewing. The 19 landmarks are placed automatically and results appear at once. Photos never leave your device.') + '</p>' +
+      (autoAvailable() ? '' : '<div class="callout">' + L('Модуль розпізнавання крила не завантажився. Оновіть сторінку.', 'The wing recognition module did not load. Reload the page.') + '</div>') +
+      '<div class="drop" id="q-drop"><p><b>' + L('Перетягніть фото сюди', 'Drop photos here') + '</b><br><span class="small muted">' + L('JPG або PNG, можна багато фото або цілу папку', 'JPG or PNG, many photos or a whole folder') + '</span></p>' +
       '<div class="btns" style="justify-content:center">' +
-      '<label class="btn primary">Обрати фото<input type="file" accept="image/*" multiple id="q-file" hidden></label>' +
-      '<label class="btn">Вибрати папку<input type="file" webkitdirectory directory multiple id="q-dir" hidden></label>' +
-      '<label class="btn">Зняти камерою<input type="file" accept="image/*" capture="environment" id="q-cam" hidden></label>' +
-      '<button class="btn" id="q-demo">Приклад</button>' +
+      '<label class="btn primary">' + L('Обрати фото', 'Choose photos') + '<input type="file" accept="image/*" multiple id="q-file" hidden></label>' +
+      '<label class="btn">' + L('Вибрати папку', 'Choose folder') + '<input type="file" webkitdirectory directory multiple id="q-dir" hidden></label>' +
+      '<label class="btn">' + L('Зняти камерою', 'Use camera') + '<input type="file" accept="image/*" capture="environment" id="q-cam" hidden></label>' +
+      '<button class="btn" id="q-demo">' + L('Приклад', 'Example') + '</button>' +
       '</div></div></div>' +
-      '<details class="small q-opts" id="q-opts"><summary>Масштаб і код проби (необовʼязково)</summary><div class="form cols" style="margin-top:.5rem">' +
-      '<div class="field"><label>Масштаб, пікселів на мм</label><input type="number" step="any" min="0" id="q-ppm" value="' + esc(Q.ppm) + '">' +
-      '<div class="help">1200 dpi = 47,244; 2400 dpi = 94,488. Дає довжини в мм і SCALE у TPS; індекси від масштабу не залежать.</div></div>' +
-      '<div class="field"><label>Код проби</label><input id="q-sample" value="' + esc(Q.sample || '') + '" placeholder="UA-ZK-0001"><div class="help">Піде в колонку sample вивантаження.</div></div></div></details>' +
+      '<details class="small q-opts" id="q-opts"><summary>' + L('Масштаб і код проби (необовʼязково)', 'Scale and sample code (optional)') + '</summary><div class="form cols" style="margin-top:.5rem">' +
+      '<div class="field"><label>' + L('Масштаб, пікселів на мм', 'Scale, pixels per mm') + '</label><input type="number" step="any" min="0" id="q-ppm" value="' + esc(Q.ppm) + '">' +
+      '<div class="help">' + L('1200 dpi = 47,244; 2400 dpi = 94,488. Дає довжини в мм і SCALE у TPS; індекси від масштабу не залежать.', '1200 dpi = 47.244; 2400 dpi = 94.488. Gives lengths in mm and SCALE in TPS; indices do not depend on scale.') + '</div></div>' +
+      '<div class="field"><label>' + L('Код проби', 'Sample code') + '</label><input id="q-sample" value="' + esc(Q.sample || '') + '" placeholder="UA-ZK-0001"><div class="help">' + L('Піде в колонку sample вивантаження.', 'Goes to the sample column of the export.') + '</div></div></div></details>' +
       '<div id="q-out"></div><div id="q-edit"></div>');
     function add(files) {
       Array.prototype.slice.call(files || []).forEach(function (f) {
@@ -351,8 +367,8 @@
     return d && d.ci_lo != null && d.ci_hi != null && it.st !== 'fixed' ? v + ' <span class="muted">(' + fmt(d.ci_lo, 2) + '–' + fmt(d.ci_hi, 2) + ')</span>' : v;
   }
   function stTxt(it) {
-    return it.st === 'fixed' ? '<span class="ok-t">✓ виправлено</span>' : it.st === 'ok' ? '<span class="ok-t">✓ авто</span>' + (it.warn ? ' <span class="warn-t">' + esc(it.warn) + '</span>' : '')
-      : '<span class="warn-t">⚠ перевірити точки' + (it.warn ? ': ' + esc(it.warn) : '') + '</span>';
+    return it.st === 'fixed' ? '<span class="ok-t">✓ ' + L('виправлено', 'edited') + '</span>' : it.st === 'ok' ? '<span class="ok-t">✓ ' + L('авто', 'auto') + '</span>' + (it.warn ? ' <span class="warn-t">' + esc(reasonTxt(it.warn)) + '</span>' : '')
+      : '<span class="warn-t">⚠ ' + L('перевірити точки', 'check points') + (it.warn ? ': ' + esc(reasonTxt(it.warn)) : '') + '</span>';
   }
   var running = false;
   function run() {
@@ -384,31 +400,85 @@
     for (var k = 0; k < 3; k++) { var x = c.subspecies[k]; h += '<td>' + (x ? esc(sspName(x.name)) : '') + '</td><td class="num">' + (x ? pc(x.p) : '') + '</td>'; }
     return h;
   }
+  /* Українська підказка: у межі якої української раси потрапляють КІ і ДЗ проби за трьома джерелами,
+     зведеними в методиці 09 (таблиця 2.4): наказ № 234/2015, монографія «Бджільництво України» 2021, чинна методика.
+     Наказ і монографія дають КІ за Алпатовим (%), чинна методика за Гетце (a/b). Хоботок, тергіти й дзеркальце
+     з фото крила не виміряти, тому це підказка, а не висновок. */
+  var UA_NORMS = [
+    { src: ['наказ № 234/2015', 'Order No. 234/2015'], ci: 'alp', ds: 'order',
+      r: { steppe: [55, 60], carp: [45, 50], polis: [60, 65] } },
+    { src: ['монографія 2021', 'monograph 2021'], ci: 'alp', ds: 'mono',
+      r: { steppe: [40, 45], carp: [37, 43], polis: [54, 67] } },
+    { src: ['чинна методика', 'current method'], ci: 'goe', ds: 'method',
+      r: { steppe: [2.2, 2.5], carp: [2.4, 2.6], polis: [1.4, 1.9] } }
+  ];
+  var UA_RACES = [['steppe', 'українська степова', 'Ukrainian steppe', 'українську степову'], ['carp', 'карпатська', 'Carpathian', 'карпатську'], ['polis', 'поліська', 'Polissian (dark)', 'поліську']];
+  function dsOk(rule, race, pos, neg) {
+    if (rule === 'order') return race === 'polis' ? neg >= 99.9 : pos >= 80;
+    if (rule === 'mono') return race === 'polis' ? neg >= 99.9 && pos <= 0.1 : pos >= 80 && neg <= (race === 'steppe' ? 10 : 5);
+    return race === 'polis' ? neg >= 85 : race === 'steppe' ? pos >= 70 && pos <= 90 : pos >= 80;
+  }
+  /* Близькість до українських рас за методикою 09 (1.5.2): карпатська ~ A. m. carnica, степова ~ A. m. macedonica (лінія C),
+     поліська ~ A. m. mellifera (лінія M). Підказку показуємо, лише коли міжнародна класифікація вказує на ці підвиди. */
+  var UA_SSP = { carnica: ['carp'], macedonica: ['steppe'], mellifera: ['polis'] };
+  function uaHint(done) {
+    if (!done.length) return '';
+    var cAll = classifyLm(done.map(function (x) { return x.landmarks; }));
+    if (!cAll) return '';
+    var near = {};
+    cAll.subspecies.slice(0, 3).forEach(function (x) { if (x.p >= 0.05 && UA_SSP[x.name]) UA_SSP[x.name].forEach(function (r) { near[r] = x; }); });
+    if (!Object.keys(near).length) return '';
+    var m = function (k) { return stats(done.map(function (x) { return x.r[k]; })).mean; };
+    var alp = m('ci_alpatov'), goe = m('ci_goetze'), n = done.length;
+    var pos = 100 * done.filter(function (x) { return x.r.ds_sign > 0; }).length / n, neg = 100 * done.filter(function (x) { return x.r.ds_sign < 0; }).length / n;
+    var cell = function (nr, race) {
+      var rg = nr.r[race], v = nr.ci === 'alp' ? alp : goe, ciIn = v >= rg[0] && v <= rg[1], dIn = dsOk(nr.ds, race, pos, neg);
+      var txt = fmt(rg[0], nr.ci === 'alp' ? 0 : 1) + '–' + fmt(rg[1], nr.ci === 'alp' ? 0 : 1) + (nr.ci === 'alp' ? ' %' : '');
+      return '<td class="' + (ciIn && dIn ? 'ok-t' : 'muted') + '">' + (ciIn && dIn ? '✓ ' : ciIn ? '≈ ' : '✗ ') + txt + '</td>';
+    };
+    var hits = UA_RACES.filter(function (rc) { return UA_NORMS.some(function (nr) { var rg = nr.r[rc[0]], v = nr.ci === 'alp' ? alp : goe; return v >= rg[0] && v <= rg[1] && dsOk(nr.ds, rc[0], pos, neg); }); });
+    return '<div class="card q-ua"><h3>' + L('Українські раси: підказка за національними нормами', 'Ukrainian races: hint from national standards') + '</h3>' +
+      '<p class="small">' + L('Ваша проба', 'Your sample') + ' (n = ' + n + '): ' + L('КІ за Алпатовим ', 'cubital index (Alpatov) ') + fmt(alp, 1) + ' %, ' + L('за Гетце ', 'Goetze ') + fmt(goe, 2) +
+      L('; ДЗ позитивне ', '; discoidal shift positive ') + fmt(pos, 0) + ' %, ' + L('негативне ', 'negative ') + fmt(neg, 0) + ' %.</p>' +
+      '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>' + L('Раса', 'Race') + '</th>' + UA_NORMS.map(function (nr) { return '<th>' + L(nr.src[0], nr.src[1]) + (nr.ci === 'alp' ? L(', КІ Алпатов', ', CI Alpatov') : L(', КІ Гетце', ', CI Goetze')) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+      UA_RACES.map(function (rc) { return '<tr><th>' + L(rc[1], rc[2]) + '</th>' + UA_NORMS.map(function (nr) { return cell(nr, rc[0]); }).join('') + '</tr>'; }).join('') +
+      '</tbody></table></div>' +
+      '<p class="small">' + Object.keys(near).map(function (r) { var rc = UA_RACES.filter(function (q) { return q[0] === r; })[0];
+        return 'За формою крила проба близька до ' + sspName(near[r].name) + ' (' + fmt(near[r].p * 100, 0) + ' %), а з нею методика 09 повʼязує ' + rc[3] + ' бджолу.'; }).join(' ') + '</p>' +
+      '<p class="small"><b>' + (hits.length ? L('У межі потрапляє: ', 'Within the norms of: ') + hits.map(function (rc) { return L(rc[1], rc[2]); }).join(', ') : L('Жодна українська раса не підходить за цими нормами.', 'No Ukrainian race fits these norms.')) + '</b></p>' +
+      '<p class="small muted">' + L('✓ кубітальний індекс і дискоїдальне зміщення в межах норми; ≈ індекс у межах, зміщення ні; ✗ індекс поза межами. ' +
+        'Норми зведено в методиці BeeMorf 09 (таблиця 2.4); джерела помітно розходяться, особливо наказ № 234/2015 щодо КІ. ' +
+        'Це підказка лише на рівні раси, а не висновок: за крилом не виміряти хоботок, тергіти й воскове дзеркальце, які наказ № 234/2015 теж вимагає, тому потрібні не менше 20 бджіл і ці ознаки, а за потреби ДНК. ' +
+        'Інші породи можливі.',
+        '✓ cubital index and discoidal shift within the norm; ≈ index within, shift not; ✗ index outside. ' +
+        'Norms for the Ukrainian steppe, Carpathian and Polissian bees are compiled in BeeMorf methodology 09 (table 2.4) from Ukrainian Order No. 234/2015, the 2021 monograph "Beekeeping of Ukraine" and the current Ukrainian method; the sources differ noticeably. ' +
+        'This is a hint, not a conclusion: race assessment needs at least 20 wings plus proboscis, tergites, wax mirror and behaviour, and DNA where needed. Other breeds and types are possible.') + '</p></div>';
+  }
   /* Розгорнутий рядок: малюнок з точками й відрізками, довжини a і b, координати 19 точок (y від низу, як у CSV/TPS). */
   function detailRow(it) {
-    var r = it.r, k = parseFloat(Q.ppm), u = k ? ' мм' : ' пікс', L = function (v) { return fmt(k ? v / k : v, k ? 3 : 1); };
-    return '<tr class="q-det"><td colspan="14"><div class="q-det-in"><canvas class="q-fig" data-t="' + it.id + '" title="Збільшити"></canvas><div>' +
-      '<p class="small" style="margin-top:0">Жилка a (2–4) ' + L(r.ci_a) + u + ' · жилка b (1–2) ' + L(r.ci_b) + u +
-      (r.centroid_mm ? ' · розмір центроїда ' + fmt(r.centroid_mm, 3) + ' мм' : '') + '</p>' +
+    var r = it.r, k = parseFloat(Q.ppm), u = k ? L(' мм', ' mm') : L(' пікс', ' px'), Ln = function (v) { return fmt(k ? v / k : v, k ? 3 : 1); };
+    return '<tr class="q-det"><td colspan="14"><div class="q-det-in"><canvas class="q-fig" data-t="' + it.id + '" title="' + L('Збільшити', 'Enlarge') + '"></canvas><div>' +
+      '<p class="small" style="margin-top:0">' + L('Жилка a (2–4) ', 'Vein a (2–4) ') + Ln(r.ci_a) + u + L(' · жилка b (1–2) ', ' · vein b (1–2) ') + Ln(r.ci_b) + u +
+      (r.centroid_mm ? L(' · розмір центроїда ', ' · centroid size ') + fmt(r.centroid_mm, 3) + L(' мм', ' mm') : '') + '</p>' +
       '<div class="q-coords">' + it.landmarks.map(function (p, i) { return '<span><b>' + (i + 1) + '</b> ' + Math.round(p[0]) + ', ' + Math.round(it.h - p[1]) + '</span>'; }).join('') + '</div>' +
-      '<p class="small muted">Координати в пікселях, y від низу зображення, як у CSV і TPS.</p>' +
-      '<div class="btns"><button class="btn sm" data-z="' + it.id + '">Збільшити і зберегти PNG</button><button class="btn sm" data-q="' + it.id + '">Виправити точки</button></div>' +
+      '<p class="small muted">' + L('Координати в пікселях, y від низу зображення, як у CSV і TPS.', 'Coordinates in pixels, y from the image bottom, as in CSV and TPS.') + '</p>' +
+      '<div class="btns"><button class="btn sm" data-z="' + it.id + '">' + L('Збільшити і зберегти PNG', 'Enlarge and save PNG') + '</button><button class="btn sm" data-q="' + it.id + '">' + L('Виправити точки', 'Correct points') + '</button></div>' +
       '</div></div></td></tr>';
   }
   function resTable(done) {
-    var head = '<tr><th></th><th>Файл</th><th>Лінія</th><th>%</th><th>Підвид 1</th><th>%</th><th>Підвид 2</th><th>%</th><th>Підвид 3</th><th>%</th>' +
-      '<th>КІ a/b (90 % межі)</th><th>Алпатов, %</th><th>ДЗ, °</th><th>Статус</th></tr>';
+    var head = '<tr><th></th><th>' + L('Файл', 'File') + '</th><th>' + L('Лінія', 'Lineage') + '</th><th>%</th><th>' + L('Підвид', 'Subspecies') + ' 1</th><th>%</th><th>' + L('Підвид', 'Subspecies') + ' 2</th><th>%</th><th>' + L('Підвид', 'Subspecies') + ' 3</th><th>%</th>' +
+      '<th>' + L('КІ a/b (90 % межі)', 'CI a/b (90 % range)') + '</th><th>' + L('Алпатов, %', 'Alpatov, %') + '</th><th>' + L('ДЗ, °', 'DS, °') + '</th><th>' + L('Статус', 'Status') + '</th></tr>';
     var dsv = function (a) { return a == null ? '' : (a > 0.05 ? '+' : a < -0.05 ? '−' : '') + fmt(Math.abs(a), 1); };
     var rows = Q.items.map(function (it) {
       var r = it.r;
       if (!r) return '<tr><td><canvas class="q-mini" data-t="' + it.id + '"></canvas></td><th>' + esc(it.file) + '</th><td colspan="11"></td><td class="' + (it.st === 'need' || it.bad ? 'bad-t' : 'muted') + '">' +
-        (it.bad ? 'не вдалося відкрити фото' : it.st === 'need' ? '✗ ' + esc(it.reason || NOWING) : it.st === 'stop' ? 'зупинено' : it.st === 'wait' ? 'у черзі' : 'аналіз…') + '</td></tr>';
-      return '<tr class="q-row' + (Q.open[it.id] ? ' open' : '') + '" data-row="' + it.id + '" title="Натисніть, щоб побачити точки й виміри"><td><canvas class="q-mini" data-t="' + it.id + '" title="Збільшити"></canvas></td><th>' + esc(it.file) + '</th>' + clsCells(it.cls) + '<td class="num">' + ciTxt(it) + '</td><td class="num">' + fmt(r.ci_alpatov, 1) +
+        (it.bad ? L('не вдалося відкрити фото', 'could not open the photo') : it.st === 'need' ? '✗ ' + esc(reasonTxt(it.reason) || NOWING) : AUTO_ST[it.st] ? AUTO_ST[it.st][0] : '') + '</td></tr>';
+      return '<tr class="q-row' + (Q.open[it.id] ? ' open' : '') + '" data-row="' + it.id + '" title="' + L('Натисніть, щоб побачити точки й виміри', 'Click to see landmarks and measurements') + '"><td><canvas class="q-mini" data-t="' + it.id + '" title="' + L('Збільшити', 'Enlarge') + '"></canvas></td><th>' + esc(it.file) + '</th>' + clsCells(it.cls) + '<td class="num">' + ciTxt(it) + '</td><td class="num">' + fmt(r.ci_alpatov, 1) +
         '</td><td class="num">' + dsv(r.ds_angle) + '</td><td>' + stTxt(it) + '</td></tr>' + (Q.open[it.id] ? detailRow(it) : '');
     }).join('');
     if (done.length > 1) {
       var mean = function (k) { return stats(done.map(function (x) { return x.r[k]; })).mean; };
-      rows += '<tr class="avg"><td></td><th>СЕРЕДНЄ (' + done.length + ')</th>' + clsCells(classifyLm(done.map(function (x) { return x.landmarks; }))) +
+      rows += '<tr class="avg"><td></td><th>' + L('СЕРЕДНЄ', 'AVERAGE') + ' (' + done.length + ')</th>' + clsCells(classifyLm(done.map(function (x) { return x.landmarks; }))) +
         '<td class="num">' + fmt(mean('ci_goetze'), 2) + '</td><td class="num">' + fmt(mean('ci_alpatov'), 1) + '</td><td class="num">' + dsv(mean('ds_angle')) + '</td><td></td></tr>';
     }
     return '<div class="tbl-wrap"><table class="tbl restbl"><thead>' + head + '</thead><tbody>' + rows + '</tbody></table></div>';
@@ -429,10 +499,10 @@
   function progress() {
     var n = Q.items.length, busy = Q.items.filter(function (x) { return x.st === 'wait' || x.st === 'run'; }).length;
     var stopped = Q.items.filter(function (x) { return x.st === 'stop'; }).length;
-    if (busy) return '<div class="card q-prog"><div><b>Аналіз: ' + (n - busy - stopped + 1) + ' з ' + (n - stopped) + '</b> <span class="small muted">фото рахуються самі, по одному</span></div>' +
+    if (busy) return '<div class="card q-prog"><div><b>' + L('Аналіз: ', 'Analysing: ') + (n - busy - stopped + 1) + L(' з ', ' of ') + (n - stopped) + '</b> <span class="small muted">' + L('фото рахуються самі, по одному', 'photos are processed automatically, one by one') + '</span></div>' +
       '<div class="q-bar"><i style="width:' + Math.round(100 * (n - busy - stopped) / Math.max(1, n - stopped)) + '%"></i></div>' +
-      '<button class="btn" id="q-stop">Зупинити</button></div>';
-    if (stopped) return '<div class="card q-prog"><div><b>Зупинено.</b> Не пораховано ' + stopped + ' з ' + n + ' фото.</div><button class="btn primary" id="q-go">Продовжити</button></div>';
+      '<button class="btn" id="q-stop">' + L('Зупинити', 'Stop') + '</button></div>';
+    if (stopped) return '<div class="card q-prog"><div><b>' + L('Зупинено.', 'Stopped.') + '</b> ' + L('Не пораховано ', 'Not analysed: ') + stopped + L(' з ', ' of ') + n + L(' фото.', ' photos.') + '</div><button class="btn primary" id="q-go">' + L('Продовжити', 'Continue') + '</button></div>';
     return '';
   }
   function render() {
@@ -443,14 +513,15 @@
     if (!Q.items.length) { host.innerHTML = ''; return; }
     var done = qUsed();
     host.innerHTML =
-      '<div class="q-head"><h2>Результат</h2><div class="q-add">' +
-      '<label for="q-file" class="btn sm primary">+ Додати фото</label><label for="q-dir" class="btn sm">+ Папка</label>' +
-      '<button class="btn sm" id="q-opts-t">Масштаб і код</button><button class="btn sm danger" id="q-clear">Очистити</button></div></div>' +
-      progress() + resTable(done) +
-      (done.length ? '<div class="card q-exp"><b>Вивантажити:</b> ' +
-        '<button class="btn sm primary" id="q-xlsx">Excel за методикою</button>' +
-        '<button class="btn sm" id="q-csv">Координати CSV</button><button class="btn sm" id="q-tps">Координати TPS</button>' +
-        '<span class="small muted">Excel: аркуші шаблону методики 09 і класифікація. CSV: формат бази крил Європи (Oleksa 2023). TPS: IdentiFly, tpsDig, MorphoJ.</span></div>' : '');
+      '<div class="q-head"><h2>' + L('Результат', 'Results') + '</h2><div class="q-add">' +
+      '<label for="q-file" class="btn sm primary">' + L('+ Додати фото', '+ Add photos') + '</label><label for="q-dir" class="btn sm">' + L('+ Папка', '+ Folder') + '</label>' +
+      '<button class="btn sm" id="q-opts-t">' + L('Масштаб і код', 'Scale and code') + '</button><button class="btn sm danger" id="q-clear">' + L('Очистити', 'Clear') + '</button></div></div>' +
+      progress() + resTable(done) + uaHint(done) +
+      (done.length ? '<div class="card q-exp"><b>' + L('Вивантажити:', 'Download:') + '</b> ' +
+        '<button class="btn sm primary" id="q-xlsx">' + L('Excel за методикою', 'Excel (methodology template)') + '</button>' +
+        '<button class="btn sm" id="q-csv">' + L('Координати CSV', 'Coordinates CSV') + '</button><button class="btn sm" id="q-tps">' + L('Координати TPS', 'Coordinates TPS') + '</button>' +
+        '<span class="small muted">' + L('Excel: аркуші шаблону методики 09 і класифікація. CSV: формат бази крил Європи (Oleksa 2023). TPS: IdentiFly, tpsDig, MorphoJ.',
+          'Excel: sheets of the BeeMorf methodology 09 template plus classification. CSV: format of the European wing database (Oleksa et al. 2023). TPS: IdentiFly, tpsDig, MorphoJ.') + '</span></div>' : '');
     Q.items.forEach(function (it) {
       var m = qs('canvas.q-mini[data-t="' + it.id + '"]', host); if (m) figure(m, it, 96);
       var f = qs('canvas.q-fig[data-t="' + it.id + '"]', host); if (f) figure(f, it, 420);
@@ -471,7 +542,7 @@
     b('q-stop', function () { Q.items.forEach(function (x) { if (x.st === 'wait') x.st = 'stop'; }); render(); });
     b('q-go', function () { Q.items.forEach(function (x) { if (x.st === 'stop') x.st = 'wait'; }); render(); run(); });
     b('q-clear', function () {
-      if (!window.confirm('Прибрати всі крила зі сторінки?')) return;
+      if (!window.confirm(L('Прибрати всі крила зі сторінки?', 'Remove all wings from the page?'))) return;
       Q.items.forEach(function (x) { if (!x.demo) URL.revokeObjectURL(x.src); });
       Q.items = []; qs('#q-edit').innerHTML = ''; render();
     });
@@ -523,9 +594,9 @@
       if (legend && r) {
         var y0 = H * s + leg / 2, fz = Math.round(leg / 4);
         x.fillStyle = '#1d1d1f'; x.font = '500 ' + fz + 'px -apple-system, Segoe UI, Roboto, sans-serif';
-        var ppm = parseFloat(Q.ppm), u2 = ppm ? ' мм' : ' пікс', v = function (px) { return ppm ? (px / ppm).toFixed(3) : px.toFixed(1); };
+        var ppm = parseFloat(Q.ppm), u2 = ppm ? L(' мм', ' mm') : L(' пікс', ' px'), v = function (px) { return ppm ? (px / ppm).toFixed(3) : px.toFixed(1); };
         x.fillText(it.file + '   a (2–4) = ' + v(r.ci_a) + u2 + '   b (1–2) = ' + v(r.ci_b) + u2, 10, y0 - fz * 0.7);
-        x.fillText('КІ a/b = ' + r.ci_goetze.toFixed(3) + '   100·b/a = ' + r.ci_alpatov.toFixed(2) + ' %   ДЗ ' + dsTxt(r) + ' ' + Math.abs(r.ds_angle).toFixed(1) + '°' +
+        x.fillText(L('КІ', 'CI') + ' a/b = ' + r.ci_goetze.toFixed(3) + '   100·b/a = ' + r.ci_alpatov.toFixed(2) + ' %   ' + L('ДЗ', 'DS') + ' ' + dsTxt(r) + ' ' + Math.abs(r.ds_angle).toFixed(1) + '°' +
           (it.cls ? '   ' + clsShort(it.cls) : ''), 10, y0 + fz * 0.7);
       }
     });
@@ -533,10 +604,12 @@
   function zoomFig(it) {
     if (!it || !it.landmarks) return;
     var d = document.createElement('dialog');
-    d.innerHTML = '<div class="dlg"><canvas class="q-big"></canvas><p class="small muted">Жовті точки: 19 точок методики (точка 5 червона). ' +
+    d.innerHTML = '<div class="dlg"><canvas class="q-big"></canvas><p class="small muted">' + L('Жовті точки: 19 точок методики (точка 5 червона). ' +
       'Помаранчева: жилка a (2–4), синя: жилка b (1–2), кубітальний індекс = a/b. Пунктир: побудова дискоїдального зміщення ' +
-      '(лінія через точки 19 і 7, перпендикуляр через точку 3; знак залежить від боку, де точка 5).</p></div>' +
-      '<div class="dlg-foot"><button class="btn" data-png>Зберегти PNG</button><button class="btn primary" data-close>Закрити</button></div>';
+      '(лінія через точки 19 і 7, перпендикуляр через точку 3; знак залежить від боку, де точка 5).',
+      'Yellow: the 19 landmarks (landmark 5 in red). Orange: vein a (2–4), blue: vein b (1–2), cubital index = a/b. Dashed: discoidal shift construction ' +
+      '(line through landmarks 19 and 7, perpendicular through landmark 3; the sign depends on the side of landmark 5).') + '</p></div>' +
+      '<div class="dlg-foot"><button class="btn" data-png>' + L('Зберегти PNG', 'Save PNG') + '</button><button class="btn primary" data-close>' + L('Закрити', 'Close') + '</button></div>';
     document.body.appendChild(d);
     var c = d.querySelector('canvas');
     figure(c, it, 1800, true);

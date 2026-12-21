@@ -277,3 +277,11 @@ details.card > summary { cursor: pointer; }
 .q-coords b { display: inline-block; min-width: 1.6rem; color: var(--muted); font-weight: 600; }
 .q-exp { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: 1rem; }
 .q-exp .small { flex-basis: 100%; }
+#nav .lang { margin-left: .3rem; min-height: 30px; padding: .2rem .6rem; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--muted); font: 600 .78rem/1 inherit; cursor: pointer; }
+#nav .lang:hover { color: var(--ink); border-color: var(--muted); }
+.q-ua { margin-top: 1rem; }
+.q-ua h3 { margin: 0 0 .4rem; font-size: 1rem; }
+.q-ua .tbl-wrap { box-shadow: none; border: 1px solid var(--line); margin: .4rem 0; }
+.q-ua .tbl td, .q-ua .tbl th { padding: .4rem .7rem; }
+.q-ua p { margin: .3rem 0; }
+.q-types { margin: .1rem 0 .4rem; padding-left: 1.2rem; } .q-types li { margin: .1rem 0; }
