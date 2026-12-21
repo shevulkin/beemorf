@@ -99,7 +99,7 @@
   /* Публічні сторінки мають справжні адреси (/quick, /help, /criteria) для пошуковиків;
      особисті розділи живуть за # і не індексуються. Список публічних адрес - app/Core/Seo.php. */
   var PUBLIC = ['', 'quick', 'help', 'criteria'];
-  var TITLES = { '': 'BeeMorf: морфометрія крила і визначення породи бджіл онлайн', quick: 'Розрахунок крила за фото | BeeMorf',
+  var TITLES = { '': 'BeeMorf: морфологія медоносної бджоли і визначення породи онлайн', quick: 'Морфометрія крила за фото | BeeMorf',
     help: 'Довідка | BeeMorf', criteria: 'Параметри і джерела норм | BeeMorf' };
   function PUB(p) { return BMApi.base + p; }
   function go(p) { history.pushState(null, '', PUB(p)); route(); }
@@ -142,7 +142,7 @@
 
   function nav(path) {
     path = path || location.hash.replace(/^#/, '').split('?')[0];
-    var items = [[PUB('quick'), L('Розрахунок', 'Analysis')]];
+    var items = [[PUB('quick'), L('Крило', 'Wing')]];
     if (S.me) {
       items.push(['#/cabinet', 'Кабінет']);
       items.push(['#/docs', 'Документи']);
@@ -164,9 +164,10 @@
   // ───────────────────────────────────────────── сторінки ───
   function home() {
     set(
-      '<section class="hero"><h1>Морфометрія крила медоносної бджоли</h1>' +
-      '<p>Завантажте фото правого переднього крила: BeeMorf сам ставить 19 точок і рахує кубітальний індекс, дискоїдальне зміщення ' +
-      'та розмір крила за методикою, сумісною з IdentiFly і відкритою базою крил Європи (Oleksa et al. 2023).</p></section>' +
+      '<section class="hero"><h1>Морфологія медоносної бджоли</h1>' +
+      '<p>BeeMorf визначає породу бджіл за сукупністю ознак методики: форма крила, кубітальний індекс і дискоїдальне зміщення, хоботок, тергіти, воскове дзеркальце, опушення, маса. ' +
+      'Висновок порівнює пробу з нормами наказу № 234/2015 та інших джерел.</p>' +
+      '<p>Крило - найшвидша ознака: завантажте фото правого переднього крила, і BeeMorf сам поставить 19 точок і порахує індекси за методикою, сумісною з IdentiFly і відкритою базою крил Європи (Oleksa et al. 2023).</p></section>' +
       '<div class="btns"><a class="btn primary big" href="' + PUB('quick') + '">Завантажити фото крил</a></div>' +
       (S.me ? '<div class="btns"><a class="btn big" href="#/cabinet">Мій кабінет: пасіки, сім\'ї, проби</a></div>'
             : '<div class="btns"><a class="btn big" href="#/login">Увійти, щоб зберігати пасіки й проби</a></div>') +
@@ -319,7 +320,7 @@
    */
   var Q = { items: [], ppm: '', seq: 0, open: {} };
   function quick() {
-    set('<h1>' + L('Розрахунок', 'Wing analysis') + '</h1><div id="q-start">' +
+    set('<h1>' + L('Морфометрія крила', 'Wing morphometry') + '</h1><div id="q-start">' +
       '<p class="muted">' + L('Завантажте одне чи кілька фото правого переднього крила. Точки ставляться автоматично, ' +
       'результат зʼявляється одразу. Фото не залишають ваш пристрій.', 'Upload one or more photos of the right forewing. The 19 landmarks are placed automatically and results appear at once. Photos never leave your device.') + '</p>' +
       (autoAvailable() ? '' : '<div class="callout">' + L('Модуль розпізнавання крила не завантажився. Оновіть сторінку.', 'The wing recognition module did not load. Reload the page.') + '</div>') +

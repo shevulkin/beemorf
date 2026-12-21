@@ -1,8 +1,8 @@
 {
   "id": "./",
-  "name": "BeeMorf: морфометрія бджіл",
+  "name": "BeeMorf: морфологія бджоли",
   "short_name": "BeeMorf",
-  "description": "Розмітка 19 точок крила, класичні ознаки за наказом 234/2015, облік проб і вивантаження TPS, CSV, Excel",
+  "description": "Морфологія медоносної бджоли: крило за фото (19 точок), ознаки тіла, висновок про породу за наказом 234/2015, облік проб і вивантаження TPS, CSV, Excel",
   "lang": "uk",
   "dir": "ltr",
   "start_url": "./#/",
@@ -18,7 +18,7 @@
     { "src": "assets/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
   "shortcuts": [
-    { "name": "Швидкий розрахунок крила", "url": "./#/quick", "icons": [{ "src": "assets/icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Морфометрія крила", "url": "./quick", "icons": [{ "src": "assets/icons/icon-192.png", "sizes": "192x192" }] },
     { "name": "Мій кабінет", "url": "./#/cabinet", "icons": [{ "src": "assets/icons/icon-192.png", "sizes": "192x192" }] }
   ]
 }
