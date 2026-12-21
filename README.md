@@ -73,7 +73,7 @@ Client ID і secret вписати в застосунку: Адміністру
 1. cPanel → **Domains**: піддомен `beemorf.medoizhka.com`, Document Root `public_html/beemorf`.
    Увімкнути SSL (без HTTPS не працюють Google-вхід і встановлення PWA).
 2. cPanel → **MySQL Databases**: база й користувач з ALL PRIVILEGES.
-3. cPanel → **Git Version Control** → Create → Clone URL репозиторію, шлях `repositories/beemorf` (не в public_html).
+3. cPanel → **Git Version Control** → Create → Clone URL `https://github.com/shevulkin/beemorf.git`, Repository Path `/home/nikaspro/repositories/beemorf` (не в public_html).
 4. У `~/public_html/beemorf/` створити `config.local.php` за зразком (доступи до бази, `admin_emails`).
 5. **Manage → Pull or Deploy → Deploy HEAD Commit**. `.cpanel.yml` копіює код у `public_html/beemorf`
    і виконує `php bin/cli.php migrate`.
