@@ -1047,7 +1047,7 @@
     return { rows: [], html: '<p class="small muted no-print">Кожна етикетка 2,5 × 2,5 см. Після друку обвести текст простим олівцем або писати олівцем по порожніх полях: чорнило розчиняється в спирті.</p>' +
       '<div style="display:flex;flex-wrap:wrap;gap:2mm">' + items.map(function (it) {
         var p = it.passport;
-        return '<div style="width:25mm;height:25mm;border:0.3mm solid #000;padding:1.2mm;font-size:6.5pt;line-height:1.25;overflow:hidden;box-sizing:border-box;background:#fff">' +
+        return '<div style="width:25mm;height:25mm;border:0.3mm solid #000;padding:1.2mm;font-size:6.5pt;line-height:1.25;overflow:hidden;box-sizing:border-box;background:#fff;color:#000">' +
           '<b>' + esc(p.sample) + '</b><br>' + esc(p.apiary) + '<br>Сімʼя ' + esc(p.colony) + '<br>' + esc(p.date || '') + '<br>' + esc(p.purpose) + '</div>';
       }).join('') + '</div>' };
   }

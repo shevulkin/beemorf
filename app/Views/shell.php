@@ -6,7 +6,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>BeeMorf: морфометрія крила бджоли</title>
 <meta name="description" content="Розмітка 19 точок крила медоносної бджоли, кубітальний індекс, дискоїдальне зміщення, експорт TPS і CSV.">
-<meta name="theme-color" content="#8a5a00">
+<meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="color-scheme" content="light dark">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
