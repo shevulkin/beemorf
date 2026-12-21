@@ -335,6 +335,45 @@
   var REJECT = { wrong: 'неправильно визначені точки', damaged: 'пошкоджене крило', photo: 'погане фото', left: 'ліве крило', other: 'інша причина' };
   var dsTxt = function (r) { return r.ds_sign > 0 ? '+' : r.ds_sign < 0 ? '−' : '0'; };
   var mm = function (px) { var k = parseFloat(Q.ppm); return k ? px / k : null; };
+  /* Зведена таблиця, як у DeepWings: рядок на кожне фото + СЕРЕДНЄ.
+     Лінія й підвиди: LDA на еталоні Nawrocka 2018; КІ за Гетце a/b і Алпатовим; ДЗ зі знаком у градусах. */
+  function pc(p) { return p == null ? '' : fmt(p * 100, 1); }
+  function clsCells(c) {
+    if (!c) return '<td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td>';
+    var h = '<td><b>' + esc(c.lineage[0].name) + '</b></td><td class="num">' + pc(c.lineage[0].p) + '</td>';
+    for (var k = 0; k < 3; k++) { var x = c.subspecies[k]; h += '<td>' + (x ? esc(sspName(x.name)) : '') + '</td><td class="num">' + (x ? pc(x.p) : '') + '</td>'; }
+    return h;
+  }
+  function resTable(done) {
+    var head = '<tr><th>Файл</th><th>Лінія</th><th>%</th><th>Підвид 1</th><th>%</th><th>Підвид 2</th><th>%</th><th>Підвид 3</th><th>%</th>' +
+      '<th>КІ a/b</th><th>Алпатов, %</th><th>ДЗ, °</th><th>Статус</th></tr>';
+    var dsv = function (a) { return a == null ? '' : (a > 0.05 ? '+' : a < -0.05 ? '−' : '') + fmt(Math.abs(a), 1); };
+    var rows = Q.items.map(function (it) {
+      var r = it.r;
+      if (!r) return '<tr><th>' + esc(it.file) + '</th><td colspan="11"></td><td class="' + (it.st === 'need' || it.bad ? 'bad-t' : 'muted') + '">' +
+        (it.bad ? 'не вдалося відкрити фото' : it.st === 'need' ? '✗ ' + esc(it.reason || NOWING) : 'аналіз…') + '</td></tr>';
+      return '<tr><th>' + esc(it.file) + '</th>' + clsCells(it.cls) + '<td class="num">' + fmt(r.ci_goetze, 3) + '</td><td class="num">' + fmt(r.ci_alpatov, 1) +
+        '</td><td class="num">' + dsv(r.ds_angle) + '</td><td>' + (it.st === 'ok' ? '<span class="ok-t">✓</span>' : '<span class="warn-t">✓ ' + esc(it.warn || 'низька впевненість') + '</span>') + '</td></tr>';
+    }).join('');
+    if (done.length) {
+      var mean = function (k) { return stats(done.map(function (x) { return x.r[k]; })).mean; };
+      rows += '<tr class="avg"><th>СЕРЕДНЄ (' + done.length + ')</th>' + clsCells(classifyLm(done.map(function (x) { return x.landmarks; }))) +
+        '<td class="num">' + fmt(mean('ci_goetze'), 3) + '</td><td class="num">' + fmt(mean('ci_alpatov'), 1) + '</td><td class="num">' + dsv(mean('ds_angle')) + '</td><td></td></tr>';
+    }
+    return '<div class="tbl-wrap"><table class="tbl restbl"><thead>' + head + '</thead><tbody>' + rows + '</tbody></table></div>';
+  }
+  /* Таблиця координат 19 точок (y від низу, як у CSV/TPS) з мініатюрою крила. */
+  function coordTable(done) {
+    if (!done.length) return '';
+    var h = '<tr><th></th><th>Файл</th>';
+    for (var i = 1; i <= BMWing.N; i++) h += '<th>x' + i + '</th><th>y' + i + '</th>';
+    return '<details class="card"><summary><b>Координати 19 точок</b> <span class="small muted">· пікселі, y від низу зображення, як у CSV і TPS</span></summary>' +
+      '<div class="tbl-wrap" style="margin-top:.6rem"><table class="tbl coordtbl"><thead>' + h + '</tr></thead><tbody>' +
+      done.map(function (it) {
+        return '<tr><td><canvas class="q-mini" data-t="' + it.id + '" title="Збільшити"></canvas></td><th>' + esc(it.file) + '</th>' +
+          it.landmarks.map(function (p) { return '<td class="num">' + Math.round(p[0]) + '</td><td class="num">' + Math.round(it.h - p[1]) + '</td>'; }).join('') + '</tr>';
+      }).join('') + '</tbody></table></div></details>';
+  }
   function render() {
     var host = qs('#q-out');
     if (!host) return;
@@ -350,6 +389,7 @@
     var ab = function (st) { return parseFloat(Q.ppm) ? { mean: mm(st.mean), sd: st.sd != null ? mm(st.sd) : null } : st; };
     host.innerHTML =
       '<h2>Результат' + (busy ? ' <span class="small muted">· обробляю ' + busy + '…</span>' : '') + '</h2>' +
+      resTable(done) + coordTable(done) +
       (done.length ? '<div class="grid">' +
         kpi(done.length + (nEx ? '<span class="small muted"> + ' + nEx + ' брак</span>' : ''), 'Крил у розрахунку') +
         kpi(pm(ab(A), parseFloat(Q.ppm) ? 3 : 1), 'Жилка a (точки 2–4),' + unitAB) +
@@ -365,10 +405,10 @@
         '<p class="small muted" style="margin-bottom:0">Excel: аркуші й колонки шаблону даних методики (2_вимірювання_тіла, 3_крила_data, 4_крила_координати, 6_висновок_сімʼя) ' +
         'та додатковий аркуш з імовірностями лінії й підвиду. CSV: формат відкритої бази крил Європи (Oleksa et al. 2023, Zenodo), y від низу зображення. ' +
         'TPS: для IdentiFly, tpsDig і MorphoJ' + (parseFloat(Q.ppm) ? ', з масштабом' : '; задайте масштаб, щоб файл мав SCALE') + '.</p></div>' +
-        clsBlock(classifyLm(done.map(function (x) { return x.landmarks; }))) + explain(g.mean, share(pos)) +
+        '<details class="card"><summary><b>Лінія й підвид: графік і пояснення</b></summary>' + clsBlock(classifyLm(done.map(function (x) { return x.landmarks; }))) + explain(g.mean, share(pos)) + '</details>' +
         (done.length < 20 ? '<p class="small muted">Для оцінки сімʼї методика радить не менше 20 крил (ознайомче дослідження: 10).</p>' : '') : '') +
-      (Q.items.some(function (x) { return x.st === 'need'; }) ? '<div class="callout">Деякі фото не розпізнано: причина під кожним фото. Найкраще працює фото одного переднього крила, чітке, на світлому тлі.</div>' : '') +
-      '<div class="qwings">' + Q.items.map(function (it) {
+      (Q.items.some(function (x) { return x.st === 'need'; }) ? '<div class="callout">Деякі фото не розпізнано: причина в колонці «Статус». Найкраще працює фото одного переднього крила, чітке, на світлому тлі.</div>' : '') +
+      '<h3>Крила з точками й вимірами</h3><div class="qwings">' + Q.items.map(function (it) {
         var r = it.r;
         return '<div class="qwing' + (it.excl ? ' excl' : '') + '"><canvas class="q-fig" data-t="' + it.id + '" title="Збільшити"></canvas>' +
           '<div class="qw-body"><div class="title">' + esc(it.file) + ' ' + badge(AUTO_ST, it.st) + '</div><div class="small">' +
@@ -383,7 +423,10 @@
           '</div></div>';
       }).join('') + '</div>' +
       '<div class="btns"><button class="btn danger" id="q-clear">Очистити все</button></div>';
-    Q.items.forEach(function (it) { var c = qs('canvas[data-t="' + it.id + '"]', host); if (c) figure(c, it, 360); });
+    Q.items.forEach(function (it) {
+      var c = qs('canvas.q-fig[data-t="' + it.id + '"]', host); if (c) figure(c, it, 360);
+      var m = qs('canvas.q-mini[data-t="' + it.id + '"]', host); if (m) figure(m, it, 120);
+    });
     var byId = function (id) { return Q.items.filter(function (x) { return x.id === +id; })[0]; };
     qsa('[data-q]', host).forEach(function (a) { a.addEventListener('click', function () { openFix(+a.getAttribute('data-q')); }); });
     qsa('[data-z]', host).forEach(function (a) { a.addEventListener('click', function () { zoomFig(byId(a.getAttribute('data-z'))); }); });

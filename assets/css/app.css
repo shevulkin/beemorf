@@ -244,3 +244,13 @@ dialog .dlg-foot { display: flex; gap: .5rem; justify-content: flex-end; padding
   .tabs { width: auto; }
 }
 .warn-t { color: var(--warn); }
+.restbl { margin-bottom: 0; }
+.restbl tr.avg th, .restbl tr.avg td { background: var(--card-2); font-weight: 600; }
+.restbl tr.avg th { color: var(--bad, #d70015); }
+.ok-t { color: var(--ok); font-weight: 700; }
+.bad-t { color: var(--bad); white-space: normal !important; min-width: 16rem; }
+.restbl .warn-t { white-space: normal; }
+.q-mini { width: 120px; height: auto; display: block; border-radius: 6px; cursor: zoom-in; }
+.coordtbl td, .coordtbl th { padding: .35rem .5rem; font-size: .8rem; }
+details.card > summary { cursor: pointer; }
+#q-out > .tbl-wrap { margin: .5rem 0 1rem; }
