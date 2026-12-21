@@ -525,8 +525,10 @@
       var r = it.r;
       if (it.st === 'run') return '<tr><td><canvas class="q-mini" data-t="' + it.id + '"></canvas></td><th>' + esc(it.file) + '</th><td colspan="12">' +
         '<div class="q-bar sm"><i id="pb-' + it.id + '" style="width:' + Math.round(it.pct || 0) + '%"></i></div><span class="small" id="ps-' + it.id + '">' + (STAGES[it.stage] ? STAGES[it.stage][0] : '') + '</span></td></tr>';
+      if (it.bad || it.st === 'need') return '<tr class="q-fail"><td><canvas class="q-mini" data-t="' + it.id + '"></canvas></td><th>' + esc(it.file) + '</th><td colspan="12"><div class="q-failin">' +
+        '<span class="bad-t">✗ ' + (it.bad ? 'не вдалося відкрити фото' : esc(reasonTxt(it.reason) || NOWING)) + ' <span class="muted">Не входить у результат.</span></span>' +
+        '<button type="button" class="btn sm q-del" data-del="' + it.id + '">✕ Видалити</button></div></td></tr>';
       if (!r) return '<tr><td><canvas class="q-mini" data-t="' + it.id + '"></canvas></td><th>' + esc(it.file) + '</th><td colspan="11"></td><td class="' + (it.st === 'need' || it.bad ? 'bad-t' : 'muted') + '">' +
-        (it.bad || it.st === 'need' ? '<button type="button" class="btn sm q-del" data-del="' + it.id + '" title="Видалити фото зі списку">✕ Видалити</button> ' : '') +
         (it.bad ? L('не вдалося відкрити фото', 'could not open the photo') : it.st === 'need' ? '✗ ' + esc(reasonTxt(it.reason) || NOWING) :
           it.st === 'run' ? '<div class="q-bar sm"><i id="pb-' + it.id + '" style="width:' + Math.round(it.pct || 0) + '%"></i></div><span class="small" id="ps-' + it.id + '">' + (STAGES[it.stage] ? STAGES[it.stage][0] : '') + '</span>' :
           AUTO_ST[it.st] ? AUTO_ST[it.st][0] : '') + '</td></tr>';
@@ -559,7 +561,10 @@
     if (busy) return '<div class="card q-prog"><div><b>' + L('Аналіз: ', 'Analysing: ') + (n - busy - stopped + 1) + L(' з ', ' of ') + (n - stopped) + '</b> <span class="small muted">' + L('фото рахуються самі, по одному', 'photos are processed automatically, one by one') + '</span></div>' +
       '<div class="q-bar"><i id="pb-all" style="width:' + Math.round(100 * (n - busy - stopped) / Math.max(1, n - stopped)) + '%"></i></div><b class="small" id="ps-all"></b>' +
       '<button class="btn" id="q-stop">' + L('Зупинити', 'Stop') + '</button></div>';
+    var bad = Q.items.filter(function (x) { return x.bad || x.st === 'need'; }).length;
     if (stopped) return '<div class="card q-prog"><div><b>' + L('Зупинено.', 'Stopped.') + '</b> ' + L('Не пораховано ', 'Not analysed: ') + stopped + L(' з ', ' of ') + n + L(' фото.', ' photos.') + '</div><button class="btn primary" id="q-go">' + L('Продовжити', 'Continue') + '</button></div>';
+    if (bad) return '<div class="card q-prog"><div><b>Пораховано ' + (n - bad) + ' з ' + n + ' фото.</b> <span class="bad-t">' + bad + ' не розпізнано</span> <span class="small muted">- у результат і середнє вони не входять.</span></div>' +
+      '<button class="btn" id="q-delbad">Видалити нерозпізнані (' + bad + ')</button></div>';
     return '';
   }
   function render() {
@@ -572,7 +577,6 @@
     host.innerHTML =
       '<div class="q-head"><h2>' + L('Результат', 'Results') + '</h2><div class="q-add">' +
       '<label for="q-file" class="btn sm primary">' + L('+ Додати фото', '+ Add photos') + '</label><label for="q-dir" class="btn sm">' + L('+ Папка', '+ Folder') + '</label>' +
-      (Q.items.some(function (x) { return x.bad || x.st === 'need'; }) ? '<button class="btn sm" id="q-delbad">Прибрати нерозраховані (' + Q.items.filter(function (x) { return x.bad || x.st === 'need'; }).length + ')</button>' : '') +
       '<button class="btn sm" id="q-opts-t">' + L('Масштаб і код', 'Scale and code') + '</button><button class="btn sm danger" id="q-clear">' + L('Очистити', 'Clear') + '</button></div></div>' +
       progress() + resTable(done) + uaHint(done) +
       (done.length ? '<div class="card q-exp"><b>' + L('Вивантажити:', 'Download:') + '</b> ' +
