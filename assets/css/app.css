@@ -258,3 +258,22 @@ details.card > summary { cursor: pointer; }
 .q-prog > div:first-child { flex: 1 1 14rem; }
 .q-bar { flex: 2 1 12rem; height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; }
 .q-bar i { display: block; height: 100%; background: var(--accent); border-radius: 4px; transition: width .3s; }
+.q-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; margin: .4rem 0 .6rem; }
+.q-head h2 { margin: 0; }
+.q-add { display: flex; flex-wrap: wrap; gap: .4rem; }
+.btn.sm { min-height: 32px; padding: .3rem .85rem; font-size: .85rem; }
+.q-opts { margin: 0 0 .6rem; }
+.q-opts[hidden] { display: none; }
+#q-out.over { outline: 2px dashed var(--accent); outline-offset: 6px; border-radius: var(--r); }
+.restbl .q-mini { width: 96px; }
+.restbl td:first-child { padding: .3rem .5rem; width: 1%; }
+.restbl tr.q-row { cursor: pointer; }
+.restbl tr.q-row:hover td, .restbl tr.q-row:hover th, .restbl tr.q-row.open td, .restbl tr.q-row.open th { background: var(--card-2); }
+.restbl tr.q-det td { white-space: normal; background: var(--card-2); }
+.q-det-in { display: flex; flex-wrap: wrap; gap: 1rem; align-items: flex-start; }
+.q-det-in .q-fig { width: 420px; max-width: 100%; height: auto; border-radius: 8px; cursor: zoom-in; }
+.q-det-in > div { flex: 1 1 18rem; }
+.q-coords { display: grid; grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr)); gap: .15rem .8rem; font-size: .82rem; font-variant-numeric: tabular-nums; }
+.q-coords b { display: inline-block; min-width: 1.6rem; color: var(--muted); font-weight: 600; }
+.q-exp { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: 1rem; }
+.q-exp .small { flex-basis: 100%; }

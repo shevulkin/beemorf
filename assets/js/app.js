@@ -268,9 +268,9 @@
    * Ручний редактор лише для виправлення крил із позначкою «перевірити».
    * Фото й результати живуть лише в памʼяті браузера, на сервер нічого не йде.
    */
-  var Q = { items: [], ppm: '', seq: 0 };
+  var Q = { items: [], ppm: '', seq: 0, open: {} };
   function quick() {
-    set('<h1>Розрахунок</h1>' +
+    set('<h1>Розрахунок</h1><div id="q-start">' +
       '<p class="muted">Завантажте одне чи кілька фото правого переднього крила. Точки ставляться автоматично, ' +
       'результат зʼявляється одразу. Фото не залишають ваш пристрій.</p>' +
       (autoAvailable() ? '' : '<div class="callout">Модуль розпізнавання крила не завантажився. Оновіть сторінку.</div>') +
@@ -280,11 +280,11 @@
       '<label class="btn">Вибрати папку<input type="file" webkitdirectory directory multiple id="q-dir" hidden></label>' +
       '<label class="btn">Зняти камерою<input type="file" accept="image/*" capture="environment" id="q-cam" hidden></label>' +
       '<button class="btn" id="q-demo">Приклад</button>' +
-      '</div>' +
-      '<details class="small" style="text-align:left;margin-top:.6rem"><summary>Масштаб і код проби (необовʼязково)</summary><div class="form cols" style="margin-top:.5rem">' +
+      '</div></div></div>' +
+      '<details class="small q-opts" id="q-opts"><summary>Масштаб і код проби (необовʼязково)</summary><div class="form cols" style="margin-top:.5rem">' +
       '<div class="field"><label>Масштаб, пікселів на мм</label><input type="number" step="any" min="0" id="q-ppm" value="' + esc(Q.ppm) + '">' +
       '<div class="help">1200 dpi = 47,244; 2400 dpi = 94,488. Дає довжини в мм і SCALE у TPS; індекси від масштабу не залежать.</div></div>' +
-      '<div class="field"><label>Код проби</label><input id="q-sample" value="' + esc(Q.sample || '') + '" placeholder="UA-ZK-0001"><div class="help">Піде в колонку sample вивантаження.</div></div></div></details></div>' +
+      '<div class="field"><label>Код проби</label><input id="q-sample" value="' + esc(Q.sample || '') + '" placeholder="UA-ZK-0001"><div class="help">Піде в колонку sample вивантаження.</div></div></div></details>' +
       '<div id="q-out"></div><div id="q-edit"></div>');
     function add(files) {
       Array.prototype.slice.call(files || []).forEach(function (f) {
@@ -314,7 +314,12 @@
         (function more() { rd.readEntries(function (es) { if (!es.length) return res(); all = all.concat(es); more(); }, function () { res(); }); })();
       }).then(function () { return Promise.all(all.map(function (e) { return walk(e, out); })); });
     }
-    drop.addEventListener('drop', function (e) {
+    var out0 = qs('#q-out');
+    ['dragenter', 'dragover'].forEach(function (ev) { out0.addEventListener(ev, function (e) { e.preventDefault(); out0.classList.add('over'); }); });
+    ['dragleave', 'drop'].forEach(function (ev) { out0.addEventListener(ev, function (e) { e.preventDefault(); out0.classList.remove('over'); }); });
+    out0.addEventListener('drop', onDrop);
+    drop.addEventListener('drop', onDrop);
+    function onDrop(e) {
       var items = e.dataTransfer.items, ents = [];
       if (items) for (var i = 0; i < items.length; i++) { var en = items[i].webkitGetAsEntry && items[i].webkitGetAsEntry(); if (en) ents.push(en); }
       if (!ents.some(function (en) { return en.isDirectory; })) return add(e.dataTransfer.files);
@@ -322,7 +327,7 @@
       Promise.all(ents.map(function (en) { return walk(en, out); })).then(function () {
         add(out.sort(function (a, b) { return a.name.localeCompare(b.name); }));
       });
-    });
+    }
     qs('#q-demo').addEventListener('click', function () {
       var D = BMWing.DEMO;
       if (!Q.ppm) Q.ppm = String(D.pxPerMm);
@@ -379,20 +384,31 @@
     for (var k = 0; k < 3; k++) { var x = c.subspecies[k]; h += '<td>' + (x ? esc(sspName(x.name)) : '') + '</td><td class="num">' + (x ? pc(x.p) : '') + '</td>'; }
     return h;
   }
+  /* Розгорнутий рядок: малюнок з точками й відрізками, довжини a і b, координати 19 точок (y від низу, як у CSV/TPS). */
+  function detailRow(it) {
+    var r = it.r, k = parseFloat(Q.ppm), u = k ? ' мм' : ' пікс', L = function (v) { return fmt(k ? v / k : v, k ? 3 : 1); };
+    return '<tr class="q-det"><td colspan="14"><div class="q-det-in"><canvas class="q-fig" data-t="' + it.id + '" title="Збільшити"></canvas><div>' +
+      '<p class="small" style="margin-top:0">Жилка a (2–4) ' + L(r.ci_a) + u + ' · жилка b (1–2) ' + L(r.ci_b) + u +
+      (r.centroid_mm ? ' · розмір центроїда ' + fmt(r.centroid_mm, 3) + ' мм' : '') + '</p>' +
+      '<div class="q-coords">' + it.landmarks.map(function (p, i) { return '<span><b>' + (i + 1) + '</b> ' + Math.round(p[0]) + ', ' + Math.round(it.h - p[1]) + '</span>'; }).join('') + '</div>' +
+      '<p class="small muted">Координати в пікселях, y від низу зображення, як у CSV і TPS.</p>' +
+      '<div class="btns"><button class="btn sm" data-z="' + it.id + '">Збільшити і зберегти PNG</button><button class="btn sm" data-q="' + it.id + '">Виправити точки</button></div>' +
+      '</div></div></td></tr>';
+  }
   function resTable(done) {
-    var head = '<tr><th>Файл</th><th>Лінія</th><th>%</th><th>Підвид 1</th><th>%</th><th>Підвид 2</th><th>%</th><th>Підвид 3</th><th>%</th>' +
+    var head = '<tr><th></th><th>Файл</th><th>Лінія</th><th>%</th><th>Підвид 1</th><th>%</th><th>Підвид 2</th><th>%</th><th>Підвид 3</th><th>%</th>' +
       '<th>КІ a/b (90 % межі)</th><th>Алпатов, %</th><th>ДЗ, °</th><th>Статус</th></tr>';
     var dsv = function (a) { return a == null ? '' : (a > 0.05 ? '+' : a < -0.05 ? '−' : '') + fmt(Math.abs(a), 1); };
     var rows = Q.items.map(function (it) {
       var r = it.r;
-      if (!r) return '<tr><th>' + esc(it.file) + '</th><td colspan="11"></td><td class="' + (it.st === 'need' || it.bad ? 'bad-t' : 'muted') + '">' +
+      if (!r) return '<tr><td><canvas class="q-mini" data-t="' + it.id + '"></canvas></td><th>' + esc(it.file) + '</th><td colspan="11"></td><td class="' + (it.st === 'need' || it.bad ? 'bad-t' : 'muted') + '">' +
         (it.bad ? 'не вдалося відкрити фото' : it.st === 'need' ? '✗ ' + esc(it.reason || NOWING) : it.st === 'stop' ? 'зупинено' : it.st === 'wait' ? 'у черзі' : 'аналіз…') + '</td></tr>';
-      return '<tr><th>' + esc(it.file) + '</th>' + clsCells(it.cls) + '<td class="num">' + ciTxt(it) + '</td><td class="num">' + fmt(r.ci_alpatov, 1) +
-        '</td><td class="num">' + dsv(r.ds_angle) + '</td><td>' + stTxt(it) + '</td></tr>';
+      return '<tr class="q-row' + (Q.open[it.id] ? ' open' : '') + '" data-row="' + it.id + '" title="Натисніть, щоб побачити точки й виміри"><td><canvas class="q-mini" data-t="' + it.id + '" title="Збільшити"></canvas></td><th>' + esc(it.file) + '</th>' + clsCells(it.cls) + '<td class="num">' + ciTxt(it) + '</td><td class="num">' + fmt(r.ci_alpatov, 1) +
+        '</td><td class="num">' + dsv(r.ds_angle) + '</td><td>' + stTxt(it) + '</td></tr>' + (Q.open[it.id] ? detailRow(it) : '');
     }).join('');
     if (done.length > 1) {
       var mean = function (k) { return stats(done.map(function (x) { return x.r[k]; })).mean; };
-      rows += '<tr class="avg"><th>СЕРЕДНЄ (' + done.length + ')</th>' + clsCells(classifyLm(done.map(function (x) { return x.landmarks; }))) +
+      rows += '<tr class="avg"><td></td><th>СЕРЕДНЄ (' + done.length + ')</th>' + clsCells(classifyLm(done.map(function (x) { return x.landmarks; }))) +
         '<td class="num">' + fmt(mean('ci_goetze'), 2) + '</td><td class="num">' + fmt(mean('ci_alpatov'), 1) + '</td><td class="num">' + dsv(mean('ds_angle')) + '</td><td></td></tr>';
     }
     return '<div class="tbl-wrap"><table class="tbl restbl"><thead>' + head + '</thead><tbody>' + rows + '</tbody></table></div>';
@@ -422,63 +438,30 @@
   function render() {
     var host = qs('#q-out');
     if (!host) return;
+    var st = qs('#q-start'); if (st) st.hidden = !!Q.items.length; // після першого фото велика зона ховається
+    var op = qs('#q-opts'); if (op) op.hidden = !!Q.items.length && !Q.optsShown;
     if (!Q.items.length) { host.innerHTML = ''; return; }
-    var done = qUsed(), busy = Q.items.filter(function (x) { return x.st === 'wait' || x.st === 'run'; }).length;
-    var nEx = qDone().length - done.length;
-    var col = function (k) { return stats(done.map(function (x) { return x.r[k]; })); };
-    var g = col('ci_goetze'), al = col('ci_alpatov'), A = col('ci_a'), B = col('ci_b'), cm = col('centroid_mm');
-    var pos = done.filter(function (x) { return x.r.ds_sign > 0; }).length, neg = done.filter(function (x) { return x.r.ds_sign < 0; }).length;
-    var share = function (k) { return done.length ? 100 * k / done.length : null; };
-    var pm = function (st, n) { return fmt(st.mean, n) + (st.sd != null ? '<span class="small muted"> ± ' + fmt(st.sd, n) + '</span>' : ''); };
-    var unitAB = parseFloat(Q.ppm) ? ' мм' : ' пікс';
-    var ab = function (st) { return parseFloat(Q.ppm) ? { mean: mm(st.mean), sd: st.sd != null ? mm(st.sd) : null } : st; };
+    var done = qUsed();
     host.innerHTML =
-      '<h2>Результат</h2>' + progress() +
-      resTable(done) + coordTable(done) +
-      (done.length ? '<div class="grid">' +
-        kpi(done.length + (nEx ? '<span class="small muted"> + ' + nEx + ' брак</span>' : ''), 'Крил у розрахунку') +
-        kpi(pm(ab(A), parseFloat(Q.ppm) ? 3 : 1), 'Жилка a (точки 2–4),' + unitAB) +
-        kpi(pm(ab(B), parseFloat(Q.ppm) ? 3 : 1), 'Жилка b (точки 1–2),' + unitAB) +
-        kpi(pm(g, 2), 'Кубітальний індекс за Гетце a/b') +
-        kpi(pm(al, 1) + ' %', 'Кубітальний індекс за Алпатовим 100·b/a') +
-        kpi(fmt(share(pos), 0) + ' %', 'Дискоїдальне зміщення + (0: ' + fmt(share(done.length - pos - neg), 0) + ' %, −: ' + fmt(share(neg), 0) + ' %)') +
-        (cm.n ? kpi(fmt(cm.mean, 3) + ' мм', 'Розмір центроїда') : '') +
-        '</div>' +
-        '<div class="card"><h3 style="margin-top:0">Вивантаження</h3>' +
-        '<div class="btns"><button class="btn primary" id="q-xlsx">Дані за методикою, Excel</button>' +
-        '<button class="btn" id="q-csv">Координати, CSV</button><button class="btn" id="q-tps">Координати, TPS</button></div>' +
-        '<p class="small muted" style="margin-bottom:0">Excel: аркуші й колонки шаблону даних методики (2_вимірювання_тіла, 3_крила_data, 4_крила_координати, 6_висновок_сімʼя) ' +
-        'та додатковий аркуш з імовірностями лінії й підвиду. CSV: формат відкритої бази крил Європи (Oleksa et al. 2023, Zenodo), y від низу зображення. ' +
-        'TPS: для IdentiFly, tpsDig і MorphoJ' + (parseFloat(Q.ppm) ? ', з масштабом' : '; задайте масштаб, щоб файл мав SCALE') + '.</p></div>' +
-        '<details class="card"><summary><b>Лінія й підвид: графік і пояснення</b></summary>' + clsBlock(classifyLm(done.map(function (x) { return x.landmarks; }))) + explain(g.mean, share(pos)) + '</details>' +
-        (done.length < 20 ? '<p class="small muted">Для оцінки сімʼї методика радить не менше 20 крил (ознайомче дослідження: 10).</p>' : '') : '') +
-      (Q.items.some(function (x) { return x.st === 'need'; }) ? '<div class="callout">Деякі фото не розпізнано: причина в колонці «Статус». Найкраще працює фото одного переднього крила, чітке, на світлому тлі.</div>' : '') +
-      '<h3>Крила з точками й вимірами</h3><div class="qwings">' + Q.items.map(function (it) {
-        var r = it.r;
-        return '<div class="qwing' + (it.excl ? ' excl' : '') + '"><canvas class="q-fig" data-t="' + it.id + '" title="Збільшити"></canvas>' +
-          '<div class="qw-body"><div class="title">' + esc(it.file) + ' ' + badge(AUTO_ST, it.st) + '</div><div class="small">' +
-          (r ? 'a ' + fmt(parseFloat(Q.ppm) ? mm(r.ci_a) : r.ci_a, parseFloat(Q.ppm) ? 3 : 1) + ' · b ' + fmt(parseFloat(Q.ppm) ? mm(r.ci_b) : r.ci_b, parseFloat(Q.ppm) ? 3 : 1) + unitAB +
-               ' · КІ ' + ciTxt(it) + ' · ' + fmt(r.ci_alpatov, 1) + ' % · ДЗ ' + dsTxt(r) + ' ' + fmt(Math.abs(r.ds_angle), 1) + '°' +
-               (it.cls ? '<br><span class="muted">' + esc(clsShort(it.cls)) + '</span>' : '') +
-               (it.warn ? '<br><span class="warn-t">' + esc(it.warn) + '</span>' : '')
-             : '<span class="muted">' + (it.bad ? 'не вдалося відкрити фото' : it.st === 'need' ? esc(it.reason || NOWING) : it.st === 'run' ? 'Аналіз… (на великому фото до 10 с)' : '&nbsp;') + '</span>') +
-          '</div>' +
-          (r ? '<div class="qw-tools">' +
-               '<button class="linkbtn" data-z="' + it.id + '">Збільшити</button><button class="linkbtn" data-q="' + it.id + '">Редагувати</button></div>' : '') +
-          '</div></div>';
-      }).join('') + '</div>' +
-      '<div class="btns"><button class="btn danger" id="q-clear">Очистити все</button></div>';
+      '<div class="q-head"><h2>Результат</h2><div class="q-add">' +
+      '<label for="q-file" class="btn sm primary">+ Додати фото</label><label for="q-dir" class="btn sm">+ Папка</label>' +
+      '<button class="btn sm" id="q-opts-t">Масштаб і код</button><button class="btn sm danger" id="q-clear">Очистити</button></div></div>' +
+      progress() + resTable(done) +
+      (done.length ? '<div class="card q-exp"><b>Вивантажити:</b> ' +
+        '<button class="btn sm primary" id="q-xlsx">Excel за методикою</button>' +
+        '<button class="btn sm" id="q-csv">Координати CSV</button><button class="btn sm" id="q-tps">Координати TPS</button>' +
+        '<span class="small muted">Excel: аркуші шаблону методики 09 і класифікація. CSV: формат бази крил Європи (Oleksa 2023). TPS: IdentiFly, tpsDig, MorphoJ.</span></div>' : '');
     Q.items.forEach(function (it) {
-      var c = qs('canvas.q-fig[data-t="' + it.id + '"]', host); if (c) figure(c, it, 360);
-      var m = qs('canvas.q-mini[data-t="' + it.id + '"]', host); if (m) figure(m, it, 120);
+      var m = qs('canvas.q-mini[data-t="' + it.id + '"]', host); if (m) figure(m, it, 96);
+      var f = qs('canvas.q-fig[data-t="' + it.id + '"]', host); if (f) figure(f, it, 420);
     });
     var byId = function (id) { return Q.items.filter(function (x) { return x.id === +id; })[0]; };
-    qsa('[data-q]', host).forEach(function (a) { a.addEventListener('click', function () { openFix(+a.getAttribute('data-q')); }); });
-    qsa('[data-z]', host).forEach(function (a) { a.addEventListener('click', function () { zoomFig(byId(a.getAttribute('data-z'))); }); });
-    qsa('canvas[data-t]', host).forEach(function (c) { c.addEventListener('click', function () { var it = byId(c.getAttribute('data-t')); if (it.landmarks) zoomFig(it); }); });
-    qsa('[data-x]', host).forEach(function (cb) { cb.addEventListener('change', function () { byId(cb.getAttribute('data-x')).excl = cb.checked ? 'wrong' : null; render(); }); });
-    qsa('[data-w]', host).forEach(function (sel) { sel.addEventListener('change', function () { byId(sel.getAttribute('data-w')).excl = sel.value; render(); }); });
+    qsa('[data-q]', host).forEach(function (a) { a.addEventListener('click', function (e) { e.stopPropagation(); openFix(+a.getAttribute('data-q')); }); });
+    qsa('[data-z]', host).forEach(function (a) { a.addEventListener('click', function (e) { e.stopPropagation(); zoomFig(byId(a.getAttribute('data-z'))); }); });
+    qsa('canvas[data-t]', host).forEach(function (c) { c.addEventListener('click', function (e) { e.stopPropagation(); var it = byId(c.getAttribute('data-t')); if (it && it.landmarks) zoomFig(it); }); });
+    qsa('tr[data-row]', host).forEach(function (tr) { tr.addEventListener('click', function () { var id = tr.getAttribute('data-row'); Q.open[id] = !Q.open[id]; render(); }); });
     function b(id, fn) { var el = qs('#' + id, host); if (el) el.addEventListener('click', fn); }
+    b('q-opts-t', function () { Q.optsShown = !Q.optsShown; var o = qs('#q-opts'); if (o) { o.hidden = !Q.optsShown; o.open = Q.optsShown; } });
     var base = function () { return (Q.sample || 'beemorf').replace(/[^\w.-]+/g, '_'); };
     b('q-xlsx', function () { download(base() + '.xlsx', '', BMXlsx.build(methodSheets())); });
     b('q-tps', function () {
