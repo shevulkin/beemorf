@@ -204,18 +204,19 @@
     if (AW !== null) return AW;
     try {
       AW = new Worker(document.body.getAttribute('data-worker'));
-      AW.onmessage = function (e) { var cb = awWait[e.data.id]; delete awWait[e.data.id]; if (cb) cb(e.data); };
+      AW.onmessage = function (e) { var cb = awWait[e.data.id]; if (!cb) return; if (cb(e.data) !== false) delete awWait[e.data.id]; };
       AW.onerror = function () { AW = false; Object.keys(awWait).forEach(function (k) { awWait[k]({ error: 'worker' }); delete awWait[k]; }); };
     } catch (e) { AW = false; }
     return AW;
   }
   function abs(u) { return new URL(u, location.href).href; }
-  function detectData(data) {
+  function detectData(data, onProg) {
     var w = autoWorker();
-    if (!w) return window.BMAuto.ready().then(function () { return window.BMAuto.detect(data); });
+    if (!w) return window.BMAuto.ready().then(function () { return window.BMAuto.detect(data, { onProgress: onProg }); });
     return new Promise(function (res, rej) {
       var id = ++awSeq;
       awWait[id] = function (m) {
+        if (m.progress) { if (onProg) onProg(m.progress.stage, m.progress.f); return false; } // проміжний етап, чекаємо далі
         if (m.error === 'worker') return window.BMAuto.ready().then(function () { return window.BMAuto.detect(data); }).then(res, rej);
         if (m.error) rej(new Error(m.error)); else res(m.result);
       };
@@ -234,11 +235,11 @@
     if (/^Крило дрібне/.test(t)) return 'The wing is small on the photo; indices are approximate. Take the photo closer.';
     return t;
   }
-  function autoDetect(img) {
+  function autoDetect(img, onProg) {
     if (!autoAvailable()) return Promise.resolve(null);
     var c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
     var x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0);
-    return detectData(x.getImageData(0, 0, c.width, c.height)).then(function (r) {
+    return detectData(x.getImageData(0, 0, c.width, c.height), onProg).then(function (r) {
       var info = (r && r.info) || {};
       if (!r || !r.landmarks || r.landmarks.length !== BMWing.N) return { landmarks: null, reliable: false, info: info, reason: info.reason || NOWING };
       return { landmarks: r.landmarks.map(function (p) { return [+(+p[0]).toFixed(2), +(+p[1]).toFixed(2)]; }), reliable: !!r.reliable, info: info, warning: info.warning || '' };
@@ -371,20 +372,50 @@
       : '<span class="warn-t">⚠ ' + L('перевірити точки', 'check points') + (it.warn ? ': ' + esc(reasonTxt(it.warn)) : '') + '</span>';
   }
   var running = false;
+  /* Етапи аналізу одного фото з частками загальної шкали. Етапи всередині розпізнавання
+     (пошук крила, точки, перевірка) приходять від модуля BMAuto через onProgress, якщо він їх повідомляє;
+     інакше шкала рухається за оцінкою часу (≈1,3 с на мегапіксель) і перескакує, коли етап справді завершено. */
+  var STAGES = { load: ['Завантаження фото', 0, 8], prep: ['Підготовка зображення', 8, 14], search: ['Пошук крила', 14, 45],
+    landmarks: ['Розстановка точок', 45, 80], check: ['Перевірка крила', 80, 90], classify: ['Класифікація', 90, 100] };
+  function setStage(it, st, f) {
+    var g = STAGES[st] || STAGES.search;
+    it.stage = st; it.pct = Math.max(it.pct || 0, g[1] + (g[2] - g[1]) * Math.min(1, Math.max(0, f || 0)));
+    paintProg(it);
+  }
+  function paintProg(it) {
+    var b = document.getElementById('pb-' + it.id), t = document.getElementById('ps-' + it.id);
+    if (b) b.style.width = Math.round(it.pct || 0) + '%';
+    if (t) t.textContent = (STAGES[it.stage] ? STAGES[it.stage][0] : 'Аналіз') + ' · ' + Math.round(it.pct || 0) + ' %';
+    var n = Q.items.filter(function (x) { return x.st !== 'stop'; }).length;
+    var done = Q.items.filter(function (x) { return x.st !== 'stop' && x.st !== 'wait' && x.st !== 'run'; }).length;
+    var all = n ? 100 * (done + (it.st === 'run' ? (it.pct || 0) / 100 : 0)) / n : 0;
+    var ob = document.getElementById('pb-all'), ot = document.getElementById('ps-all');
+    if (ob) ob.style.width = all.toFixed(1) + '%';
+    if (ot) ot.textContent = Math.round(all) + ' %';
+  }
   function run() {
     if (running) return;
     var it = Q.items.filter(function (x) { return x.st === 'wait'; })[0];
     if (!it) return;
-    running = true; it.st = 'run'; render();
+    running = true; it.st = 'run'; it.pct = 0; it.stage = 'load'; render(); setStage(it, 'load', 0);
+    var timer = null, real = false;
     loadImage(it.src).then(function (img) {
       it.w = img.naturalWidth; it.h = img.naturalHeight;
-      return tick().then(function () { return autoDetect(img); })
-        .then(function (r) { return autoAvailable() && window.BMAuto.ready ? window.BMAuto.ready().then(function () { return r; }, function () { return r; }) : r; });
+      setStage(it, 'prep', 0);
+      var est = 6000 + it.w * it.h / 1e6 * 1500, t0 = Date.now();
+      timer = setInterval(function () {
+        if (real) return;
+        var f = 1 - Math.exp(-(Date.now() - t0) / est * 1.6); // плавно; довше за оцінку - повільніше, але не стоїть
+        var p = 14 + 74 * f;
+        setStage(it, p < 45 ? 'search' : p < 80 ? 'landmarks' : 'check', p < 45 ? (p - 14) / 31 : p < 80 ? (p - 45) / 35 : (p - 80) / 10);
+      }, 200);
+      return tick().then(function () { setStage(it, 'search', 0); return autoDetect(img, function (stage, f) { real = true; setStage(it, stage, f); }); })
+        .then(function (r) { clearInterval(timer); setStage(it, 'classify', 0); return autoAvailable() && window.BMAuto.ready ? window.BMAuto.ready().then(function () { return r; }, function () { return r; }) : r; });
     }).then(function (r) {
       if (r && r.landmarks) { it.landmarks = r.landmarks; it.st = r.reliable ? 'ok' : 'check'; it.info = r.info; it.warn = r.warning; } else { it.st = 'need'; it.reason = r && r.reason; }
-      calc(it);
+      calc(it); it.pct = 100;
     }).catch(function () { it.st = 'need'; it.bad = true; })
-      .then(function () { running = false; render(); run(); });
+      .then(function () { clearInterval(timer); running = false; render(); run(); });
   }
   function qDone() { return Q.items.filter(function (x) { return x.r; }); }
   function qUsed() { return qDone().filter(function (x) { return !x.excl; }); }
@@ -476,8 +507,12 @@
     var dsv = function (a) { return a == null ? '' : (a > 0.05 ? '+' : a < -0.05 ? '−' : '') + fmt(Math.abs(a), 1); };
     var rows = Q.items.map(function (it) {
       var r = it.r;
+      if (it.st === 'run') return '<tr><td><canvas class="q-mini" data-t="' + it.id + '"></canvas></td><th>' + esc(it.file) + '</th><td colspan="12">' +
+        '<div class="q-bar sm"><i id="pb-' + it.id + '" style="width:' + Math.round(it.pct || 0) + '%"></i></div><span class="small" id="ps-' + it.id + '">' + (STAGES[it.stage] ? STAGES[it.stage][0] : '') + '</span></td></tr>';
       if (!r) return '<tr><td><canvas class="q-mini" data-t="' + it.id + '"></canvas></td><th>' + esc(it.file) + '</th><td colspan="11"></td><td class="' + (it.st === 'need' || it.bad ? 'bad-t' : 'muted') + '">' +
-        (it.bad ? L('не вдалося відкрити фото', 'could not open the photo') : it.st === 'need' ? '✗ ' + esc(reasonTxt(it.reason) || NOWING) : AUTO_ST[it.st] ? AUTO_ST[it.st][0] : '') + '</td></tr>';
+        (it.bad ? L('не вдалося відкрити фото', 'could not open the photo') : it.st === 'need' ? '✗ ' + esc(reasonTxt(it.reason) || NOWING) :
+          it.st === 'run' ? '<div class="q-bar sm"><i id="pb-' + it.id + '" style="width:' + Math.round(it.pct || 0) + '%"></i></div><span class="small" id="ps-' + it.id + '">' + (STAGES[it.stage] ? STAGES[it.stage][0] : '') + '</span>' :
+          AUTO_ST[it.st] ? AUTO_ST[it.st][0] : '') + '</td></tr>';
       return '<tr class="q-row' + (Q.open[it.id] ? ' open' : '') + '" data-row="' + it.id + '" title="' + L('Натисніть, щоб побачити точки й виміри', 'Click to see landmarks and measurements') + '"><td><canvas class="q-mini" data-t="' + it.id + '" title="' + L('Збільшити', 'Enlarge') + '"></canvas></td><th>' + esc(it.file) + '</th>' + clsCells(it.cls) + '<td class="num">' + ciTxt(it) + '</td><td class="num">' + fmt(r.ci_alpatov, 1) +
         '</td><td class="num">' + dsv(r.ds_angle) + '</td><td>' + stTxt(it) + '</td></tr>' + (Q.open[it.id] ? detailRow(it) : '');
     }).join('');
@@ -505,7 +540,7 @@
     var n = Q.items.length, busy = Q.items.filter(function (x) { return x.st === 'wait' || x.st === 'run'; }).length;
     var stopped = Q.items.filter(function (x) { return x.st === 'stop'; }).length;
     if (busy) return '<div class="card q-prog"><div><b>' + L('Аналіз: ', 'Analysing: ') + (n - busy - stopped + 1) + L(' з ', ' of ') + (n - stopped) + '</b> <span class="small muted">' + L('фото рахуються самі, по одному', 'photos are processed automatically, one by one') + '</span></div>' +
-      '<div class="q-bar"><i style="width:' + Math.round(100 * (n - busy - stopped) / Math.max(1, n - stopped)) + '%"></i></div>' +
+      '<div class="q-bar"><i id="pb-all" style="width:' + Math.round(100 * (n - busy - stopped) / Math.max(1, n - stopped)) + '%"></i></div><b class="small" id="ps-all"></b>' +
       '<button class="btn" id="q-stop">' + L('Зупинити', 'Stop') + '</button></div>';
     if (stopped) return '<div class="card q-prog"><div><b>' + L('Зупинено.', 'Stopped.') + '</b> ' + L('Не пораховано ', 'Not analysed: ') + stopped + L(' з ', ' of ') + n + L(' фото.', ' photos.') + '</div><button class="btn primary" id="q-go">' + L('Продовжити', 'Continue') + '</button></div>';
     return '';

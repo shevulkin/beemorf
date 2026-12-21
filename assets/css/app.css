@@ -286,3 +286,5 @@ details.card > summary { cursor: pointer; }
 .q-ua p { margin: .3rem 0; }
 .q-types { margin: .1rem 0 .4rem; padding-left: 1.2rem; } .q-types li { margin: .1rem 0; }
 .tbl.nrm input { min-width: 5rem; width: 100%; } .tbl.nrm td:first-child input { min-width: 12rem; } .q-ua .tbl td { white-space: normal; min-width: 11rem; }
+.q-bar.sm { height: 6px; min-width: 9rem; max-width: 28rem; margin: .15rem 0 .25rem; }
+.restbl td .q-bar.sm + .small { color: var(--muted); white-space: nowrap; }

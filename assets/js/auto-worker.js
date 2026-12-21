@@ -13,7 +13,9 @@ self.onmessage = function (e) {
       importScripts(m.autoUrl);
       loaded = true;
     }
-    BMAuto.ready().then(function () { return BMAuto.detect(m.image); })
+    // onProgress(stage, частка 0..1): етапи 'search', 'landmarks', 'check', якщо модуль їх повідомляє.
+    var onProgress = function (stage, f) { self.postMessage({ id: m.id, progress: { stage: stage, f: f } }); };
+    BMAuto.ready().then(function () { return BMAuto.detect(m.image, { onProgress: onProgress }); })
       .then(function (r) { self.postMessage({ id: m.id, result: r }); },
             function (err) { self.postMessage({ id: m.id, error: String(err && err.message || err) }); });
   } catch (err) {
