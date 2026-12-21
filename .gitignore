@@ -1,0 +1,20 @@
+# налаштування машини (паролі бази, ключі Google) - зразок у config.local.example.php
+/config.local.php
+# робочі дані: фото крил, сесії, логи
+/storage/*
+!/storage/.htaccess
+!/storage/logs/
+/storage/logs/*
+!/storage/logs/.gitkeep
+!/storage/sessions/
+/storage/sessions/*
+!/storage/sessions/.gitkeep
+!/storage/wings/
+/storage/wings/*
+!/storage/wings/.gitkeep
+.vs/
+.idea/
+.vscode/
+Thumbs.db
+desktop.ini
+.DS_Store

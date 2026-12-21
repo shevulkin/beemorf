@@ -1,0 +1,92 @@
+/*
+ * Розрахунки з 19 точок крила в браузері (дзеркало app/Core/Wing.php).
+ * Рахуємо на пристрої користувача: результат видно одразу, сервер не навантажений,
+ * а швидкий розрахунок для гостя працює навіть без мережі.
+ *
+ * Синтаксис ES5 навмисно: старі Android-браузери й WebView у месенджерах.
+ */
+(function (root) {
+  'use strict';
+  var N = 19;
+
+  function d(p, q) { return Math.sqrt((p[0] - q[0]) * (p[0] - q[0]) + (p[1] - q[1]) * (p[1] - q[1])); }
+  function r(x, n) { var k = Math.pow(10, n); return Math.round(x * k) / k; }
+
+  function compute(lm, pxPerMm) {
+    if (!lm || lm.length !== N) return null;
+    var P = function (i) { return lm[i - 1]; };
+
+    // Кубітальний індекс: a = 2-4 (довга жилка), b = 1-2 (коротка), методика 8.2.
+    var a = d(P(2), P(4)), b = d(P(1), P(2));
+
+    var cx = 0, cy = 0, i;
+    for (i = 0; i < N; i++) { cx += lm[i][0]; cy += lm[i][1]; }
+    cx /= N; cy /= N;
+    var ss = 0;
+    for (i = 0; i < N; i++) ss += Math.pow(lm[i][0] - cx, 2) + Math.pow(lm[i][1] - cy, 2);
+    var cs = Math.sqrt(ss);
+
+    // Дискоїдальне зміщення (методика 8.3.4): лінія 19-7, перпендикуляр через 3, бік точки 5.
+    // «До верхівки» = до того кінця радіальної комірки, що далі від центру конфігурації,
+    // тож знак не залежить від дзеркальності чи повороту фото.
+    var c = [cx, cy], p7 = P(7), p19 = P(19);
+    var from = d(p7, c) < d(p19, c) ? p7 : p19, to = from === p7 ? p19 : p7;
+    var len = d(from, to) || 1;
+    var u = [(to[0] - from[0]) / len, (to[1] - from[1]) / len];
+    var v = [P(5)[0] - P(3)[0], P(5)[1] - P(3)[1]];
+    var along = v[0] * u[0] + v[1] * u[1];
+    var across = Math.abs(-v[0] * u[1] + v[1] * u[0]);
+    var angle = Math.atan2(along, across) * 180 / Math.PI;
+
+    return {
+      ci_a: r(a, 3), ci_b: r(b, 3),
+      ci_goetze: b > 0 ? r(a / b, 3) : null,
+      ci_alpatov: a > 0 ? r(b / a * 100, 2) : null,
+      ds_sign: Math.abs(angle) < 0.05 ? 0 : (angle > 0 ? 1 : -1),
+      ds_angle: r(angle, 2),
+      centroid_px: r(cs, 3),
+      centroid_mm: pxPerMm ? r(cs / pxPerMm, 4) : null,
+      // для малювання побудови
+      _ds: { from: from, to: to, u: u }
+    };
+  }
+
+  /* TPS (tpsDig): y знизу вгору, SCALE = мм на піксель. */
+  function toTps(items) {
+    var out = '';
+    items.forEach(function (it) {
+      out += 'LM=19\n';
+      it.landmarks.forEach(function (p) { out += p[0].toFixed(2) + ' ' + (it.height - p[1]).toFixed(2) + '\n'; });
+      out += 'IMAGE=' + it.file + '\n';
+      if (it.pxPerMm) out += 'SCALE=' + (1 / it.pxPerMm).toFixed(8) + '\n';
+      out += '\n';
+    });
+    return out;
+  }
+
+  /* Координати як у XX-raw-coordinates.csv бази Oleksa et al. 2023. */
+  function toCsv(items) {
+    var h = ['file'];
+    for (var i = 1; i <= N; i++) { h.push('x' + i); h.push('y' + i); }
+    var rows = [h.join(',')];
+    items.forEach(function (it) {
+      var row = ['"' + String(it.file).replace(/"/g, '""') + '"'];
+      it.landmarks.forEach(function (p) { row.push(r(p[0], 2)); row.push(r(p[1], 2)); });
+      rows.push(row.join(','));
+    });
+    return '\ufeff' + rows.join('\n') + '\n';
+  }
+
+  /*
+   * Еталон: крило AT-0001-031-003678-R з відкритої бази Oleksa et al. 2023
+   * (суспільне надбання), координати збережені авторами бази в IdentiFly.
+   * Ним же перевіряється розрахунок: bin/test-wing.php.
+   */
+  var DEMO = {
+    file: 'AT-0001-031-003678-R.png', width: 953, height: 327, pxPerMm: 94.488,
+    landmarks: [[213,137],[234,138],[289,59],[281,116],[289,198],[359,53],[408,23],[388,46],[434,78],[404,101],
+                [447,133],[452,176],[467,208],[482,30],[521,68],[601,104],[640,105],[648,134],[89,68]]
+  };
+
+  root.BMWing = { N: N, compute: compute, toTps: toTps, toCsv: toCsv, DEMO: DEMO };
+})(this);

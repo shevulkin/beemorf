@@ -1,0 +1,112 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * Облікові записи й ролі (концепція, розд. 3). Вхід лише через Google, паролів немає.
+ *   гість    - без входу: розрахунок свого фото в браузері, нічого не зберігається;
+ *   amateur  - аматор: пасіки, сім'ї, проби, крила; простий інтерфейс;
+ *   pro      - професіонал: повний протокол (класичні ознаки, проби P), подання в базу;
+ *   expert   - експерт: бачить подані проби всіх, перевіряє точки, затверджує;
+ *   admin    - адміністратор: усе, плюс меню «Адміністрування».
+ */
+class Auth
+{
+    public const ROLES = ['amateur', 'pro', 'expert', 'admin'];
+    public const ROLE_NAMES = ['amateur' => 'Аматор', 'pro' => 'Професіонал', 'expert' => 'Експерт', 'admin' => 'Адміністратор'];
+    private static ?array $user = null;
+    private static bool $loaded = false;
+
+    public static function user(): ?array
+    {
+        if (self::$loaded) return self::$user;
+        self::$loaded = true;
+        Security::session();
+        $id = (int)($_SESSION['uid'] ?? 0);
+        if ($id > 0) {
+            self::$user = DB::row('SELECT id, email, name, picture, role, ui_mode, created_at FROM users
+                                   WHERE id = ? AND blocked = 0', [$id]);
+            if (!self::$user) unset($_SESSION['uid']);
+        }
+        return self::$user;
+    }
+
+    public static function require(): array
+    {
+        return self::user() ?? api_error('Потрібно увійти.', 401);
+    }
+
+    public static function is(string ...$roles): bool
+    {
+        $u = self::user();
+        return $u !== null && in_array($u['role'], $roles, true);
+    }
+
+    public static function isExpert(): bool { return self::is('expert', 'admin'); }
+    public static function isAdmin(): bool { return self::is('admin'); }
+
+    public static function startSession(int $userId): void
+    {
+        Security::session();
+        session_regenerate_id(true);
+        $_SESSION['uid'] = $userId;
+        unset($_SESSION['csrf']);
+        DB::update('users', ['last_login_at' => now()], 'id = ?', [$userId]);
+        self::$loaded = false;
+    }
+
+    /**
+     * Вхід за профілем Google. Повертає id або текст відмови.
+     * Шукаємо спершу за google_sub (незмінний id Google), потім за поштою:
+     * так адміністратор може заздалегідь додати людину за поштою й дати їй роль.
+     */
+    public static function fromGoogle(array $p): int|string
+    {
+        $u = DB::row('SELECT * FROM users WHERE google_sub = ?', [$p['sub']])
+          ?? DB::row('SELECT * FROM users WHERE email = ? AND google_sub IS NULL', [$p['email']]);
+        if ($u) {
+            if ($u['blocked']) return 'Доступ для цього облікового запису закрито.';
+            DB::update('users', ['google_sub' => $p['sub'], 'email' => $p['email'],
+                                 'name' => $u['name'] ?: $p['name'], 'picture' => $p['picture']], 'id = ?', [$u['id']]);
+            $id = (int)$u['id'];
+        } else {
+            if (Settings::get('open_registration') !== '1') return 'Реєстрацію нових користувачів зараз закрито.';
+            $role = in_array(Settings::get('default_role'), ['amateur', 'pro'], true) ? Settings::get('default_role') : 'amateur';
+            $id = DB::insert('users', [
+                'email' => $p['email'], 'google_sub' => $p['sub'], 'name' => $p['name'], 'picture' => $p['picture'],
+                'role' => $role, 'ui_mode' => $role === 'pro' ? 'full' : 'simple', 'created_at' => now(),
+            ]);
+        }
+        // Перший адміністратор: пошти з config.local.php → admin_emails.
+        if (in_array($p['email'], array_map('mb_strtolower', (array)cfg('admin_emails', [])), true)) {
+            DB::update('users', ['role' => 'admin', 'ui_mode' => 'full'], 'id = ? AND role <> ?', [$id, 'admin']);
+        }
+        return $id;
+    }
+
+    /** Одноразове посилання входу, яке видає лише консоль сервера. */
+    public static function makeLoginToken(int $userId, int $minutes = 15): string
+    {
+        $token = bin2hex(random_bytes(24));
+        DB::query('DELETE FROM login_tokens WHERE expires_at < NOW()');
+        DB::insert('login_tokens', ['token_hash' => hash('sha256', $token), 'user_id' => $userId,
+                                    'expires_at' => date('Y-m-d H:i:s', time() + $minutes * 60)]);
+        return $token;
+    }
+
+    public static function useLoginToken(string $token): ?int
+    {
+        if (!preg_match('/^[a-f0-9]{48}$/', $token)) return null;
+        $h = hash('sha256', $token);
+        $row = DB::row('SELECT user_id FROM login_tokens WHERE token_hash = ? AND expires_at >= NOW()', [$h]);
+        DB::query('DELETE FROM login_tokens WHERE token_hash = ?', [$h]);
+        return $row ? (int)$row['user_id'] : null;
+    }
+
+    public static function logout(): void
+    {
+        Security::session();
+        $_SESSION = [];
+        session_regenerate_id(true);
+        self::$user = null;
+    }
+}

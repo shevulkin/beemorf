@@ -1,0 +1,65 @@
+<?php
+declare(strict_types=1);
+/**
+ * Службові команди BeeMorf (локально і в cPanel → Terminal):
+ *   php bin/cli.php migrate                 створити базу (локально) і таблиці
+ *   php bin/cli.php status                  що є в базі
+ *   php bin/cli.php users                   список користувачів
+ *   php bin/cli.php grant <пошта> <роль>    роль: amateur | pro | expert | admin
+ *                                           (якщо людини ще немає, вона додається і отримає роль при першому вході через Google)
+ *   php bin/cli.php login-link <пошта>      одноразове посилання входу на 15 хв
+ *                                           (поки Google не налаштовано, або для аварійного доступу)
+ */
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
+define('BEEMORF_ROOT', dirname(__DIR__));
+require BEEMORF_ROOT . '/app/Core/bootstrap.php';
+
+$cmd = $argv[1] ?? 'help';
+try {
+    switch ($cmd) {
+        case 'migrate':
+            if (cfg('env') === 'dev' && !DB::ensureDatabase()) {
+                exit("Не вдалося створити базу «" . cfg('db.database') . "». Чи запущено MySQL у XAMPP?\n");
+            }
+            Schema::createAll();
+            Schema::upgrade();
+            echo "Таблиці створено/оновлено, схема " . Schema::VERSION . ", база " . cfg('db.database') . "\n";
+            break;
+
+        case 'status':
+            foreach (['users', 'apiaries', 'colonies', 'samples', 'wings', 'bee_traits', 'dna_samples'] as $t) {
+                printf("  %-12s %d\n", $t, DB::val("SELECT COUNT(*) FROM `$t`"));
+            }
+            echo '  Google OAuth: ' . (GoogleAuth::configured() ? 'налаштовано' : 'НЕ налаштовано') . "\n";
+            break;
+
+        case 'users':
+            foreach (DB::all('SELECT id, email, role, blocked, last_login_at FROM users ORDER BY id') as $u) {
+                printf("  %4d  %-40s %-8s %s%s\n", $u['id'], $u['email'], $u['role'], $u['last_login_at'] ?? '-', $u['blocked'] ? '  ЗАБЛОКОВАНО' : '');
+            }
+            break;
+
+        case 'grant':
+            $email = mb_strtolower(trim($argv[2] ?? ''));
+            $role = $argv[3] ?? 'admin';
+            if (!filter_var($email, FILTER_VALIDATE_EMAIL) || !in_array($role, Auth::ROLES, true)) exit("Використання: grant <пошта> <amateur|pro|expert|admin>\n");
+            $id = DB::val('SELECT id FROM users WHERE email = ?', [$email]);
+            if ($id) DB::update('users', ['role' => $role, 'ui_mode' => $role === 'amateur' ? 'simple' : 'full'], 'id = ?', [$id]);
+            else $id = DB::insert('users', ['email' => $email, 'role' => $role, 'ui_mode' => $role === 'amateur' ? 'simple' : 'full', 'created_at' => now()]);
+            echo "$email → $role (id $id)\n";
+            break;
+
+        case 'login-link':
+            $email = mb_strtolower(trim($argv[2] ?? ''));
+            $id = DB::val('SELECT id FROM users WHERE email = ?', [$email]);
+            if (!$id) exit("Немає користувача $email. Спершу: php bin/cli.php grant $email admin\n");
+            $base = rtrim((string)($argv[3] ?? (cfg('env') === 'dev' ? 'http://localhost/beemorf' : cfg('public_url'))), '/');
+            echo $base . '/auth/token/' . Auth::makeLoginToken((int)$id) . "\n(діє 15 хвилин, один раз)\n";
+            break;
+
+        default:
+            echo preg_replace('/^.*?\*\s?/m', '', explode('*/', explode('/**', file_get_contents(__FILE__))[1])[0]);
+    }
+} catch (PDOException $e) {
+    exit('Помилка бази: ' . $e->getMessage() . "\nЧи запущено MySQL і чи правильні доступи в config.local.php?\n");
+}

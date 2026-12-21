@@ -1,0 +1,825 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * JSON API. Маршрути описано в одному масиві, щоб їх було видно цілком
+ * (і щоб з нього колись згенерувати опис OpenAPI для публічного API).
+ *
+ * Права: власник бачить і змінює своє; експерт і адмін бачать подані в базу
+ * проби всіх і можуть перевіряти крила; змінювати чужі точки не може ніхто.
+ */
+class Api
+{
+    private const ROUTES = [
+        ['GET',  '/me',                         'me'],
+        ['POST', '/auth/logout',                'logout'],
+        ['POST', '/me',                         'meSave'],
+
+        ['GET',  '/apiaries',                   'apiaries'],
+        ['POST', '/apiaries',                   'apiarySave'],
+        ['POST', '/apiaries/(\d+)',             'apiarySave'],
+        ['POST', '/apiaries/(\d+)/delete',      'apiaryDelete'],
+
+        ['GET',  '/apiaries/(\d+)/colonies',    'colonies'],
+        ['POST', '/colonies',                   'colonySave'],
+        ['POST', '/colonies/(\d+)',             'colonySave'],
+        ['POST', '/colonies/(\d+)/delete',      'colonyDelete'],
+
+        ['GET',  '/colonies/(\d+)/samples',     'samples'],
+        ['POST', '/samples',                    'sampleSave'],
+        ['GET',  '/samples/(\d+)',              'sample'],
+        ['POST', '/samples/(\d+)',              'sampleSave'],
+        ['POST', '/samples/(\d+)/delete',       'sampleDelete'],
+        ['POST', '/samples/(\d+)/submit',       'sampleSubmit'],
+        ['POST', '/samples/(\d+)/review',       'sampleReview'],
+        ['POST', '/samples/(\d+)/traits',       'traitsSave'],
+        ['GET',  '/samples/(\d+)/export\.tps',  'exportTps'],
+        ['GET',  '/samples/(\d+)/coords\.csv',  'exportCoords'],
+        ['GET',  '/samples/(\d+)/sheets',       'sheets'],
+        ['POST', '/samples/(\d+)/conclusion',   'conclusionSave'],
+        ['POST', '/samples/(\d+)/dna',          'dnaSave'],
+        ['POST', '/samples/(\d+)/dna/delete',   'dnaDelete'],
+        ['GET',  '/forms',                      'forms'],
+
+        ['POST', '/samples/(\d+)/wings',        'wingUpload'],
+        ['GET',  '/wings/(\d+)',                'wing'],
+        ['GET',  '/wings/(\d+)/image',          'wingImage'],
+        ['POST', '/wings/(\d+)',                'wingSave'],
+        ['POST', '/wings/(\d+)/check',          'wingCheck'],
+        ['POST', '/wings/(\d+)/delete',         'wingDelete'],
+
+        ['GET',  '/review',                     'reviewQueue'],
+        ['GET',  '/reports',                    'reports'],
+
+        ['GET',  '/admin/overview',             'adminOverview'],
+        ['GET',  '/admin/settings',             'adminSettings'],
+        ['POST', '/admin/settings',             'adminSettingsSave'],
+        ['GET',  '/admin/users',                'adminUsers'],
+        ['POST', '/admin/users',                'adminUserAdd'],
+        ['POST', '/admin/users/(\d+)',          'adminUserSave'],
+        ['GET',  '/admin/audit',                'adminAudit'],
+    ];
+
+    public static function dispatch(string $method, string $path): void
+    {
+        if ($method === 'HEAD') $method = 'GET';
+        foreach (self::ROUTES as [$m, $re, $fn]) {
+            if ($m === $method && preg_match('#^' . $re . '$#', $path, $mm)) {
+                array_shift($mm);
+                self::$fn(...array_map('intval', $mm));
+                return;
+            }
+        }
+        api_error('Немає такої адреси API.', 404);
+    }
+
+    // ───────────────────────────────────────────── вхід ───
+
+    private static function me(): void
+    {
+        $u = Auth::user();
+        if ($u) $u['role_name'] = Auth::ROLE_NAMES[$u['role']];
+        json_response(['ok' => true, 'user' => $u, 'csrf' => Security::token(),
+            'google' => GoogleAuth::configured(),
+            'notice' => Settings::get('notice'),
+            'limits' => ['max_upload_mb' => (int)Settings::get('max_upload_mb'),
+                         'p_min_bees' => (int)Settings::get('p_min_bees'),
+                         'p_min_wings' => (int)Settings::get('p_min_wings'),
+                         'o_min_wings' => (int)Settings::get('o_min_wings')]]);
+    }
+
+    /** Свої налаштування: ім'я і режим інтерфейсу (простий / повний). */
+    private static function meSave(): void
+    {
+        $u = Auth::require();
+        $in = input();
+        $data = [];
+        if (isset($in['ui_mode'])) $data['ui_mode'] = $in['ui_mode'] === 'full' ? 'full' : 'simple';
+        if (array_key_exists('name', $in)) $data['name'] = str_in($in, 'name', 190);
+        DB::update('users', $data, 'id = ?', [$u['id']]);
+        json_response(['ok' => true]);
+    }
+
+    private static function logout(): void
+    {
+        Auth::logout();
+        json_response(['ok' => true, 'csrf' => Security::token()]);
+    }
+
+    // ─────────────────────────────────────────── пасіки ───
+
+    private static function apiaries(): void
+    {
+        $u = Auth::require();
+        json_response(['ok' => true, 'items' => DB::all(
+            'SELECT a.*, (SELECT COUNT(*) FROM colonies c WHERE c.apiary_id = a.id) AS n_colonies
+             FROM apiaries a WHERE a.user_id = ? ORDER BY a.name', [$u['id']])]);
+    }
+
+    private static function apiarySave(int $id = 0): void
+    {
+        $u = Auth::require();
+        $in = input();
+        $data = [
+            'name'       => str_in($in, 'name', 190),
+            'region'     => str_in($in, 'region', 120),
+            'locality'   => str_in($in, 'locality', 190),
+            'latitude'   => num_in($in, 'latitude'),
+            'longitude'  => num_in($in, 'longitude'),
+            'altitude_m' => ($v = num_in($in, 'altitude_m')) === null ? null : (int)$v,
+            'migratory'  => in_array($in['migratory'] ?? null, ['yes', 'no'], true) ? $in['migratory'] : null,
+            'notes'      => str_in($in, 'notes', 5000),
+        ];
+        if (!$data['name']) throw new InvalidArgumentException('Вкажіть назву пасіки.');
+        if ($data['latitude'] !== null && abs($data['latitude']) > 90) throw new InvalidArgumentException('Широта поза межами.');
+        if ($data['longitude'] !== null && abs($data['longitude']) > 180) throw new InvalidArgumentException('Довгота поза межами.');
+        if ($id) {
+            self::own('apiaries', $id, $u);
+            DB::update('apiaries', $data, 'id = ?', [$id]);
+        } else {
+            $id = DB::insert('apiaries', $data + ['user_id' => $u['id'], 'created_at' => now()]);
+        }
+        json_response(['ok' => true, 'item' => DB::row('SELECT * FROM apiaries WHERE id = ?', [$id])]);
+    }
+
+    private static function apiaryDelete(int $id): void
+    {
+        $u = Auth::require();
+        self::own('apiaries', $id, $u);
+        self::deleteFilesWhere('s.colony_id IN (SELECT id FROM colonies WHERE apiary_id = ?)', [$id]);
+        DB::query('DELETE FROM apiaries WHERE id = ?', [$id]);
+        json_response(['ok' => true]);
+    }
+
+    // ───────────────────────────────────────────── сім'ї ───
+
+    private static function colonies(int $apiaryId): void
+    {
+        $u = Auth::require();
+        $apiary = self::own('apiaries', $apiaryId, $u);
+        json_response(['ok' => true, 'apiary' => $apiary, 'items' => DB::all(
+            'SELECT c.*, (SELECT COUNT(*) FROM samples s WHERE s.colony_id = c.id) AS n_samples
+             FROM colonies c WHERE c.apiary_id = ? ORDER BY c.code', [$apiaryId])]);
+    }
+
+    private static function colonySave(int $id = 0): void
+    {
+        $u = Auth::require();
+        $in = input();
+        $data = [
+            'code'           => str_in($in, 'code', 60),
+            'breed_declared' => str_in($in, 'breed_declared', 120),
+            'breed_type'     => str_in($in, 'breed_type', 120),
+            'breed_type_doc' => str_in($in, 'breed_type_doc', 190),
+            'queen_origin'   => str_in($in, 'queen_origin', 120),
+            'queen_year'     => ($v = num_in($in, 'queen_year')) === null ? null : (int)$v,
+            'notes'          => str_in($in, 'notes', 5000),
+        ];
+        if (!$data['code']) throw new InvalidArgumentException("Вкажіть номер сім'ї.");
+        if ($id) {
+            self::own('colonies', $id, $u);
+            DB::update('colonies', $data, 'id = ?', [$id]);
+        } else {
+            $apiaryId = (int)($in['apiary_id'] ?? 0);
+            self::own('apiaries', $apiaryId, $u);
+            $id = DB::insert('colonies', $data + ['apiary_id' => $apiaryId, 'user_id' => $u['id'], 'created_at' => now()]);
+        }
+        json_response(['ok' => true, 'item' => DB::row('SELECT * FROM colonies WHERE id = ?', [$id])]);
+    }
+
+    private static function colonyDelete(int $id): void
+    {
+        $u = Auth::require();
+        self::own('colonies', $id, $u);
+        self::deleteFilesWhere('s.colony_id = ?', [$id]);
+        DB::query('DELETE FROM colonies WHERE id = ?', [$id]);
+        json_response(['ok' => true]);
+    }
+
+    // ───────────────────────────────────────────── проби ───
+
+    private static function samples(int $colonyId): void
+    {
+        $u = Auth::require();
+        $colony = self::own('colonies', $colonyId, $u);
+        $apiary = DB::row('SELECT id, name FROM apiaries WHERE id = ?', [$colony['apiary_id']]);
+        json_response(['ok' => true, 'colony' => $colony, 'apiary' => $apiary, 'items' => DB::all(
+            'SELECT s.*, (SELECT COUNT(*) FROM wings w WHERE w.sample_id = s.id) AS n_wings
+             FROM samples s WHERE s.colony_id = ? ORDER BY s.date DESC, s.id DESC', [$colonyId])]);
+    }
+
+    private static function sampleSave(int $id = 0): void
+    {
+        $u = Auth::require();
+        $in = input();
+        $purpose = ($in['purpose'] ?? 'O') === 'P' ? 'P' : 'O';
+        if ($purpose === 'P' && !Auth::is('pro', 'expert', 'admin')) {
+            throw new InvalidArgumentException('Племінне дослідження (P) доступне професіоналам. Оберіть ознайомче (O).');
+        }
+        $date = str_in($in, 'date', 10);
+        if ($date !== null && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) throw new InvalidArgumentException('Дата у форматі РРРР-ММ-ДД.');
+        $data = [
+            'code'         => str_in($in, 'code', 60),
+            'purpose'      => $purpose,
+            'date'         => $date,
+            'caste'        => ($in['caste'] ?? 'worker') === 'drone' ? 'drone' : 'worker',
+            'n_bees'       => ($v = num_in($in, 'n_bees')) === null ? null : (int)$v,
+            'source_frame' => str_in($in, 'source_frame', 60),
+            'fixation'     => str_in($in, 'fixation', 60),
+            'collector'    => str_in($in, 'collector', 190),
+            'notes'        => str_in($in, 'notes', 5000),
+        ];
+        if (!$data['code']) throw new InvalidArgumentException('Вкажіть код проби (наприклад, UA-ZK-0001).');
+        if (isset($in['passport']) && is_array($in['passport'])) {
+            $p = array_filter(Forms::clean('passport', 'passport', $in['passport']), fn($v) => $v !== null);
+            $data['passport'] = $p ? json_encode($p, JSON_UNESCAPED_UNICODE) : null;
+        }
+        try {
+            if ($id) {
+                $s = self::own('samples', $id, $u);
+                if ($s['status'] === 'approved') throw new InvalidArgumentException('Затверджену пробу змінювати не можна.');
+                DB::update('samples', $data, 'id = ?', [$id]);
+            } else {
+                $colonyId = (int)($in['colony_id'] ?? 0);
+                self::own('colonies', $colonyId, $u);
+                $id = DB::insert('samples', $data + ['colony_id' => $colonyId, 'user_id' => $u['id'], 'created_at' => now()]);
+            }
+        } catch (PDOException $e) {
+            if ($e->getCode() === '23000') throw new InvalidArgumentException('Проба з таким кодом у вас уже є.');
+            throw $e;
+        }
+        json_response(['ok' => true, 'item' => DB::row('SELECT * FROM samples WHERE id = ?', [$id])]);
+    }
+
+    private static function sample(int $id): void
+    {
+        $u = Auth::require();
+        $s = self::readable($id, $u);
+        $wings = DB::all('SELECT id, bee_no, side, file_name, width, height, px_per_mm, landmarks, ci_a, ci_b, ci_goetze,
+                          ci_alpatov, ds_sign, ds_angle, centroid_px, centroid_mm, status, excluded, notes
+                          FROM wings WHERE sample_id = ? ORDER BY bee_no, side', [$id]);
+        foreach ($wings as &$w) $w['landmarks'] = $w['landmarks'] ? json_decode($w['landmarks'], true) : null;
+        unset($w);
+        $traits = [];
+        foreach (DB::all('SELECT bee_no, data FROM bee_traits WHERE sample_id = ? ORDER BY bee_no', [$id]) as $t) {
+            $traits[] = ['bee_no' => (int)$t['bee_no']] + (json_decode($t['data'], true) ?: []);
+        }
+        $dna = [];
+        foreach (DB::all('SELECT dna_id, data FROM dna_samples WHERE sample_id = ? ORDER BY dna_id', [$id]) as $d) {
+            $dna[] = ['dna_id' => $d['dna_id']] + (json_decode($d['data'], true) ?: []);
+        }
+        $s['passport'] = json_decode((string)$s['passport'], true) ?: (object)[];
+        $s['conclusion'] = json_decode((string)$s['conclusion'], true) ?: (object)[];
+        $colony = DB::row('SELECT * FROM colonies WHERE id = ?', [$s['colony_id']]);
+        $apiary = DB::row('SELECT * FROM apiaries WHERE id = ?', [$colony['apiary_id']]);
+        json_response(['ok' => true, 'sample' => $s, 'colony' => $colony, 'apiary' => $apiary,
+                       'wings' => $wings, 'traits' => $traits, 'dna' => $dna,
+                       'summary' => Forms::sampleSheets($id)['conclusion'][0],
+                       'can_edit' => (int)$s['user_id'] === (int)$u['id'] && $s['status'] !== 'approved']);
+    }
+
+    private static function sampleDelete(int $id): void
+    {
+        $u = Auth::require();
+        $s = self::own('samples', $id, $u);
+        if ($s['status'] === 'approved') throw new InvalidArgumentException('Затверджену пробу видаляє лише адміністратор.');
+        self::deleteFilesWhere('s.id = ?', [$id]);
+        DB::query('DELETE FROM samples WHERE id = ?', [$id]);
+        json_response(['ok' => true]);
+    }
+
+    /** Подати пробу в базу: лише професіонал, лише коли всі крила розмічені. */
+    private static function sampleSubmit(int $id): void
+    {
+        $u = Auth::require();
+        $s = self::own('samples', $id, $u);
+        if (!Auth::is('pro', 'expert', 'admin')) throw new InvalidArgumentException('Подавати проби в базу можуть професіонали.');
+        $n = (int)DB::val('SELECT COUNT(*) FROM wings WHERE sample_id = ?', [$id]);
+        $unmarked = (int)DB::val('SELECT COUNT(*) FROM wings WHERE sample_id = ? AND landmarks IS NULL AND excluded = 0', [$id]);
+        if ($n === 0) throw new InvalidArgumentException('У пробі немає жодного крила.');
+        if ($unmarked > 0) throw new InvalidArgumentException("Не розмічено крил: $unmarked.");
+        if (!in_array($s['status'], ['draft', 'rejected'], true)) throw new InvalidArgumentException('Пробу вже подано.');
+        DB::update('samples', ['status' => 'submitted'], 'id = ?', [$id]);
+        json_response(['ok' => true]);
+    }
+
+    private static function sampleReview(int $id): void
+    {
+        $u = Auth::require();
+        if (!Auth::isExpert()) api_error('Лише для експертів.', 403);
+        $s = DB::row('SELECT * FROM samples WHERE id = ?', [$id]) ?? api_error('Пробу не знайдено.', 404);
+        if ($s['status'] !== 'submitted') throw new InvalidArgumentException('Проба не очікує рецензії.');
+        $decision = (input()['decision'] ?? '') === 'approve' ? 'approved' : 'rejected';
+        DB::update('samples', ['status' => $decision, 'reviewed_by' => $u['id'], 'reviewed_at' => now()], 'id = ?', [$id]);
+        self::audit('sample.' . $decision, 'sample:' . $id, $s['code']);
+        json_response(['ok' => true, 'status' => $decision]);
+    }
+
+    private static function reviewQueue(): void
+    {
+        Auth::require();
+        if (!Auth::isExpert()) api_error('Лише для експертів.', 403);
+        json_response(['ok' => true, 'items' => DB::all(
+            "SELECT s.id, s.code, s.purpose, s.date, s.status, u.email, u.name,
+                    (SELECT COUNT(*) FROM wings w WHERE w.sample_id = s.id) AS n_wings
+             FROM samples s JOIN users u ON u.id = s.user_id
+             WHERE s.status = 'submitted' ORDER BY s.id")]);
+    }
+
+    private static function editableSample(int $id): array
+    {
+        $u = Auth::require();
+        $s = self::own('samples', $id, $u);
+        if ($s['status'] === 'approved') throw new InvalidArgumentException('Затверджену пробу змінювати не можна.');
+        return $s;
+    }
+
+    /** Вимірювання тіла однієї бджоли (аркуш 2). Порожні значення не зберігаються. */
+    private static function traitsSave(int $id): void
+    {
+        self::editableSample($id);
+        $in = input();
+        $bee = (int)($in['bee'] ?? $in['bee_no'] ?? 0);
+        if ($bee < 1 || $bee > 500) throw new InvalidArgumentException('Номер бджоли від 1 до 500.');
+        $data = array_filter(Forms::clean('body', 'data', $in), fn($v) => $v !== null);
+        foreach (['proboscis' => [4, 9], 't3_transverse' => [3, 7], 't3_longitudinal' => [1, 4], 't4_longitudinal' => [1, 4]] as $k => [$lo, $hi]) {
+            if (isset($data[$k]) && ($data[$k] < $lo || $data[$k] > $hi)) {
+                throw new InvalidArgumentException("Бджола $bee: значення поза межами $lo-$hi мм, перевірте одиниці.");
+            }
+        }
+        if (!$data) {
+            DB::query('DELETE FROM bee_traits WHERE sample_id = ? AND bee_no = ?', [$id, $bee]);
+        } else {
+            DB::query('INSERT INTO bee_traits (sample_id, bee_no, data, updated_at) VALUES (?, ?, ?, ?)
+                       ON DUPLICATE KEY UPDATE data = VALUES(data), updated_at = VALUES(updated_at)',
+                [$id, $bee, json_encode($data, JSON_UNESCAPED_UNICODE), now()]);
+        }
+        json_response(['ok' => true]);
+    }
+
+    private static function conclusionSave(int $id): void
+    {
+        self::editableSample($id);
+        $data = array_filter(Forms::clean('conclusion', 'conclusion', input()), fn($v) => $v !== null);
+        DB::update('samples', ['conclusion' => $data ? json_encode($data, JSON_UNESCAPED_UNICODE) : null], 'id = ?', [$id]);
+        json_response(['ok' => true]);
+    }
+
+    private static function dnaSave(int $id): void
+    {
+        $s = self::editableSample($id);
+        $in = input();
+        $dnaId = str_in($in, 'dna_id', 80);
+        if (!$dnaId) {
+            $n = (int)DB::val('SELECT COUNT(*) FROM dna_samples WHERE sample_id = ?', [$id]) + 1;
+            $dnaId = $s['code'] . '-DNA' . $n;
+        }
+        $data = array_filter(Forms::clean('dna', 'data', $in), fn($v) => $v !== null);
+        DB::query('INSERT INTO dna_samples (sample_id, dna_id, data, updated_at) VALUES (?, ?, ?, ?)
+                   ON DUPLICATE KEY UPDATE data = VALUES(data), updated_at = VALUES(updated_at)',
+            [$id, $dnaId, json_encode($data, JSON_UNESCAPED_UNICODE), now()]);
+        json_response(['ok' => true, 'dna_id' => $dnaId]);
+    }
+
+    private static function dnaDelete(int $id): void
+    {
+        self::editableSample($id);
+        DB::query('DELETE FROM dna_samples WHERE sample_id = ? AND dna_id = ?', [$id, (string)(input()['dna_id'] ?? '')]);
+        json_response(['ok' => true]);
+    }
+
+    /** Усі аркуші шаблону для проби: з них застосунок будує друк, CSV і XLSX. */
+    private static function sheets(int $id): void
+    {
+        $u = Auth::require();
+        self::readable($id, $u);
+        json_response(['ok' => true, 'sheets' => Forms::sampleSheets($id)]);
+    }
+
+    /**
+     * Дані для документів і звітів: по одному рядку на пробу (паспорт + підсумок + висновок),
+     * з фільтром за пасікою й роком. З них застосунок друкує форми наказу № 234/2015 (додаток Д),
+     * супровідний лист, етикетки й будує історію сімей за роками.
+     */
+    private static function reports(): void
+    {
+        $u = Auth::require();
+        $where = ['s.user_id = ?'];
+        $p = [$u['id']];
+        if (!empty($_GET['apiary_id'])) { $where[] = 'c.apiary_id = ?'; $p[] = (int)$_GET['apiary_id']; }
+        if (!empty($_GET['year'])) { $where[] = 'YEAR(s.date) = ?'; $p[] = (int)$_GET['year']; }
+        if (!empty($_GET['colony_id'])) { $where[] = 's.colony_id = ?'; $p[] = (int)$_GET['colony_id']; }
+        $rows = DB::all('SELECT s.id, s.colony_id, c.apiary_id, s.status FROM samples s JOIN colonies c ON c.id = s.colony_id
+                         WHERE ' . implode(' AND ', $where) . ' ORDER BY s.date, c.code', $p);
+        $items = [];
+        foreach ($rows as $r) {
+            $sh = Forms::sampleSheets((int)$r['id']);
+            $bm = array_values(array_filter(array_column($sh['body'], 'body_mass_mg'), fn($x) => $x !== null));
+            $pc = array_values(array_filter(array_column($sh['body'], 'pigment_class'), fn($x) => $x !== null));
+            $items[] = ['id' => (int)$r['id'], 'colony_id' => (int)$r['colony_id'], 'apiary_id' => (int)$r['apiary_id'], 'status' => $r['status'],
+                        'passport' => $sh['passport'][0], 'conclusion' => $sh['conclusion'][0],
+                        'body_mass_mean' => $bm ? round(array_sum($bm) / count($bm), 1) : null,
+                        'pigment_mean' => $pc ? round(array_sum($pc) / count($pc), 2) : null,
+                        'ds_zero_share' => $sh['conclusion'][0]['n_wings'] ? round(100 - (float)$sh['conclusion'][0]['ds_pos_share'] - (float)$sh['conclusion'][0]['ds_neg_share'], 1) : null,
+                        'n_dna' => count($sh['dna'])];
+        }
+        $years = DB::all('SELECT DISTINCT YEAR(s.date) AS y FROM samples s WHERE s.user_id = ? AND s.date IS NOT NULL ORDER BY y DESC', [$u['id']]);
+        $apiaries = DB::all('SELECT id, name, region, locality FROM apiaries WHERE user_id = ? ORDER BY name', [$u['id']]);
+        json_response(['ok' => true, 'items' => $items, 'years' => array_map('intval', array_column($years, 'y')),
+                       'apiaries' => $apiaries, 'owner' => ['name' => $u['name'], 'email' => $u['email']]]);
+    }
+
+    private static function forms(): void
+    {
+        json_response(['ok' => true] + Forms::dict());
+    }
+
+    // ───────────────────────────────────────────── крила ───
+
+    private static function wingUpload(int $sampleId): void
+    {
+        $u = Auth::require();
+        $s = self::own('samples', $sampleId, $u);
+        if ($s['status'] === 'approved') throw new InvalidArgumentException('Затверджену пробу змінювати не можна.');
+        $f = $_FILES['image'] ?? null;
+        if (!$f || ($f['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+            $err = $f['error'] ?? UPLOAD_ERR_NO_FILE;
+            throw new InvalidArgumentException(in_array($err, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true)
+                ? 'Файл завеликий для сервера.' : 'Файл не отримано.');
+        }
+        $maxMb = (int)Settings::get('max_upload_mb');
+        if ($f['size'] > $maxMb * 1024 * 1024) throw new InvalidArgumentException("Файл більший за $maxMb МБ.");
+        $info = @getimagesize($f['tmp_name']);
+        $ext = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'][$info['mime'] ?? ''] ?? null;
+        if (!$info || !$ext) throw new InvalidArgumentException('Потрібне фото JPG, PNG або WebP.');
+
+        $in = input();
+        $side = ($in['side'] ?? 'R') === 'L' ? 'L' : 'R';
+        $bee = (int)($in['bee_no'] ?? 0);
+        if ($bee < 1) $bee = (int)DB::val('SELECT COALESCE(MAX(bee_no), 0) + 1 FROM wings WHERE sample_id = ? AND side = ?', [$sampleId, $side]);
+        $ppm = num_in($in, 'px_per_mm');
+
+        // Назва файлу за методикою: <проба>-<рік>-<бджола>-<бік>.<розш>
+        $year = $s['date'] ? substr($s['date'], 0, 4) : date('Y');
+        $name = preg_replace('/[^A-Za-z0-9_-]+/', '_', $s['code']) . "-$year-" . sprintf('%03d', $bee) . "-$side.$ext";
+        $sha = hash_file('sha256', $f['tmp_name']);
+        $dir = cfg('wings_dir') . '/' . (int)$u['id'];
+        if (!is_dir($dir) && !@mkdir($dir, 0775, true)) throw new RuntimeException('Не вдалося створити теку для фото.');
+        $stored = $sha . '.' . $ext;
+        if (!is_file("$dir/$stored") && !move_uploaded_file($f['tmp_name'], "$dir/$stored")) {
+            throw new RuntimeException('Не вдалося зберегти фото.');
+        }
+        try {
+            $id = DB::insert('wings', [
+                'sample_id' => $sampleId, 'user_id' => $u['id'], 'bee_no' => $bee, 'side' => $side,
+                'file_name' => $name, 'orig_name' => mb_substr((string)$f['name'], 0, 190),
+                'mime' => $info['mime'], 'width' => $info[0], 'height' => $info[1], 'sha256' => $sha,
+                'px_per_mm' => $ppm, 'created_at' => now(),
+            ]);
+        } catch (PDOException $e) {
+            if ($e->getCode() === '23000') throw new InvalidArgumentException("Бджола № $bee ($side) у цій пробі вже має фото.");
+            throw $e;
+        }
+        json_response(['ok' => true, 'id' => $id]);
+    }
+
+    private static function wingRow(int $id, array $u): array
+    {
+        $w = DB::row('SELECT * FROM wings WHERE id = ?', [$id]) ?? api_error('Крило не знайдено.', 404);
+        self::readable((int)$w['sample_id'], $u);
+        return $w;
+    }
+
+    private static function wing(int $id): void
+    {
+        $u = Auth::require();
+        $w = self::wingRow($id, $u);
+        $w['landmarks'] = $w['landmarks'] ? json_decode($w['landmarks'], true) : null;
+        $s = DB::row('SELECT id, code, status, user_id FROM samples WHERE id = ?', [$w['sample_id']]);
+        unset($w['sha256']);
+        json_response(['ok' => true, 'wing' => $w, 'sample' => $s,
+                       'can_edit' => (int)$w['user_id'] === (int)$u['id'] && $s['status'] !== 'approved',
+                       'can_check' => Auth::isExpert()]);
+    }
+
+    private static function wingImage(int $id): void
+    {
+        $u = Auth::require();
+        $w = self::wingRow($id, $u);
+        $ext = pathinfo($w['file_name'], PATHINFO_EXTENSION);
+        $file = cfg('wings_dir') . '/' . (int)$w['user_id'] . '/' . $w['sha256'] . '.' . $ext;
+        if (!is_file($file)) api_error('Файл фото відсутній на сервері.', 404);
+        header('Content-Type: ' . $w['mime']);
+        header('Content-Length: ' . filesize($file));
+        // Фото незмінне (назва = його хеш), тож браузер може тримати його скільки завгодно.
+        header('Cache-Control: private, max-age=31536000, immutable');
+        header('Content-Disposition: inline; filename="' . $w['file_name'] . '"');
+        readfile($file);
+        exit;
+    }
+
+    private static function wingSave(int $id): void
+    {
+        $u = Auth::require();
+        $w = self::wingRow($id, $u);
+        if ((int)$w['user_id'] !== (int)$u['id']) api_error('Змінювати точки може лише власник.', 403);
+        $s = DB::row('SELECT status FROM samples WHERE id = ?', [$w['sample_id']]);
+        if ($s['status'] === 'approved') throw new InvalidArgumentException('Затверджену пробу змінювати не можна.');
+
+        $in = input();
+        $data = ['updated_at' => now()];
+        if (array_key_exists('px_per_mm', $in)) {
+            $ppm = num_in($in, 'px_per_mm');
+            if ($ppm !== null && ($ppm < 1 || $ppm > 100000)) throw new InvalidArgumentException('Масштаб поза межами.');
+            $data['px_per_mm'] = $ppm;
+        }
+        if (isset($in['side'])) $data['side'] = $in['side'] === 'L' ? 'L' : 'R';
+        if (isset($in['bee_no']) && (int)$in['bee_no'] > 0) $data['bee_no'] = (int)$in['bee_no'];
+        if (array_key_exists('notes', $in)) $data['notes'] = str_in($in, 'notes', 5000);
+        if (isset($in['excluded'])) $data['excluded'] = $in['excluded'] ? 1 : 0;
+
+        $ppm = array_key_exists('px_per_mm', $data) ? $data['px_per_mm'] : ($w['px_per_mm'] !== null ? (float)$w['px_per_mm'] : null);
+        if (array_key_exists('landmarks', $in)) {
+            $lm = $in['landmarks'];
+            if ($lm === null) {
+                $data += ['landmarks' => null, 'ci_a' => null, 'ci_b' => null, 'ci_goetze' => null, 'ci_alpatov' => null,
+                          'ds_sign' => null, 'ds_angle' => null, 'centroid_px' => null, 'centroid_mm' => null, 'status' => 'new'];
+            } else {
+                if (!Wing::valid($lm)) throw new InvalidArgumentException('Потрібно рівно 19 точок.');
+                foreach ($lm as $p) {
+                    if ($p[0] < 0 || $p[1] < 0 || $p[0] > $w['width'] || $p[1] > $w['height']) {
+                        throw new InvalidArgumentException('Точка поза межами фото.');
+                    }
+                }
+                $lm = array_map(fn($p) => [round((float)$p[0], 2), round((float)$p[1], 2)], $lm);
+                $data['landmarks'] = json_encode($lm);
+                $data += Wing::compute($lm, $ppm);
+                // Будь-яка зміна точок скасовує перевірку експерта.
+                $data['status'] = 'marked';
+                $data['checked_by'] = null;
+                $data['checked_at'] = null;
+            }
+        } elseif ($w['landmarks'] && array_key_exists('px_per_mm', $data)) {
+            $data += Wing::compute(json_decode($w['landmarks'], true), $ppm);
+        }
+        try {
+            DB::update('wings', $data, 'id = ?', [$id]);
+        } catch (PDOException $e) {
+            if ($e->getCode() === '23000') throw new InvalidArgumentException('Такий номер бджоли й бік уже зайняті.');
+            throw $e;
+        }
+        $row = DB::row('SELECT * FROM wings WHERE id = ?', [$id]);
+        $row['landmarks'] = $row['landmarks'] ? json_decode($row['landmarks'], true) : null;
+        unset($row['sha256']);
+        json_response(['ok' => true, 'wing' => $row]);
+    }
+
+    private static function wingCheck(int $id): void
+    {
+        $u = Auth::require();
+        if (!Auth::isExpert()) api_error('Перевіряти крила можуть експерти.', 403);
+        $w = self::wingRow($id, $u);
+        if (!$w['landmarks']) throw new InvalidArgumentException('Крило ще не розмічене.');
+        DB::update('wings', ['status' => 'checked', 'checked_by' => $u['id'], 'checked_at' => now()], 'id = ?', [$id]);
+        json_response(['ok' => true]);
+    }
+
+    private static function wingDelete(int $id): void
+    {
+        $u = Auth::require();
+        $w = self::wingRow($id, $u);
+        if ((int)$w['user_id'] !== (int)$u['id']) api_error('Видаляти може лише власник.', 403);
+        self::deleteFilesWhere('w.id = ?', [$id], true);
+        DB::query('DELETE FROM wings WHERE id = ?', [$id]);
+        json_response(['ok' => true]);
+    }
+
+    // ──────────────────────────────────────────── експорт ───
+
+    private static function exportRows(int $id): array
+    {
+        $u = Auth::require();
+        $s = self::readable($id, $u);
+        $wings = DB::all('SELECT * FROM wings WHERE sample_id = ? AND landmarks IS NOT NULL ORDER BY bee_no, side', [$id]);
+        return [$s, $wings];
+    }
+
+    private static function download(string $name, string $mime, string $body): never
+    {
+        header("Content-Type: $mime; charset=utf-8");
+        header('Content-Disposition: attachment; filename="' . $name . '"');
+        header('Cache-Control: no-store');
+        echo $body;
+        exit;
+    }
+
+    /**
+     * TPS (формат tpsDig, Rohlf). Вісь y у TPS іде знизу вгору, тому y = висота - y.
+     * SCALE - міліметрів на піксель. IdentiFly і MorphoJ читають цей файл напряму.
+     */
+    private static function exportTps(int $id): void
+    {
+        [$s, $wings] = self::exportRows($id);
+        $out = '';
+        foreach ($wings as $w) {
+            $lm = json_decode($w['landmarks'], true);
+            $out .= "LM=19\n";
+            foreach ($lm as $p) $out .= sprintf("%.2f %.2f\n", $p[0], $w['height'] - $p[1]);
+            $out .= 'IMAGE=' . $w['file_name'] . "\n";
+            $out .= 'ID=' . $w['id'] . "\n";
+            if ($w['px_per_mm']) $out .= 'SCALE=' . sprintf('%.8f', 1 / $w['px_per_mm']) . "\n";
+            $out .= "\n";
+        }
+        self::download($s['code'] . '.tps', 'text/plain', $out);
+    }
+
+    /** Координати як у XX-raw-coordinates.csv бази Oleksa et al. 2023 (шаблон 4_крила_координати). */
+    private static function exportCoords(int $id): void
+    {
+        [$s, $wings] = self::exportRows($id);
+        $h = ['file'];
+        for ($i = 1; $i <= 19; $i++) { $h[] = "x$i"; $h[] = "y$i"; }
+        $rows = [$h];
+        foreach ($wings as $w) {
+            $r = [$w['file_name']];
+            foreach (json_decode($w['landmarks'], true) as $p) { $r[] = $p[0]; $r[] = $p[1]; }
+            $rows[] = $r;
+        }
+        self::download($s['code'] . '-coordinates.csv', 'text/csv', self::csv($rows));
+    }
+
+    /** CSV з BOM: Excel в українській локалі інакше показує кирилицю кракозябрами. */
+    private static function csv(array $rows): string
+    {
+        $fh = fopen('php://temp', 'w+');
+        fwrite($fh, "\xEF\xBB\xBF");
+        foreach ($rows as $r) fputcsv($fh, array_map(fn($v) => $v === null ? '' : (string)$v, $r));
+        rewind($fh);
+        return (string)stream_get_contents($fh);
+    }
+
+    // ──────────────────────────────────────── адміністрування ───
+
+    private static function admin(): array
+    {
+        $u = Auth::require();
+        if (!Auth::isAdmin()) api_error('Лише для адміністраторів.', 403);
+        return $u;
+    }
+
+    private static function audit(string $action, ?string $target = null, ?string $details = null): void
+    {
+        $u = Auth::user();
+        DB::insert('audit_log', ['user_id' => $u['id'] ?? null, 'action' => $action, 'target' => $target,
+                                 'details' => $details, 'created_at' => now()]);
+    }
+
+    private static function adminOverview(): void
+    {
+        self::admin();
+        $c = fn(string $sql) => (int)DB::val($sql);
+        $bytes = 0;
+        $dir = cfg('wings_dir');
+        if (is_dir($dir)) {
+            foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS)) as $f) $bytes += $f->getSize();
+        }
+        json_response(['ok' => true, 'stats' => [
+            'users' => $c('SELECT COUNT(*) FROM users'),
+            'users_7d' => $c('SELECT COUNT(*) FROM users WHERE last_login_at >= NOW() - INTERVAL 7 DAY'),
+            'apiaries' => $c('SELECT COUNT(*) FROM apiaries'),
+            'colonies' => $c('SELECT COUNT(*) FROM colonies'),
+            'samples' => $c('SELECT COUNT(*) FROM samples'),
+            'samples_submitted' => $c("SELECT COUNT(*) FROM samples WHERE status = 'submitted'"),
+            'samples_approved' => $c("SELECT COUNT(*) FROM samples WHERE status = 'approved'"),
+            'wings' => $c('SELECT COUNT(*) FROM wings'),
+            'wings_marked' => $c('SELECT COUNT(*) FROM wings WHERE landmarks IS NOT NULL'),
+            'storage_mb' => round($bytes / 1048576, 1),
+        ], 'system' => [
+            'php' => PHP_VERSION,
+            'db' => (string)DB::val('SELECT VERSION()'),
+            'schema' => (string)DB::val("SELECT v FROM meta WHERE k = 'schema_version'"),
+            'upload_max_filesize' => ini_get('upload_max_filesize'),
+            'post_max_size' => ini_get('post_max_size'),
+            'google_redirect_uri' => GoogleAuth::redirectUri(),
+            'curl' => extension_loaded('curl'),
+            'gd' => extension_loaded('gd'),
+        ]]);
+    }
+
+    private static function adminSettings(): void
+    {
+        self::admin();
+        json_response(['ok' => true, 'items' => Settings::forAdmin()]);
+    }
+
+    private static function adminSettingsSave(): void
+    {
+        $u = self::admin();
+        $in = input();
+        $changed = [];
+        foreach (Settings::DEFS as $k => $d) {
+            if (!array_key_exists($k, $in)) continue;
+            $v = $in[$k];
+            if ($d['type'] === 'secret' && ($v === '' || $v === null)) continue;   // порожнє = не змінювати
+            if ($d['type'] === 'bool') $v = $v ? '1' : '0';
+            elseif ($d['type'] === 'number') {
+                if (!is_numeric($v) || $v < 0) throw new InvalidArgumentException('«' . $d['label'] . '»: потрібне число.');
+                $v = (string)(int)$v;
+            } elseif ($d['type'] === 'select') {
+                if (!isset($d['options'][$v])) throw new InvalidArgumentException('«' . $d['label'] . '»: невідоме значення.');
+            } else $v = trim((string)$v);
+            Settings::set($k, $v, (int)$u['id']);
+            $changed[] = $k;
+        }
+        if ($changed) self::audit('settings', null, implode(', ', $changed));
+        json_response(['ok' => true, 'items' => Settings::forAdmin()]);
+    }
+
+    private static function adminUsers(): void
+    {
+        self::admin();
+        $q = '%' . trim((string)($_GET['q'] ?? '')) . '%';
+        json_response(['ok' => true, 'roles' => Auth::ROLE_NAMES, 'items' => DB::all(
+            'SELECT u.id, u.email, u.name, u.role, u.blocked, u.created_at, u.last_login_at, u.google_sub IS NOT NULL AS has_google,
+                    (SELECT COUNT(*) FROM samples s WHERE s.user_id = u.id) AS n_samples,
+                    (SELECT COUNT(*) FROM wings w WHERE w.user_id = u.id) AS n_wings
+             FROM users u WHERE u.email LIKE ? OR u.name LIKE ? ORDER BY u.id DESC LIMIT 500', [$q, $q])]);
+    }
+
+    /** Додати людину заздалегідь за поштою (наприклад, експерта): роль діє з першого входу через Google. */
+    private static function adminUserAdd(): void
+    {
+        self::admin();
+        $in = input();
+        $email = mb_strtolower(trim((string)($in['email'] ?? '')));
+        $role = (string)($in['role'] ?? 'amateur');
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) throw new InvalidArgumentException('Невірна адреса пошти.');
+        if (!in_array($role, Auth::ROLES, true)) throw new InvalidArgumentException('Невідома роль.');
+        if (DB::val('SELECT id FROM users WHERE email = ?', [$email])) throw new InvalidArgumentException('Така пошта вже є.');
+        $id = DB::insert('users', ['email' => $email, 'name' => str_in($in, 'name', 190), 'role' => $role,
+                                   'ui_mode' => $role === 'amateur' ? 'simple' : 'full', 'created_at' => now()]);
+        self::audit('user.add', 'user:' . $id, "$email $role");
+        json_response(['ok' => true, 'id' => $id]);
+    }
+
+    private static function adminUserSave(int $id): void
+    {
+        $me = self::admin();
+        $in = input();
+        $u = DB::row('SELECT * FROM users WHERE id = ?', [$id]) ?? api_error('Користувача не знайдено.', 404);
+        $data = [];
+        if (isset($in['role'])) {
+            if (!in_array($in['role'], Auth::ROLES, true)) throw new InvalidArgumentException('Невідома роль.');
+            if ($id === (int)$me['id'] && $in['role'] !== 'admin') throw new InvalidArgumentException('Не можна зняти роль адміністратора із себе.');
+            $data['role'] = $in['role'];
+        }
+        if (isset($in['blocked'])) {
+            if ($id === (int)$me['id']) throw new InvalidArgumentException('Не можна заблокувати себе.');
+            $data['blocked'] = $in['blocked'] ? 1 : 0;
+        }
+        DB::update('users', $data, 'id = ?', [$id]);
+        self::audit('user.update', 'user:' . $id, $u['email'] . ' ' . json_encode($data, JSON_UNESCAPED_UNICODE));
+        json_response(['ok' => true]);
+    }
+
+    private static function adminAudit(): void
+    {
+        self::admin();
+        json_response(['ok' => true, 'items' => DB::all(
+            'SELECT a.*, u.email FROM audit_log a LEFT JOIN users u ON u.id = a.user_id ORDER BY a.id DESC LIMIT 200')]);
+    }
+
+    // ──────────────────────────────────────────── права ───
+
+    /** Рядок, що належить користувачу, або 404 (не 403: чужі id не підтверджуємо). */
+    private static function own(string $table, int $id, array $u): array
+    {
+        $row = DB::row("SELECT * FROM `$table` WHERE id = ? AND user_id = ?", [$id, $u['id']]);
+        if (!$row) api_error('Не знайдено.', 404);
+        return $row;
+    }
+
+    /** Пробу бачить власник, а подану чи затверджену також експерт і адмін. */
+    private static function readable(int $sampleId, array $u): array
+    {
+        $s = DB::row('SELECT * FROM samples WHERE id = ?', [$sampleId]);
+        if (!$s) api_error('Пробу не знайдено.', 404);
+        if ((int)$s['user_id'] === (int)$u['id']) return $s;
+        if (Auth::isExpert() && $s['status'] !== 'draft') return $s;
+        api_error('Пробу не знайдено.', 404);
+    }
+
+    /** Видалити файли фото крил, на які більше ніщо не посилається. */
+    private static function deleteFilesWhere(string $where, array $params, bool $byWing = false): void
+    {
+        $sql = $byWing
+            ? "SELECT w.id, w.user_id, w.sha256, w.file_name FROM wings w WHERE $where"
+            : "SELECT w.id, w.user_id, w.sha256, w.file_name FROM wings w JOIN samples s ON s.id = w.sample_id WHERE $where";
+        foreach (DB::all($sql, $params) as $w) {
+            $others = (int)DB::val('SELECT COUNT(*) FROM wings WHERE sha256 = ? AND user_id = ? AND id <> ?', [$w['sha256'], $w['user_id'], $w['id']]);
+            if ($others === 0) {
+                @unlink(cfg('wings_dir') . '/' . (int)$w['user_id'] . '/' . $w['sha256'] . '.' . pathinfo($w['file_name'], PATHINFO_EXTENSION));
+            }
+        }
+    }
+}

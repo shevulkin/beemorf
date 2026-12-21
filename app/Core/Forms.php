@@ -1,0 +1,168 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * Словник полів (assets/data/forms.json), побудований з шаблону даних методичних
+ * рекомендацій (BeeMorf_шаблон_даних.xlsx). Один словник для всього:
+ * форм у застосунку, перевірки на сервері, друку й усіх вивантажень. Тому
+ * аркуші вивантаження завжди мають ті самі колонки, що й шаблон лабораторії.
+ */
+class Forms
+{
+    private static ?array $dict = null;
+
+    public static function dict(): array
+    {
+        if (self::$dict === null) {
+            self::$dict = json_decode((string)file_get_contents(BEEMORF_ROOT . '/assets/data/forms.json'), true);
+        }
+        return self::$dict;
+    }
+
+    public static function fields(string $sheet, ?string $store = null): array
+    {
+        $f = self::dict()['sheets'][$sheet]['fields'] ?? [];
+        return $store === null ? $f : array_values(array_filter($f, fn($x) => $x['store'] === $store));
+    }
+
+    /** Перевірити й нормалізувати значення полів аркуша з указаним місцем зберігання. */
+    public static function clean(string $sheet, string $store, array $in): array
+    {
+        $out = [];
+        foreach (self::fields($sheet, $store) as $f) {
+            $k = $f['key'];
+            if (!array_key_exists($k, $in)) continue;
+            $v = $in[$k];
+            if ($v === null || (is_string($v) && trim($v) === '')) { $out[$k] = null; continue; }
+            $v = is_string($v) ? trim($v) : $v;
+            switch ($f['type']) {
+                case 'num':
+                    $n = str_replace(',', '.', (string)$v);
+                    if (!is_numeric($n)) throw new InvalidArgumentException('«' . $f['label'] . '»: потрібне число.');
+                    $out[$k] = (float)$n;
+                    break;
+                case 'int':
+                    if (!preg_match('/^-?\d+$/', (string)$v)) throw new InvalidArgumentException('«' . $f['label'] . '»: потрібне ціле число.');
+                    $out[$k] = (int)$v;
+                    break;
+                case 'date':
+                    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$v)) throw new InvalidArgumentException('«' . $f['label'] . '»: дата РРРР-ММ-ДД.');
+                    $out[$k] = (string)$v;
+                    break;
+                case 'enum':
+                    if (!in_array((string)$v, $f['options'], true)) throw new InvalidArgumentException('«' . $f['label'] . '»: невідоме значення.');
+                    $out[$k] = (string)$v;
+                    break;
+                default:
+                    $out[$k] = mb_substr((string)$v, 0, 2000);
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Усі аркуші шаблону для однієї проби: ['passport' => [рядок], 'body' => [...], ...].
+     * Кожен рядок - асоціативний масив у порядку колонок шаблону.
+     */
+    public static function sampleSheets(int $sampleId): array
+    {
+        $s = DB::row('SELECT * FROM samples WHERE id = ?', [$sampleId]);
+        $c = DB::row('SELECT * FROM colonies WHERE id = ?', [$s['colony_id']]);
+        $a = DB::row('SELECT * FROM apiaries WHERE id = ?', [$c['apiary_id']]);
+        $passport = json_decode((string)$s['passport'], true) ?: [];
+        $concl = json_decode((string)$s['conclusion'], true) ?: [];
+        $wings = DB::all('SELECT * FROM wings WHERE sample_id = ? ORDER BY bee_no, side', [$sampleId]);
+        $traits = [];
+        foreach (DB::all('SELECT bee_no, data FROM bee_traits WHERE sample_id = ? ORDER BY bee_no', [$sampleId]) as $t) {
+            $traits[(int)$t['bee_no']] = json_decode($t['data'], true) ?: [];
+        }
+        $row = fn(string $sheet, array $vals) => array_combine(
+            array_column(self::fields($sheet), 'key'),
+            array_map(fn($f) => $vals[$f['key']] ?? null, self::fields($sheet)));
+
+        $res = [];
+        $res['passport'] = [$row('passport', $passport + [
+            'sample' => $s['code'], 'purpose' => $s['purpose'], 'date' => $s['date'], 'caste' => $s['caste'],
+            'n_bees' => $s['n_bees'], 'source_frame' => $s['source_frame'], 'fixation' => $s['fixation'],
+            'notes' => $s['notes'], 'collector' => $s['collector'],
+            'country' => $a['country'], 'region' => $a['region'], 'locality' => $a['locality'], 'apiary' => $a['name'],
+            'latitude' => $a['latitude'] !== null ? (float)$a['latitude'] : null,
+            'longitude' => $a['longitude'] !== null ? (float)$a['longitude'] : null,
+            'altitude_m' => $a['altitude_m'], 'migratory' => $a['migratory'],
+            'colony' => $c['code'], 'breed_type' => $c['breed_type'], 'breed_type_doc' => $c['breed_type_doc'],
+            'breed_declared' => $c['breed_declared'], 'queen_origin' => $c['queen_origin'],
+        ])];
+
+        // Аркуш 2: рядок на бджолу. Ознаки правого крила (як вимагає методика) беремо з wings.
+        $byBee = [];
+        foreach ($wings as $w) {
+            $b = (int)$w['bee_no'];
+            if (!isset($byBee[$b]) || $w['side'] === 'R') $byBee[$b] = $w;
+        }
+        $bees = array_unique(array_merge(array_keys($byBee), array_keys($traits)));
+        sort($bees);
+        $res['body'] = [];
+        foreach ($bees as $b) {
+            $w = $byBee[$b] ?? null;
+            $wv = $w ? [
+                'wing_file' => $w['file_name'], 'wing_side' => $w['side'],
+                'scale' => $w['px_per_mm'] ? round((float)$w['px_per_mm'], 3) . ' пікс/мм' : null,
+                'ci_a' => $w['ci_a'], 'ci_b' => $w['ci_b'], 'ci_goetze' => $w['ci_goetze'], 'ci_alpatov' => $w['ci_alpatov'],
+                'ds_sign' => $w['ds_sign'] === null ? null : ['-1' => '-', '0' => '0', '1' => '+'][(string)$w['ds_sign']],
+                'ds_angle' => $w['ds_angle'],
+            ] : [];
+            if ($w && $w['excluded']) $wv['excluded'] = 'yes';
+            $res['body'][] = $row('body', $wv + ($traits[$b] ?? []) + ['sample' => $s['code'], 'bee' => $b]);
+        }
+
+        // Аркуші 3 і 4 - формат відкритої бази Oleksa et al. 2023 (Zenodo).
+        $res['wings_data'] = [];
+        $res['wings_coords'] = [];
+        foreach ($wings as $w) {
+            if (!$w['landmarks'] || $w['excluded']) continue;
+            $res['wings_data'][] = $row('wings_data', [
+                'file' => $w['file_name'], 'sample' => $s['code'],
+                'latitude' => $a['latitude'] !== null ? (float)$a['latitude'] : null,
+                'longitude' => $a['longitude'] !== null ? (float)$a['longitude'] : null,
+                'date' => $s['date'] ?: null,
+                'resolution' => $w['px_per_mm'] ? (int)round($w['px_per_mm'] * 1000) : null,
+                'notes' => $w['notes'],
+            ]);
+            $cr = ['file' => $w['file_name']];
+            foreach (json_decode($w['landmarks'], true) as $i => $p) { $cr['x' . ($i + 1)] = $p[0]; $cr['y' . ($i + 1)] = $p[1]; }
+            $res['wings_coords'][] = $cr;
+        }
+
+        $res['dna'] = [];
+        foreach (DB::all('SELECT dna_id, data FROM dna_samples WHERE sample_id = ? ORDER BY dna_id', [$sampleId]) as $d) {
+            $res['dna'][] = $row('dna', (json_decode($d['data'], true) ?: []) + ['dna_id' => $d['dna_id'], 'sample' => $s['code']]);
+        }
+
+        // Аркуш 6: обчислені середні й частки + ручні поля висновку.
+        $body = $res['body'];
+        $mean = function (string $k) use ($body) {
+            $v = array_values(array_filter(array_column($body, $k), fn($x) => $x !== null && $x !== ''));
+            return $v ? round(array_sum($v) / count($v), 3) : null;
+        };
+        $okW = array_values(array_filter($body, fn($r) => $r['ci_a'] !== null && ($r['excluded'] ?? 'no') !== 'yes'));
+        $nW = count($okW);
+        $share = function (string $k, string $val, array $rows) {
+            $v = array_values(array_filter(array_column($rows, $k), fn($x) => $x !== null && $x !== ''));
+            return $v ? round(count(array_filter($v, fn($x) => (string)$x === $val)) / count($v) * 100, 1) : null;
+        };
+        $meanW = function (string $k) use ($okW) {
+            $v = array_values(array_filter(array_column($okW, $k), fn($x) => $x !== null));
+            return $v ? round(array_sum($v) / count($v), 3) : null;
+        };
+        $res['conclusion'] = [$row('conclusion', $concl + [
+            'sample' => $s['code'], 'purpose' => $s['purpose'], 'n_bees' => count($body), 'n_wings' => $nW,
+            'ci_a_mean' => $meanW('ci_a'), 'ci_b_mean' => $meanW('ci_b'),
+            'ci_alpatov_mean' => $meanW('ci_alpatov'), 'ci_goetze_mean' => $meanW('ci_goetze'),
+            'ds_pos_share' => $share('ds_sign', '+', $okW), 'ds_neg_share' => $share('ds_sign', '-', $okW),
+            'wm5_curved_share' => $share('wm5_shape', 'curved', $body),
+            'proboscis_mean' => $mean('proboscis'), 't3_transverse_mean' => $mean('t3_transverse'),
+            'tomentum_index_mean' => $mean('tomentum_index'), 'hair_t5_mean' => $mean('hair_t5'),
+        ])];
+        return $res;
+    }
+}

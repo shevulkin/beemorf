@@ -1,0 +1,24 @@
+{
+  "id": "./",
+  "name": "BeeMorf: морфометрія бджіл",
+  "short_name": "BeeMorf",
+  "description": "Розмітка 19 точок крила, класичні ознаки за наказом 234/2015, облік проб і вивантаження TPS, CSV, Excel",
+  "lang": "uk",
+  "dir": "ltr",
+  "start_url": "./#/",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#fbfaf7",
+  "theme_color": "#8a5a00",
+  "categories": ["education", "productivity", "utilities"],
+  "icons": [
+    { "src": "assets/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "assets/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "assets/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Швидкий розрахунок крила", "url": "./#/quick", "icons": [{ "src": "assets/icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Мій кабінет", "url": "./#/cabinet", "icons": [{ "src": "assets/icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}

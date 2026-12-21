@@ -1,0 +1,53 @@
+Options -Indexes
+AddDefaultCharset UTF-8
+AddType application/manifest+json .webmanifest
+DirectoryIndex index.php
+
+# Стиснення тексту: перше відкриття з телефона в кілька разів швидше.
+<IfModule mod_deflate.c>
+  <FilesMatch "\.(php|css|js|json|svg|webmanifest|txt)$">
+    SetOutputFilter DEFLATE
+  </FilesMatch>
+</IfModule>
+
+# Кеш статики. css/js мають у адресі ?v=час зміни, тож рік безпечний.
+<IfModule mod_headers.c>
+  <FilesMatch "\.(css|js)$">
+    Header set Cache-Control "public, max-age=31536000, immutable"
+  </FilesMatch>
+  <FilesMatch "\.(png|ico|webp|jpg)$">
+    Header set Cache-Control "public, max-age=2592000"
+  </FilesMatch>
+  # Службовий процес PWA браузер має перевіряти щоразу, інакше оновлення не доходять.
+  <FilesMatch "^(sw\.js|manifest\.webmanifest)$">
+    Header set Cache-Control "no-cache"
+  </FilesMatch>
+</IfModule>
+
+<IfModule LiteSpeed>
+  CacheLookup off
+</IfModule>
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteRule ^\.well-known/ - [L]
+  # Примусовий HTTPS на хостингу (Google OAuth і встановлення PWA працюють лише через HTTPS).
+  RewriteCond %{HTTPS} !=on
+  RewriteCond %{HTTP:X-Forwarded-Proto} !=https
+  RewriteCond %{HTTP_HOST} !^(localhost|127\.0\.0\.1)(:\d+)?$ [NC]
+  RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
+  # Службові теки й файли не віддаються ніколи.
+  RewriteRule ^(app|bin|storage)(/|$) - [R=404,L]
+  RewriteRule (^|/)\.(?!well-known) - [R=404,L]
+  RewriteRule \.(md|sql|py|bat|ps1|sh|log|lock|ini|bak|yml|yaml)$ - [R=404,L,NC]
+  RewriteRule ^config(\.local)?(\.example)?\.php$ - [R=404,L]
+  # Решта - у index.php (API, вхід, оболонка застосунку).
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_FILENAME} !-d
+  RewriteRule ^ index.php [QSA,L]
+</IfModule>
+
+# Дубль заборон на випадок вимкненого mod_rewrite: паролі бази не мають віддаватися жодним шляхом.
+<FilesMatch "^(config.*\.php|\.gitignore|\.cpanel\.yml|README\.md)$">
+  Require all denied
+</FilesMatch>

@@ -1,0 +1,1737 @@
+{
+ "version": 1,
+ "source": "BeeMorf_шаблон_даних.xlsx / методичні рекомендації 09",
+ "sheets": {
+  "passport": {
+   "sheet": "1_паспорт_проби",
+   "fields": [
+    {
+     "key": "sample",
+     "label": "Код проби",
+     "unit": "текст",
+     "example": "UA-ZK-0001",
+     "note": "країна (ISO) - область (2 літери) - номер сім'ї, 4 цифри",
+     "type": "text",
+     "store": "sample",
+     "basic": true
+    },
+    {
+     "key": "purpose",
+     "label": "Вид дослідження",
+     "unit": "P / O",
+     "example": "P",
+     "note": "P - племінне, O - ознайомче (4.4); обов'язкове",
+     "type": "enum",
+     "options": [
+      "P",
+      "O"
+     ],
+     "store": "sample",
+     "basic": true,
+     "required": true,
+     "option_labels": {
+      "P": "P - племінне",
+      "O": "O (близькосхідна)"
+     }
+    },
+    {
+     "key": "breed_type",
+     "label": "Заявлений внутрішньорасовий тип",
+     "unit": "текст",
+     "example": "Вучківський",
+     "note": "за документами племінного обліку; порожньо, якщо невідомо (1.5)",
+     "type": "text",
+     "store": "colony",
+     "basic": false
+    },
+    {
+     "key": "breed_type_doc",
+     "label": "Документ, що підтверджує тип",
+     "unit": "текст",
+     "example": "племінне свідоцтво № …",
+     "note": "репродуктор, номер і дата документа",
+     "type": "text",
+     "store": "colony",
+     "basic": false
+    },
+    {
+     "key": "country",
+     "label": "Країна",
+     "unit": "ISO 3166",
+     "example": "UA",
+     "note": "",
+     "type": "text",
+     "store": "apiary",
+     "basic": false
+    },
+    {
+     "key": "region",
+     "label": "Область",
+     "unit": "текст",
+     "example": "Закарпатська",
+     "note": "",
+     "type": "text",
+     "store": "apiary",
+     "basic": true
+    },
+    {
+     "key": "locality",
+     "label": "Населений пункт",
+     "unit": "текст",
+     "example": "с. Приклад",
+     "note": "",
+     "type": "text",
+     "store": "apiary",
+     "basic": true
+    },
+    {
+     "key": "apiary",
+     "label": "Пасіка / власник",
+     "unit": "текст",
+     "example": "Пасіка Н.",
+     "note": "",
+     "type": "text",
+     "store": "apiary",
+     "basic": true
+    },
+    {
+     "key": "latitude",
+     "label": "Широта",
+     "unit": "десяткові градуси, WGS84",
+     "example": "48.6208",
+     "note": "5 знаків після коми",
+     "type": "num",
+     "store": "apiary",
+     "basic": true
+    },
+    {
+     "key": "longitude",
+     "label": "Довгота",
+     "unit": "десяткові градуси, WGS84",
+     "example": "22.2879",
+     "note": "",
+     "type": "num",
+     "store": "apiary",
+     "basic": true
+    },
+    {
+     "key": "altitude_m",
+     "label": "Висота н.р.м.",
+     "unit": "м",
+     "example": "210",
+     "note": "необов'язково",
+     "type": "num",
+     "store": "apiary",
+     "basic": false
+    },
+    {
+     "key": "colony",
+     "label": "Номер сім'ї на пасіці",
+     "unit": "текст",
+     "example": "17",
+     "note": "",
+     "type": "text",
+     "store": "colony",
+     "basic": true
+    },
+    {
+     "key": "date",
+     "label": "Дата відбору",
+     "unit": "РРРР-ММ-ДД",
+     "example": "2027-08-10",
+     "note": "ISO 8601",
+     "type": "date",
+     "store": "sample",
+     "basic": true
+    },
+    {
+     "key": "caste",
+     "label": "Каста",
+     "unit": "worker / drone",
+     "example": "worker",
+     "note": "",
+     "type": "enum",
+     "options": [
+      "worker",
+      "drone"
+     ],
+     "store": "sample",
+     "basic": false,
+     "option_labels": {
+      "worker": "робоча бджола",
+      "drone": "трутень"
+     }
+    },
+    {
+     "key": "n_bees",
+     "label": "Кількість бджіл у пробі",
+     "unit": "ціле",
+     "example": "30",
+     "note": "",
+     "type": "int",
+     "store": "sample",
+     "basic": true
+    },
+    {
+     "key": "source_frame",
+     "label": "Звідки відібрано",
+     "unit": "brood_frame / entrance / flowers",
+     "example": "brood_frame",
+     "note": "",
+     "type": "enum",
+     "options": [
+      "brood_frame",
+      "entrance",
+      "flowers"
+     ],
+     "store": "sample",
+     "basic": false,
+     "option_labels": {
+      "brood_frame": "з рамки з розплодом",
+      "entrance": "з льотка",
+      "flowers": "з квітів"
+     }
+    },
+    {
+     "key": "fixation",
+     "label": "Фіксація",
+     "unit": "ethanol70 / ethanol96 / frozen / hot_water",
+     "example": "ethanol70",
+     "note": "",
+     "type": "enum",
+     "options": [
+      "ethanol70",
+      "ethanol96",
+      "frozen",
+      "hot_water"
+     ],
+     "store": "sample",
+     "basic": false,
+     "option_labels": {
+      "ethanol70": "етанол 70 %",
+      "ethanol96": "етанол 96 %",
+      "frozen": "заморожено",
+      "hot_water": "гаряча вода"
+     }
+    },
+    {
+     "key": "breed_declared",
+     "label": "Раса за документами",
+     "unit": "текст",
+     "example": "карпатська",
+     "note": "",
+     "type": "text",
+     "store": "colony",
+     "basic": true
+    },
+    {
+     "key": "queen_origin",
+     "label": "Походження матки",
+     "unit": "own / bought / unknown",
+     "example": "own",
+     "note": "рік і постачальник у notes",
+     "type": "enum",
+     "options": [
+      "own",
+      "bought",
+      "unknown"
+     ],
+     "store": "colony",
+     "basic": false,
+     "option_labels": {
+      "own": "власна",
+      "bought": "куплена",
+      "unknown": "невідомо"
+     }
+    },
+    {
+     "key": "migratory",
+     "label": "Кочова пасіка",
+     "unit": "yes / no",
+     "example": "no",
+     "note": "",
+     "type": "enum",
+     "options": [
+      "yes",
+      "no"
+     ],
+     "store": "apiary",
+     "basic": false,
+     "option_labels": {
+      "yes": "так",
+      "no": "ні"
+     }
+    },
+    {
+     "key": "comb_cell_mm",
+     "label": "Розмір комірки стільника",
+     "unit": "мм",
+     "example": "5.4",
+     "note": "якщо відомо",
+     "type": "num",
+     "store": "passport",
+     "basic": false
+    },
+    {
+     "key": "health",
+     "label": "Стан сім'ї",
+     "unit": "текст",
+     "example": "без ознак хвороб",
+     "note": "",
+     "type": "text",
+     "store": "passport",
+     "basic": false
+    },
+    {
+     "key": "owner_hair_shade",
+     "label": "Відтінок волосяного покриву",
+     "unit": "сірий / світло-сірий / темно-сірий",
+     "example": "сірий",
+     "note": "п. 8.14.6 б",
+     "type": "enum",
+     "options": [
+      "сірий",
+      "світло-сірий",
+      "темно-сірий"
+     ],
+     "store": "passport",
+     "basic": true,
+     "option_labels": {
+      "сірий": "сірий",
+      "світло-сірий": "світло-сірий",
+      "темно-сірий": "темно-сірий"
+     }
+    },
+    {
+     "key": "owner_tergite_grade",
+     "label": "Пігментація тергітів, середній ступінь",
+     "unit": "1–4",
+     "example": "3.8",
+     "note": "4 - жовтого немає; п. 8.14.6 а",
+     "type": "num",
+     "store": "passport",
+     "basic": false
+    },
+    {
+     "key": "owner_tergite_grade4_pct",
+     "label": "Частка бджіл зі ступенем 4",
+     "unit": "%",
+     "example": "80",
+     "note": "п. 8.14.6 а",
+     "type": "num",
+     "store": "passport",
+     "basic": false
+    },
+    {
+     "key": "owner_gentleness",
+     "label": "Миролюбність, середній бал",
+     "unit": "1–4",
+     "example": "3.4",
+     "note": "4–6 оцінок за сезон; п. 8.14.2",
+     "type": "num",
+     "store": "passport",
+     "basic": true
+    },
+    {
+     "key": "owner_calmness",
+     "label": "Поведінка на стільнику, середній бал",
+     "unit": "1–4",
+     "example": "3.2",
+     "note": "п. 8.14.2",
+     "type": "num",
+     "store": "passport",
+     "basic": false
+    },
+    {
+     "key": "owner_capping",
+     "label": "Печатка меду",
+     "unit": "суха (біла) / мокра (темна) / змішана",
+     "example": "суха (біла)",
+     "note": "п. 8.14.5",
+     "type": "enum",
+     "options": [
+      "суха (біла)",
+      "мокра (темна)",
+      "змішана"
+     ],
+     "store": "passport",
+     "basic": false,
+     "option_labels": {
+      "суха (біла)": "суха (біла)",
+      "мокра (темна)": "мокра (темна)",
+      "змішана": "змішана"
+     }
+    },
+    {
+     "key": "owner_beeways_autumn",
+     "label": "Вулички восени",
+     "unit": "число, крок 0.25",
+     "example": "9.5",
+     "note": "п. 8.14.4",
+     "type": "num",
+     "store": "passport",
+     "basic": false
+    },
+    {
+     "key": "owner_beeways_spring",
+     "label": "Вулички навесні",
+     "unit": "число, крок 0.25",
+     "example": "8",
+     "note": "п. 8.14.4",
+     "type": "num",
+     "store": "passport",
+     "basic": false
+    },
+    {
+     "key": "owner_winter_index",
+     "label": "Індекс зимівлі",
+     "unit": "частка",
+     "example": "0.84",
+     "note": "навесні / восени; формула 8.4",
+     "type": "num",
+     "store": "passport",
+     "basic": false
+    },
+    {
+     "key": "owner_winter_loss_pct",
+     "label": "Зимовий відхід бджіл",
+     "unit": "%",
+     "example": "16",
+     "note": "формула 8.5",
+     "type": "num",
+     "store": "passport",
+     "basic": false
+    },
+    {
+     "key": "owner_food_kg",
+     "label": "Витрата корму за зиму",
+     "unit": "кг",
+     "example": "9.5",
+     "note": "зважування, точність 0.1 кг",
+     "type": "num",
+     "store": "passport",
+     "basic": false
+    },
+    {
+     "key": "owner_swarming",
+     "label": "Ройливість, найнижчий бал за сезон",
+     "unit": "1–4",
+     "example": "4",
+     "note": "п. 8.14.3",
+     "type": "num",
+     "store": "passport",
+     "basic": true
+    },
+    {
+     "key": "collector",
+     "label": "Хто відібрав",
+     "unit": "ПІБ",
+     "example": "",
+     "note": "",
+     "type": "text",
+     "store": "passport",
+     "basic": false
+    },
+    {
+     "key": "notes",
+     "label": "Примітки",
+     "unit": "текст",
+     "example": "",
+     "note": "",
+     "type": "text",
+     "store": "sample",
+     "basic": true
+    }
+   ]
+  },
+  "body": {
+   "sheet": "2_вимірювання_тіла",
+   "fields": [
+    {
+     "key": "sample",
+     "label": "Код проби",
+     "unit": "текст",
+     "example": "UA-ZK-0001",
+     "note": "",
+     "type": "text",
+     "store": "key",
+     "basic": false
+    },
+    {
+     "key": "bee",
+     "label": "Номер бджоли",
+     "unit": "ціле",
+     "example": "7",
+     "note": "",
+     "type": "int",
+     "store": "key",
+     "basic": false
+    },
+    {
+     "key": "operator",
+     "label": "Оператор",
+     "unit": "ПІБ",
+     "example": "",
+     "note": "",
+     "type": "text",
+     "store": "data",
+     "basic": false
+    },
+    {
+     "key": "date_measured",
+     "label": "Дата вимірювання",
+     "unit": "РРРР-ММ-ДД",
+     "example": "2027-09-02",
+     "note": "",
+     "type": "date",
+     "store": "data",
+     "basic": false
+    },
+    {
+     "key": "instrument",
+     "label": "Прилад і збільшення",
+     "unit": "текст",
+     "example": "стереомікроскоп 40×, камера",
+     "note": "",
+     "type": "text",
+     "store": "data",
+     "basic": false
+    },
+    {
+     "key": "scale",
+     "label": "Масштаб",
+     "unit": "пікс/мм або мм/поділку",
+     "example": "65 пікс/мм",
+     "note": "",
+     "type": "num",
+     "store": "wing",
+     "basic": false
+    },
+    {
+     "key": "wing_file",
+     "label": "Файл крила",
+     "unit": "текст",
+     "example": "UA-ZK-0001-2027-007-R.png",
+     "note": "",
+     "type": "text",
+     "store": "wing",
+     "basic": false
+    },
+    {
+     "key": "wing_side",
+     "label": "Крило",
+     "unit": "R / L",
+     "example": "R",
+     "note": "",
+     "type": "enum",
+     "options": [
+      "R",
+      "L"
+     ],
+     "store": "wing",
+     "basic": false,
+     "option_labels": {
+      "R": "праве",
+      "L": "ліве"
+     }
+    },
+    {
+     "key": "ci_a",
+     "label": "Кубітальна жилка a, ДОВГА (точки 2–4), сире значення",
+     "unit": "мм, пікс або поділки",
+     "example": "",
+     "note": "обов'язково; індекс рахують з a і b",
+     "type": "num",
+     "store": "wing",
+     "basic": false,
+     "required": true
+    },
+    {
+     "key": "ci_b",
+     "label": "Кубітальна жилка b, КОРОТКА (точки 1–2), сире значення",
+     "unit": "мм, пікс або поділки",
+     "example": "",
+     "note": "обов'язково; одиниці ті самі, що для a",
+     "type": "num",
+     "store": "wing",
+     "basic": false,
+     "required": true
+    },
+    {
+     "key": "ci_goetze",
+     "label": "Кубітальний індекс за Гетце a/b",
+     "unit": "безрозмірний",
+     "example": "",
+     "note": "",
+     "type": "num",
+     "store": "wing",
+     "basic": false
+    },
+    {
+     "key": "ci_alpatov",
+     "label": "Кубітальний індекс за Алпатовим 100·b/a",
+     "unit": "%",
+     "example": "",
+     "note": "",
+     "type": "num",
+     "store": "wing",
+     "basic": false
+    },
+    {
+     "key": "ds_sign",
+     "label": "Дискоїдальне зміщення, знак",
+     "unit": "+ / 0 / -",
+     "example": "",
+     "note": "",
+     "type": "enum",
+     "options": [
+      "+",
+      "0",
+      "-"
+     ],
+     "store": "wing",
+     "basic": false,
+     "option_labels": {
+      "+": "+ позитивне",
+      "0": "0 нульове",
+      "-": "− негативне"
+     }
+    },
+    {
+     "key": "ds_angle",
+     "label": "Дискоїдальне зміщення, кут",
+     "unit": "градуси",
+     "example": "",
+     "note": "",
+     "type": "num",
+     "store": "wing",
+     "basic": false
+    },
+    {
+     "key": "hantel",
+     "label": "Гантельний індекс",
+     "unit": "безрозмірний",
+     "example": "",
+     "note": "з IdentiFly",
+     "type": "num",
+     "store": "data",
+     "basic": false
+    },
+    {
+     "key": "wing_length",
+     "label": "Довжина крила",
+     "unit": "мм",
+     "example": "",
+     "note": "",
+     "type": "num",
+     "store": "data",
+     "basic": false
+    },
+    {
+     "key": "wing_width",
+     "label": "Ширина крила",
+     "unit": "мм",
+     "example": "",
+     "note": "",
+     "type": "num",
+     "store": "data",
+     "basic": false
+    },
+    {
+     "key": "proboscis",
+     "label": "Довжина хоботка",
+     "unit": "мм",
+     "example": "",
+     "note": "",
+     "type": "num",
+     "store": "data",
+     "basic": true
+    },
+    {
+     "key": "proboscis_part",
+     "label": "Що виміряно",
+     "unit": "submentum+mentum+glossa / glossa",
+     "example": "submentum+mentum+glossa",
+     "note": "",
+     "type": "enum",
+     "options": [
+      "submentum+mentum+glossa",
+      "glossa"
+     ],
+     "store": "data",
+     "basic": false,
+     "option_labels": {
+      "submentum+mentum+glossa": "підборіддя + підборідник + язичок",
+      "glossa": "лише язичок"
+     }
+    },
+    {
+     "key": "t3_transverse",
+     "label": "Ширина T3 поперечна (наказ 234)",
+     "unit": "мм",
+     "example": "",
+     "note": "",
+     "type": "num",
+     "store": "data",
+     "basic": true
+    },
+    {
+     "key": "t3_longitudinal",
+     "label": "Довжина T3 уздовж тіла",
+     "unit": "мм",
+     "example": "",
+     "note": "",
+     "type": "num",
+     "store": "data",
+     "basic": false
+    },
+    {
+     "key": "t4_longitudinal",
+     "label": "Довжина T4 уздовж тіла",
+     "unit": "мм",
+     "example": "",
+     "note": "",
+     "type": "num",
+     "store": "data",
+     "basic": false
+    },
+    {
+     "key": "tomentum_a",
+     "label": "Томентум T4, смуга a",
+     "unit": "мм",
+     "example": "",
+     "note": "",
+     "type": "num",
+     "store": "data",
+     "basic": false
+    },
+    {
+     "key": "tomentum_b",
+     "label": "Темна смуга T4, b",
+     "unit": "мм",
+     "example": "",
+     "note": "",
+     "type": "num",
+     "store": "data",
+     "basic": false
+    },
+    {
+     "key": "tomentum_index",
+     "label": "Індекс томентуму a/b",
+     "unit": "безрозмірний",
+     "example": "",
+     "note": "",
+     "type": "num",
+     "store": "data",
+     "basic": false
+    },
+    {
+     "key": "hair_t5",
+     "label": "Довжина волосків T5",
+     "unit": "мм",
+     "example": "",
+     "note": "",
+     "type": "num",
+     "store": "data",
+     "basic": false
+    },
+    {
+     "key": "pigment_class",
+     "label": "Пігментація, клас",
+     "unit": "0–3",
+     "example": "",
+     "note": "шкала п. 8.9",
+     "type": "num",
+     "store": "data",
+     "basic": true
+    },
+    {
+     "key": "s3_length",
+     "label": "Довжина 3-го стерніта",
+     "unit": "мм",
+     "example": "",
+     "note": "додаткова ознака",
+     "type": "num",
+     "store": "data",
+     "basic": false
+    },
+    {
+     "key": "s3_width",
+     "label": "Ширина 3-го стерніта",
+     "unit": "мм",
+     "example": "",
+     "note": "додаткова ознака",
+     "type": "num",
+     "store": "data",
+     "basic": false
+    },
+    {
+     "key": "wm_length",
+     "label": "Довжина воскового дзеркальця S3",
+     "unit": "мм",
+     "example": "",
+     "note": "додаткова ознака",
+     "type": "num",
+     "store": "data",
+     "basic": false
+    },
+    {
+     "key": "wm_width",
+     "label": "Ширина воскового дзеркальця S3",
+     "unit": "мм",
+     "example": "",
+     "note": "додаткова ознака",
+     "type": "num",
+     "store": "data",
+     "basic": false
+    },
+    {
+     "key": "wm_distance",
+     "label": "Відстань між восковими дзеркальцями S3",
+     "unit": "мм",
+     "example": "",
+     "note": "додаткова ознака",
+     "type": "num",
+     "store": "data",
+     "basic": false
+    },
+    {
+     "key": "wm5_shape",
+     "label": "Форма заднього краю воскового дзеркальця S5",
+     "unit": "curved / straight",
+     "example": "",
+     "note": "обов'язкова ознака",
+     "type": "enum",
+     "options": [
+      "curved",
+      "straight"
+     ],
+     "store": "data",
+     "basic": true,
+     "required": true,
+     "option_labels": {
+      "curved": "вигнутий",
+      "straight": "прямий"
+     }
+    },
+    {
+     "key": "body_mass_mg",
+     "label": "Маса тіла одноденної бджоли",
+     "unit": "мг",
+     "example": "",
+     "note": "додаткова ознака; лише свіжі бджоли, не зі спирту",
+     "type": "num",
+     "store": "data",
+     "basic": false
+    },
+    {
+     "key": "femur",
+     "label": "Стегно",
+     "unit": "мм",
+     "example": "",
+     "note": "додаткова ознака",
+     "type": "num",
+     "store": "data",
+     "basic": false
+    },
+    {
+     "key": "tibia",
+     "label": "Гомілка",
+     "unit": "мм",
+     "example": "",
+     "note": "додаткова ознака",
+     "type": "num",
+     "store": "data",
+     "basic": false
+    },
+    {
+     "key": "metatarsus_l",
+     "label": "Метатарзус, довжина",
+     "unit": "мм",
+     "example": "",
+     "note": "додаткова ознака",
+     "type": "num",
+     "store": "data",
+     "basic": false
+    },
+    {
+     "key": "metatarsus_w",
+     "label": "Метатарзус, ширина",
+     "unit": "мм",
+     "example": "",
+     "note": "додаткова ознака",
+     "type": "num",
+     "store": "data",
+     "basic": false
+    },
+    {
+     "key": "tarsal_index",
+     "label": "Тарзальний індекс 100·W/L",
+     "unit": "%",
+     "example": "",
+     "note": "додаткова ознака",
+     "type": "num",
+     "store": "data",
+     "basic": false
+    },
+    {
+     "key": "excluded",
+     "label": "Виключено з аналізу",
+     "unit": "yes / no",
+     "example": "no",
+     "note": "",
+     "type": "enum",
+     "options": [
+      "yes",
+      "no"
+     ],
+     "store": "data",
+     "basic": false,
+     "option_labels": {
+      "yes": "так",
+      "no": "ні"
+     }
+    },
+    {
+     "key": "notes",
+     "label": "Примітки",
+     "unit": "текст",
+     "example": "",
+     "note": "",
+     "type": "text",
+     "store": "data",
+     "basic": true
+    }
+   ]
+  },
+  "wings_data": {
+   "sheet": "3_крила_data",
+   "fields": [
+    {
+     "key": "file",
+     "label": "Файл зображення крила",
+     "unit": "текст",
+     "example": "UA-ZK-0001-2027-007-R.png",
+     "note": "як у Oleksa et al. 2023",
+     "type": "text",
+     "store": "computed",
+     "basic": false
+    },
+    {
+     "key": "sample",
+     "label": "Код проби",
+     "unit": "текст",
+     "example": "UA-ZK-0001",
+     "note": "",
+     "type": "text",
+     "store": "computed",
+     "basic": false
+    },
+    {
+     "key": "latitude",
+     "label": "Широта",
+     "unit": "десяткові градуси",
+     "example": "48.6208",
+     "note": "",
+     "type": "num",
+     "store": "computed",
+     "basic": false
+    },
+    {
+     "key": "longitude",
+     "label": "Довгота",
+     "unit": "десяткові градуси",
+     "example": "22.2879",
+     "note": "",
+     "type": "num",
+     "store": "computed",
+     "basic": false
+    },
+    {
+     "key": "date",
+     "label": "Рік або дата",
+     "unit": "РРРР або РРРР-ММ-ДД",
+     "example": "2027",
+     "note": "",
+     "type": "text",
+     "store": "computed",
+     "basic": false
+    },
+    {
+     "key": "resolution",
+     "label": "Роздільність зображення",
+     "unit": "пікселів на метр",
+     "example": "47244",
+     "note": "1200 dpi = 47 244 пікс/м",
+     "type": "num",
+     "store": "computed",
+     "basic": false
+    },
+    {
+     "key": "notes",
+     "label": "Примітки",
+     "unit": "текст",
+     "example": "",
+     "note": "",
+     "type": "text",
+     "store": "computed",
+     "basic": false
+    }
+   ]
+  },
+  "wings_coords": {
+   "sheet": "4_крила_координати",
+   "fields": [
+    {
+     "key": "file",
+     "label": "Файл зображення крила",
+     "store": "computed",
+     "type": "text"
+    },
+    {
+     "key": "x1",
+     "label": "x1",
+     "store": "computed",
+     "type": "num"
+    },
+    {
+     "key": "y1",
+     "label": "y1",
+     "store": "computed",
+     "type": "num"
+    },
+    {
+     "key": "x2",
+     "label": "x2",
+     "store": "computed",
+     "type": "num"
+    },
+    {
+     "key": "y2",
+     "label": "y2",
+     "store": "computed",
+     "type": "num"
+    },
+    {
+     "key": "x3",
+     "label": "x3",
+     "store": "computed",
+     "type": "num"
+    },
+    {
+     "key": "y3",
+     "label": "y3",
+     "store": "computed",
+     "type": "num"
+    },
+    {
+     "key": "x4",
+     "label": "x4",
+     "store": "computed",
+     "type": "num"
+    },
+    {
+     "key": "y4",
+     "label": "y4",
+     "store": "computed",
+     "type": "num"
+    },
+    {
+     "key": "x5",
+     "label": "x5",
+     "store": "computed",
+     "type": "num"
+    },
+    {
+     "key": "y5",
+     "label": "y5",
+     "store": "computed",
+     "type": "num"
+    },
+    {
+     "key": "x6",
+     "label": "x6",
+     "store": "computed",
+     "type": "num"
+    },
+    {
+     "key": "y6",
+     "label": "y6",
+     "store": "computed",
+     "type": "num"
+    },
+    {
+     "key": "x7",
+     "label": "x7",
+     "store": "computed",
+     "type": "num"
+    },
+    {
+     "key": "y7",
+     "label": "y7",
+     "store": "computed",
+     "type": "num"
+    },
+    {
+     "key": "x8",
+     "label": "x8",
+     "store": "computed",
+     "type": "num"
+    },
+    {
+     "key": "y8",
+     "label": "y8",
+     "store": "computed",
+     "type": "num"
+    },
+    {
+     "key": "x9",
+     "label": "x9",
+     "store": "computed",
+     "type": "num"
+    },
+    {
+     "key": "y9",
+     "label": "y9",
+     "store": "computed",
+     "type": "num"
+    },
+    {
+     "key": "x10",
+     "label": "x10",
+     "store": "computed",
+     "type": "num"
+    },
+    {
+     "key": "y10",
+     "label": "y10",
+     "store": "computed",
+     "type": "num"
+    },
+    {
+     "key": "x11",
+     "label": "x11",
+     "store": "computed",
+     "type": "num"
+    },
+    {
+     "key": "y11",
+     "label": "y11",
+     "store": "computed",
+     "type": "num"
+    },
+    {
+     "key": "x12",
+     "label": "x12",
+     "store": "computed",
+     "type": "num"
+    },
+    {
+     "key": "y12",
+     "label": "y12",
+     "store": "computed",
+     "type": "num"
+    },
+    {
+     "key": "x13",
+     "label": "x13",
+     "store": "computed",
+     "type": "num"
+    },
+    {
+     "key": "y13",
+     "label": "y13",
+     "store": "computed",
+     "type": "num"
+    },
+    {
+     "key": "x14",
+     "label": "x14",
+     "store": "computed",
+     "type": "num"
+    },
+    {
+     "key": "y14",
+     "label": "y14",
+     "store": "computed",
+     "type": "num"
+    },
+    {
+     "key": "x15",
+     "label": "x15",
+     "store": "computed",
+     "type": "num"
+    },
+    {
+     "key": "y15",
+     "label": "y15",
+     "store": "computed",
+     "type": "num"
+    },
+    {
+     "key": "x16",
+     "label": "x16",
+     "store": "computed",
+     "type": "num"
+    },
+    {
+     "key": "y16",
+     "label": "y16",
+     "store": "computed",
+     "type": "num"
+    },
+    {
+     "key": "x17",
+     "label": "x17",
+     "store": "computed",
+     "type": "num"
+    },
+    {
+     "key": "y17",
+     "label": "y17",
+     "store": "computed",
+     "type": "num"
+    },
+    {
+     "key": "x18",
+     "label": "x18",
+     "store": "computed",
+     "type": "num"
+    },
+    {
+     "key": "y18",
+     "label": "y18",
+     "store": "computed",
+     "type": "num"
+    },
+    {
+     "key": "x19",
+     "label": "x19",
+     "store": "computed",
+     "type": "num"
+    },
+    {
+     "key": "y19",
+     "label": "y19",
+     "store": "computed",
+     "type": "num"
+    }
+   ]
+  },
+  "dna": {
+   "sheet": "5_генетичні_проби",
+   "fields": [
+    {
+     "key": "dna_id",
+     "label": "Код генетичного зразка",
+     "unit": "текст",
+     "example": "UA-ZK-0001-DNA1",
+     "note": "код проби + DNA + номер",
+     "type": "text",
+     "store": "data",
+     "basic": false
+    },
+    {
+     "key": "sample",
+     "label": "Код проби (зв'язок з морфометрією)",
+     "unit": "текст",
+     "example": "UA-ZK-0001",
+     "note": "",
+     "type": "text",
+     "store": "key",
+     "basic": false
+    },
+    {
+     "key": "tissue",
+     "label": "Тканина",
+     "unit": "worker / drone / queen_wingtip / queen_wing / exuviae",
+     "example": "worker",
+     "note": "",
+     "type": "enum",
+     "options": [
+      "worker",
+      "drone",
+      "queen_wingtip",
+      "queen_wing",
+      "exuviae"
+     ],
+     "store": "data",
+     "basic": false,
+     "option_labels": {
+      "worker": "робоча бджола",
+      "drone": "трутень",
+      "queen_wingtip": "кінчик крила матки",
+      "queen_wing": "крило матки",
+      "exuviae": "екзувії"
+     }
+    },
+    {
+     "key": "n_individuals",
+     "label": "Кількість особин або фрагментів",
+     "unit": "ціле",
+     "example": "10",
+     "note": "",
+     "type": "int",
+     "store": "data",
+     "basic": false
+    },
+    {
+     "key": "preservative",
+     "label": "Фіксатор",
+     "unit": "ethanol96 / frozen-20 / інше",
+     "example": "ethanol96",
+     "note": "",
+     "type": "enum",
+     "options": [
+      "ethanol96",
+      "frozen-20",
+      "інше"
+     ],
+     "store": "data",
+     "basic": false,
+     "option_labels": {
+      "ethanol96": "етанол 96 %",
+      "frozen-20": "заморожено −20 °C",
+      "інше": "інше"
+     }
+    },
+    {
+     "key": "date_sampled",
+     "label": "Дата відбору",
+     "unit": "РРРР-ММ-ДД",
+     "example": "2027-08-10",
+     "note": "",
+     "type": "date",
+     "store": "data",
+     "basic": false
+    },
+    {
+     "key": "date_sent",
+     "label": "Дата відправлення",
+     "unit": "РРРР-ММ-ДД",
+     "example": "2027-08-15",
+     "note": "",
+     "type": "date",
+     "store": "data",
+     "basic": false
+    },
+    {
+     "key": "lab",
+     "label": "Генетична лабораторія",
+     "unit": "текст",
+     "example": "",
+     "note": "",
+     "type": "text",
+     "store": "data",
+     "basic": false
+    },
+    {
+     "key": "analysis",
+     "label": "Тип аналізу",
+     "unit": "mtDNA_COI-COII / SNP / microsatellites",
+     "example": "mtDNA_COI-COII",
+     "note": "мтДНК обов'язкова для еталонних сімей",
+     "type": "enum",
+     "options": [
+      "mtDNA_COI-COII",
+      "SNP",
+      "microsatellites"
+     ],
+     "store": "data",
+     "basic": false,
+     "required": true,
+     "option_labels": {
+      "mtDNA_COI-COII": "mtDNA_COI-COII",
+      "SNP": "SNP",
+      "microsatellites": "microsatellites"
+     }
+    },
+    {
+     "key": "mt_lineage",
+     "label": "Лінія за мтДНК",
+     "unit": "M / C / O / A",
+     "example": "",
+     "note": "результат лабораторії",
+     "type": "enum",
+     "options": [
+      "M",
+      "C",
+      "O",
+      "A"
+     ],
+     "store": "data",
+     "basic": false,
+     "option_labels": {
+      "M": "M (західноєвропейська)",
+      "C": "C (південноєвропейська)",
+      "O": "O (близькосхідна)",
+      "A": "A (африканська)"
+     }
+    },
+    {
+     "key": "mt_haplotype",
+     "label": "Гаплотип мтДНК",
+     "unit": "текст",
+     "example": "",
+     "note": "результат лабораторії",
+     "type": "text",
+     "store": "data",
+     "basic": false
+    },
+    {
+     "key": "admixture_C",
+     "label": "Частка лінії C",
+     "unit": "частка 0–1",
+     "example": "",
+     "note": "результат лабораторії",
+     "type": "num",
+     "store": "data",
+     "basic": false
+    },
+    {
+     "key": "admixture_M",
+     "label": "Частка лінії M",
+     "unit": "частка 0–1",
+     "example": "",
+     "note": "результат лабораторії",
+     "type": "num",
+     "store": "data",
+     "basic": false
+    },
+    {
+     "key": "report_no",
+     "label": "Номер протоколу лабораторії",
+     "unit": "текст",
+     "example": "",
+     "note": "",
+     "type": "text",
+     "store": "data",
+     "basic": false
+    },
+    {
+     "key": "notes",
+     "label": "Примітки",
+     "unit": "текст",
+     "example": "",
+     "note": "",
+     "type": "text",
+     "store": "data",
+     "basic": false
+    }
+   ]
+  },
+  "conclusion": {
+   "sheet": "6_висновок_сімʼя",
+   "fields": [
+    {
+     "key": "sample",
+     "label": "Код проби",
+     "unit": "текст",
+     "example": "UA-ZK-0001",
+     "note": "",
+     "type": "text",
+     "store": "computed",
+     "basic": false
+    },
+    {
+     "key": "purpose",
+     "label": "Вид дослідження",
+     "unit": "P / O",
+     "example": "P",
+     "note": "P - племінне, O - ознайомче (4.4)",
+     "type": "enum",
+     "options": [
+      "P",
+      "O"
+     ],
+     "store": "computed",
+     "basic": false,
+     "option_labels": {
+      "P": "P - племінне",
+      "O": "O (близькосхідна)"
+     }
+    },
+    {
+     "key": "n_bees",
+     "label": "Кількість виміряних бджіл",
+     "unit": "ціле",
+     "example": "30",
+     "note": "",
+     "type": "int",
+     "store": "computed",
+     "basic": false
+    },
+    {
+     "key": "n_wings",
+     "label": "Кількість оцифрованих крил",
+     "unit": "ціле",
+     "example": "20",
+     "note": "",
+     "type": "int",
+     "store": "computed",
+     "basic": false
+    },
+    {
+     "key": "ci_a_mean",
+     "label": "Довга жилка a, середнє",
+     "unit": "одиниці вимірювання",
+     "example": "",
+     "note": "",
+     "type": "num",
+     "store": "computed",
+     "basic": false
+    },
+    {
+     "key": "ci_b_mean",
+     "label": "Коротка жилка b, середнє",
+     "unit": "одиниці вимірювання",
+     "example": "",
+     "note": "",
+     "type": "num",
+     "store": "computed",
+     "basic": false
+    },
+    {
+     "key": "ci_alpatov_mean",
+     "label": "Кубітальний індекс за Алпатовим, середнє",
+     "unit": "%",
+     "example": "",
+     "note": "",
+     "type": "num",
+     "store": "computed",
+     "basic": false
+    },
+    {
+     "key": "ci_goetze_mean",
+     "label": "Кубітальний індекс за Гетце, середнє",
+     "unit": "безрозмірний",
+     "example": "",
+     "note": "",
+     "type": "num",
+     "store": "computed",
+     "basic": false
+    },
+    {
+     "key": "ds_pos_share",
+     "label": "Частка бджіл з позитивним ДЗ",
+     "unit": "%",
+     "example": "",
+     "note": "",
+     "type": "num",
+     "store": "computed",
+     "basic": false
+    },
+    {
+     "key": "ds_neg_share",
+     "label": "Частка бджіл з негативним ДЗ",
+     "unit": "%",
+     "example": "",
+     "note": "",
+     "type": "num",
+     "store": "computed",
+     "basic": false
+    },
+    {
+     "key": "wm5_curved_share",
+     "label": "Частка бджіл з вигнутим краєм дзеркальця S5",
+     "unit": "%",
+     "example": "",
+     "note": "",
+     "type": "num",
+     "store": "computed",
+     "basic": false
+    },
+    {
+     "key": "proboscis_mean",
+     "label": "Довжина хоботка, середнє",
+     "unit": "мм",
+     "example": "",
+     "note": "",
+     "type": "num",
+     "store": "computed",
+     "basic": false
+    },
+    {
+     "key": "t3_transverse_mean",
+     "label": "Ширина T3 поперечна, середнє",
+     "unit": "мм",
+     "example": "",
+     "note": "",
+     "type": "num",
+     "store": "computed",
+     "basic": false
+    },
+    {
+     "key": "tomentum_index_mean",
+     "label": "Індекс томентуму, середнє",
+     "unit": "безрозмірний",
+     "example": "",
+     "note": "",
+     "type": "num",
+     "store": "computed",
+     "basic": false
+    },
+    {
+     "key": "hair_t5_mean",
+     "label": "Довжина волосків T5, середнє",
+     "unit": "мм",
+     "example": "",
+     "note": "",
+     "type": "num",
+     "store": "computed",
+     "basic": false
+    },
+    {
+     "key": "lineage",
+     "label": "Еволюційна лінія за крилом",
+     "unit": "M / C / O / A",
+     "example": "",
+     "note": "IdentiFly",
+     "type": "enum",
+     "options": [
+      "M",
+      "C",
+      "O",
+      "A"
+     ],
+     "store": "conclusion",
+     "basic": false,
+     "option_labels": {
+      "M": "M (західноєвропейська)",
+      "C": "C (південноєвропейська)",
+      "O": "O (близькосхідна)",
+      "A": "A (африканська)"
+     }
+    },
+    {
+     "key": "breed_best",
+     "label": "Найімовірніша раса (підвид)",
+     "unit": "текст",
+     "example": "",
+     "note": "IdentiFly",
+     "type": "text",
+     "store": "conclusion",
+     "basic": false
+    },
+    {
+     "key": "p_best",
+     "label": "Ймовірність найімовірнішої раси",
+     "unit": "0–1",
+     "example": "",
+     "note": "",
+     "type": "num",
+     "store": "conclusion",
+     "basic": false
+    },
+    {
+     "key": "order234_match",
+     "label": "Відповідність нормам наказу № 234/2015",
+     "unit": "yes / no / partly",
+     "example": "",
+     "note": "",
+     "type": "enum",
+     "options": [
+      "yes",
+      "no",
+      "partly"
+     ],
+     "store": "conclusion",
+     "basic": false,
+     "option_labels": {
+      "yes": "так",
+      "no": "ні",
+      "partly": "частково"
+     }
+    },
+    {
+     "key": "mono2021_match",
+     "label": "Відповідність таблиці 3.1 монографії 2021",
+     "unit": "yes / no / partly",
+     "example": "",
+     "note": "",
+     "type": "enum",
+     "options": [
+      "yes",
+      "no",
+      "partly"
+     ],
+     "store": "conclusion",
+     "basic": false,
+     "option_labels": {
+      "yes": "так",
+      "no": "ні",
+      "partly": "частково"
+     }
+    },
+    {
+     "key": "conclusion",
+     "label": "Висновок",
+     "unit": "breed / admixture / hybrid",
+     "example": "",
+     "note": "≥0,8 / 0,6–0,8 / <0,6",
+     "type": "enum",
+     "options": [
+      "breed",
+      "admixture",
+      "hybrid"
+     ],
+     "store": "conclusion",
+     "basic": true,
+     "option_labels": {
+      "breed": "чистопородна (≥0,8)",
+      "admixture": "домішка (0,6–0,8)",
+      "hybrid": "гібрид (<0,6)"
+     }
+    },
+    {
+     "key": "dna_needed",
+     "label": "Потрібна генетична перевірка",
+     "unit": "yes / no",
+     "example": "",
+     "note": "",
+     "type": "enum",
+     "options": [
+      "yes",
+      "no"
+     ],
+     "store": "conclusion",
+     "basic": false,
+     "option_labels": {
+      "yes": "так",
+      "no": "ні"
+     }
+    },
+    {
+     "key": "operator",
+     "label": "Хто зробив висновок",
+     "unit": "ПІБ",
+     "example": "",
+     "note": "",
+     "type": "text",
+     "store": "conclusion",
+     "basic": true
+    },
+    {
+     "key": "date",
+     "label": "Дата висновку",
+     "unit": "РРРР-ММ-ДД",
+     "example": "",
+     "note": "",
+     "type": "date",
+     "store": "conclusion",
+     "basic": true
+    },
+    {
+     "key": "notes",
+     "label": "Примітки",
+     "unit": "текст",
+     "example": "",
+     "note": "",
+     "type": "text",
+     "store": "conclusion",
+     "basic": true
+    }
+   ]
+  }
+ }
+}

@@ -1,0 +1,204 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * Структура бази. Назви полів узгоджено з шаблоном даних методичних рекомендацій
+ * (Шаблони_даних: 1_паспорт_проби, 2_вимірювання_тіла, 3_крила_data, 4_крила_координати),
+ * щоб експорт з бази й ручні таблиці лабораторії були тим самим форматом.
+ *
+ * Нові поля додаються в upgrade() через addColumn: міграція тільки додає, нічого не стирає.
+ */
+class Schema
+{
+    public const VERSION = 1;
+
+    public static function createAll(): void
+    {
+        $t = 'ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci';
+
+        DB::query("CREATE TABLE IF NOT EXISTS users (
+            id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            email VARCHAR(190) NOT NULL UNIQUE,
+            google_sub VARCHAR(64) NULL UNIQUE,
+            name VARCHAR(190) NULL,
+            picture VARCHAR(500) NULL,
+            role ENUM('amateur','pro','expert','admin') NOT NULL DEFAULT 'amateur',
+            ui_mode ENUM('simple','full') NOT NULL DEFAULT 'simple',
+            blocked TINYINT(1) NOT NULL DEFAULT 0,
+            created_at DATETIME NOT NULL,
+            last_login_at DATETIME NULL
+        ) $t");
+
+        // Паролів немає: вхід лише через Google. Одноразові посилання видає тільки
+        // консоль сервера (bin/cli.php login-link) - для першого входу й аварійного доступу.
+        DB::query("CREATE TABLE IF NOT EXISTS login_tokens (
+            token_hash CHAR(64) PRIMARY KEY,
+            user_id INT UNSIGNED NOT NULL,
+            expires_at DATETIME NOT NULL,
+            CONSTRAINT fk_token_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        ) $t");
+
+        // Налаштування, які адміністратор змінює в меню «Адміністрування».
+        DB::query("CREATE TABLE IF NOT EXISTS settings (
+            k VARCHAR(60) PRIMARY KEY,
+            v TEXT NULL,
+            updated_at DATETIME NOT NULL,
+            updated_by INT UNSIGNED NULL
+        ) $t");
+
+        // Журнал дій адміністраторів і експертів: хто змінив роль, налаштування, затвердив пробу.
+        DB::query("CREATE TABLE IF NOT EXISTS audit_log (
+            id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            user_id INT UNSIGNED NULL,
+            action VARCHAR(60) NOT NULL,
+            target VARCHAR(120) NULL,
+            details TEXT NULL,
+            created_at DATETIME NOT NULL,
+            KEY (created_at)
+        ) $t");
+
+        DB::query("CREATE TABLE IF NOT EXISTS apiaries (
+            id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            user_id INT UNSIGNED NOT NULL,
+            name VARCHAR(190) NOT NULL,
+            country CHAR(2) NOT NULL DEFAULT 'UA',
+            region VARCHAR(120) NULL,
+            locality VARCHAR(190) NULL,
+            latitude DECIMAL(9,6) NULL,
+            longitude DECIMAL(9,6) NULL,
+            altitude_m SMALLINT NULL,
+            migratory ENUM('yes','no') NULL,
+            notes TEXT NULL,
+            created_at DATETIME NOT NULL,
+            KEY (user_id),
+            CONSTRAINT fk_apiary_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        ) $t");
+
+        DB::query("CREATE TABLE IF NOT EXISTS colonies (
+            id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            apiary_id INT UNSIGNED NOT NULL,
+            user_id INT UNSIGNED NOT NULL,
+            code VARCHAR(60) NOT NULL,
+            breed_declared VARCHAR(120) NULL,
+            breed_type VARCHAR(120) NULL,
+            breed_type_doc VARCHAR(190) NULL,
+            queen_origin VARCHAR(120) NULL,
+            queen_year SMALLINT NULL,
+            notes TEXT NULL,
+            created_at DATETIME NOT NULL,
+            KEY (apiary_id), KEY (user_id),
+            CONSTRAINT fk_colony_apiary FOREIGN KEY (apiary_id) REFERENCES apiaries(id) ON DELETE CASCADE
+        ) $t");
+
+        // purpose: P = племінне дослідження (наказ 234, серпень, 50 бджіл, повний набір),
+        //          O = ознайомче (лише ознаки крила, орієнтовна оцінка). Дані P і O не змішуються.
+        DB::query("CREATE TABLE IF NOT EXISTS samples (
+            id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            user_id INT UNSIGNED NOT NULL,
+            colony_id INT UNSIGNED NOT NULL,
+            code VARCHAR(60) NOT NULL,
+            purpose ENUM('P','O') NOT NULL DEFAULT 'O',
+            date DATE NULL,
+            caste ENUM('worker','drone') NOT NULL DEFAULT 'worker',
+            n_bees SMALLINT NULL,
+            source_frame VARCHAR(60) NULL,
+            fixation VARCHAR(60) NULL,
+            collector VARCHAR(190) NULL,
+            notes TEXT NULL,
+            passport JSON NULL,      -- решта полів аркуша 1_паспорт_проби (оцінки пасічника тощо)
+            conclusion JSON NULL,    -- ручні поля аркуша 6_висновок_сімʼя (висновок, IdentiFly тощо)
+            status ENUM('draft','submitted','approved','rejected') NOT NULL DEFAULT 'draft',
+            reviewed_by INT UNSIGNED NULL,
+            reviewed_at DATETIME NULL,
+            created_at DATETIME NOT NULL,
+            UNIQUE KEY uq_sample_code (user_id, code),
+            KEY (colony_id),
+            CONSTRAINT fk_sample_colony FOREIGN KEY (colony_id) REFERENCES colonies(id) ON DELETE CASCADE
+        ) $t");
+
+        // Крило: оригінал фото незмінний (sha256), координати 19 точок у пікселях
+        // оригіналу, вісь y донизу (як у CSV бази Oleksa et al. 2023).
+        // CI зберігається СИРИМИ довжинами: a = довга (точки 2-4), b = коротка (1-2).
+        DB::query("CREATE TABLE IF NOT EXISTS wings (
+            id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            sample_id INT UNSIGNED NOT NULL,
+            user_id INT UNSIGNED NOT NULL,
+            bee_no SMALLINT NOT NULL,
+            side ENUM('R','L') NOT NULL DEFAULT 'R',
+            file_name VARCHAR(190) NOT NULL,
+            orig_name VARCHAR(190) NULL,
+            mime VARCHAR(40) NOT NULL,
+            width INT NOT NULL,
+            height INT NOT NULL,
+            sha256 CHAR(64) NOT NULL,
+            px_per_mm DOUBLE NULL,
+            landmarks JSON NULL,
+            ci_a DOUBLE NULL,
+            ci_b DOUBLE NULL,
+            ci_goetze DOUBLE NULL,
+            ci_alpatov DOUBLE NULL,
+            ds_sign TINYINT NULL,
+            ds_angle DOUBLE NULL,
+            centroid_px DOUBLE NULL,
+            centroid_mm DOUBLE NULL,
+            status ENUM('new','marked','checked') NOT NULL DEFAULT 'new',
+            checked_by INT UNSIGNED NULL,
+            checked_at DATETIME NULL,
+            excluded TINYINT(1) NOT NULL DEFAULT 0,
+            notes TEXT NULL,
+            created_at DATETIME NOT NULL,
+            updated_at DATETIME NULL,
+            UNIQUE KEY uq_wing (sample_id, bee_no, side),
+            KEY (user_id),
+            CONSTRAINT fk_wing_sample FOREIGN KEY (sample_id) REFERENCES samples(id) ON DELETE CASCADE
+        ) $t");
+
+        // Вимірювання тіла (аркуш 2_вимірювання_тіла): поля описані в app/forms.json,
+        // значення лежать у data як {ключ: значення}. Ознаки крила сюди не пишуться:
+        // вони обчислюються з 19 точок (таблиця wings).
+        DB::query("CREATE TABLE IF NOT EXISTS bee_traits (
+            id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            sample_id INT UNSIGNED NOT NULL,
+            bee_no SMALLINT NOT NULL,
+            data JSON NOT NULL,
+            updated_at DATETIME NOT NULL,
+            UNIQUE KEY uq_trait (sample_id, bee_no),
+            CONSTRAINT fk_trait_sample FOREIGN KEY (sample_id) REFERENCES samples(id) ON DELETE CASCADE
+        ) $t");
+
+        // Генетичні зразки (аркуш 5_генетичні_проби).
+        DB::query("CREATE TABLE IF NOT EXISTS dna_samples (
+            id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            sample_id INT UNSIGNED NOT NULL,
+            dna_id VARCHAR(80) NOT NULL,
+            data JSON NOT NULL,
+            updated_at DATETIME NOT NULL,
+            UNIQUE KEY uq_dna (sample_id, dna_id),
+            CONSTRAINT fk_dna_sample FOREIGN KEY (sample_id) REFERENCES samples(id) ON DELETE CASCADE
+        ) $t");
+
+        DB::query("CREATE TABLE IF NOT EXISTS meta (
+            k VARCHAR(60) PRIMARY KEY,
+            v VARCHAR(255) NOT NULL
+        ) $t");
+    }
+
+    public static function upgrade(): void
+    {
+        // Місце для майбутніх змін: self::addColumn('wings', 'hantel', 'DOUBLE NULL AFTER ds_angle');
+        DB::query("REPLACE INTO meta (k, v) VALUES ('schema_version', ?)", [(string)self::VERSION]);
+    }
+
+    public static function addColumn(string $table, string $col, string $def): void
+    {
+        $has = DB::val('SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()
+                        AND TABLE_NAME = ? AND COLUMN_NAME = ?', [$table, $col]);
+        if (!$has) DB::query("ALTER TABLE `$table` ADD COLUMN `$col` $def");
+    }
+
+    public static function ready(): bool
+    {
+        try { DB::val('SELECT 1 FROM meta LIMIT 1'); return true; }
+        catch (Throwable $e) { return false; }
+    }
+}

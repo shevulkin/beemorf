@@ -1,0 +1,83 @@
+# BeeMorf
+
+Вебзастосунок для морфометрії медоносної бджоли за методичними рекомендаціями BeeMorf:
+19 точок правого переднього крила (Nawrocka et al. 2018, IdentiFly), класичні ознаки за наказом
+Мінагрополітики № 234/2015, облік пасіка → сімʼя → проба → бджола, генетичні зразки, висновки,
+протоколи й звіти. Бойова адреса: **https://beemorf.medoizhka.com**.
+
+Чистий PHP 8.1+ і MySQL/MariaDB без залежностей (як bofu, medoizhka, data-pollen). Python на
+сервері не потрібен: розрахунки по крилу, Excel і друк виконуються в браузері користувача.
+
+## Що вміє
+
+- **Швидкий розрахунок без входу**: фото крила → 19 точок → кубітальний індекс (Гетце і Алпатов,
+  сирі a і b), дискоїдальне зміщення (знак і кут), розмір центроїда; TPS і CSV. Фото не покидає пристрій,
+  працює й без мережі.
+- **Кабінет**: пасіки (GPS з телефона), сімʼї, проби P/O, фото крил пачками або з камери, редактор
+  точок під палець (лупа, жести) і мишу (стрілки, Ctrl+Z).
+- **Уся морфологія** аркуша «2_вимірювання_тіла» (30 ознак), паспорт проби з оцінками пасічника,
+  генетичні зразки, висновок по сімʼї.
+- **Два режими інтерфейсу**: простий (аматор: основні поля, пояснення результату) і повний (професіонал).
+- **Вивантаження**: TPS (IdentiFly, MorphoJ, tpsRelw), CSV координат у форматі відкритої бази
+  Oleksa et al. 2023, XLSX/CSV з колонками шаблону методики (з вибором колонок).
+- **Документи**: форми наказу № 234/2015 (Д.1 результати лабораторних досліджень, Д.2 відомість),
+  супровідний лист, етикетки 2,5 × 2,5 см, паспорти, робочий журнал, журнал калібрування,
+  памʼятка; історія сімей за роками.
+- **Ролі**: аматор, професіонал, експерт (рецензія проб, перевірка крил), адміністратор
+  (налаштування, користувачі, журнал дій). Вхід **лише через Google**, паролів немає.
+- **PWA**: встановлюється з браузера на Android, iPhone і ПК.
+
+## Структура
+
+```
+index.php                 вхідна точка
+app/Core/App.php          маршрути: /api/* (JSON), /auth/* (Google), решта - оболонка застосунку
+app/Core/Api.php          усе API в одному місці (список маршрутів угорі файлу)
+app/Core/Schema.php       таблиці (міграції лише додають)
+app/Core/Forms.php        словник полів → аркуші шаблону для друку й експорту
+app/Core/Wing.php         розрахунки з 19 точок (дзеркало assets/js/wing.js)
+assets/data/forms.json    словник полів, зібраний з шаблону даних методики (BeeMorf_шаблон_даних.xlsx)
+assets/js/app.js          інтерфейс (маршрути в #хеші)
+assets/js/editor.js       редактор точок на canvas
+assets/js/xlsx.js         генерація Excel у браузері
+bin/cli.php               службові команди
+sw.js, manifest.webmanifest   PWA
+```
+
+## Локально (XAMPP)
+
+1. XAMPP Control Panel → Start для Apache і MySQL.
+2. `config.local.php` (є зразок `config.local.example.php`): для XAMPP root без пароля, `env => dev`.
+3. `php bin/cli.php migrate` - створює базу `beemorf` і таблиці.
+4. Перший вхід, поки Google не налаштовано: `php bin/cli.php grant ваша@пошта admin`, потім
+   `php bin/cli.php login-link ваша@пошта` і відкрити видане посилання (діє 15 хв, один раз).
+5. http://localhost/beemorf/
+
+Перевірка розрахунків на еталонному крилі: `php bin/test-wing.php` і `node bin/test-wing.js`.
+
+## Вхід через Google
+
+Google Cloud Console → APIs & Services → Credentials → Create credentials → OAuth client ID → Web application.
+Authorized redirect URIs:
+
+```
+https://beemorf.medoizhka.com/auth/google/callback
+http://localhost/beemorf/auth/google/callback
+```
+
+Client ID і secret вписати в застосунку: Адміністрування → Налаштування (або в `config.local.php`, ключ `google`).
+Пошти з `admin_emails` у `config.local.php` стають адміністраторами при першому вході.
+
+## Розгортання (cPanel, як medoizhka і nubip)
+
+1. cPanel → **Domains**: піддомен `beemorf.medoizhka.com`, Document Root `public_html/beemorf`.
+   Увімкнути SSL (без HTTPS не працюють Google-вхід і встановлення PWA).
+2. cPanel → **MySQL Databases**: база й користувач з ALL PRIVILEGES.
+3. cPanel → **Git Version Control** → Create → Clone URL репозиторію, шлях `repositories/beemorf` (не в public_html).
+4. У `~/public_html/beemorf/` створити `config.local.php` за зразком (доступи до бази, `admin_emails`).
+5. **Manage → Pull or Deploy → Deploy HEAD Commit**. `.cpanel.yml` копіює код у `public_html/beemorf`
+   і виконує `php bin/cli.php migrate`.
+6. Далі кожна зміна: коміт і push у GitHub → cPanel → Update from Remote → Deploy HEAD Commit.
+
+Фото крил лежать у `storage/wings/` на сервері (у git не потрапляють); резервну копію робити разом із базою.
+PHP: `upload_max_filesize` і `post_max_size` не менше 16M (cPanel → Select PHP Version → Options).
