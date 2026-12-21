@@ -251,9 +251,10 @@
       '<label class="btn primary">Обрати фото<input type="file" accept="image/*" multiple id="q-file" hidden></label>' +
       '<label class="btn">Зняти камерою<input type="file" accept="image/*" capture="environment" id="q-cam" hidden></label>' +
       '<button class="btn" id="q-demo">Приклад</button></div>' +
-      '<details class="small" style="text-align:left;margin-top:.6rem"><summary>Масштаб (необовʼязково)</summary>' +
-      '<div class="field" style="max-width:22rem;margin-top:.5rem"><label>Пікселів на мм</label><input type="number" step="any" min="0" id="q-ppm" value="' + esc(Q.ppm) + '">' +
-      '<div class="help">1200 dpi = 47,244; 2400 dpi = 94,488. Потрібен лише для розміру крила в мм; індекси від масштабу не залежать.</div></div></details></div>' +
+      '<details class="small" style="text-align:left;margin-top:.6rem"><summary>Масштаб і код проби (необовʼязково)</summary><div class="form cols" style="margin-top:.5rem">' +
+      '<div class="field"><label>Масштаб, пікселів на мм</label><input type="number" step="any" min="0" id="q-ppm" value="' + esc(Q.ppm) + '">' +
+      '<div class="help">1200 dpi = 47,244; 2400 dpi = 94,488. Дає довжини в мм і SCALE у TPS; індекси від масштабу не залежать.</div></div>' +
+      '<div class="field"><label>Код проби</label><input id="q-sample" value="' + esc(Q.sample || '') + '" placeholder="UA-ZK-0001"><div class="help">Піде в колонку sample вивантаження.</div></div></div></details></div>' +
       '<div id="q-out"></div><div id="q-edit"></div>');
     function add(files) {
       Array.prototype.slice.call(files || []).forEach(function (f) {
@@ -265,6 +266,7 @@
     qs('#q-file').addEventListener('change', function () { add(this.files); this.value = ''; });
     qs('#q-cam').addEventListener('change', function () { add(this.files); this.value = ''; });
     qs('#q-ppm').addEventListener('input', function () { Q.ppm = this.value; Q.items.forEach(calc); render(); });
+    qs('#q-sample').addEventListener('input', function () { Q.sample = this.value.trim(); });
     var drop = qs('#q-drop');
     ['dragenter', 'dragover'].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add('over'); }); });
     ['dragleave', 'drop'].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.remove('over'); }); });
@@ -300,99 +302,190 @@
       .then(function () { running = false; render(); run(); });
   }
   function qDone() { return Q.items.filter(function (x) { return x.r; }); }
+  function qUsed() { return qDone().filter(function (x) { return !x.excl; }); }
+  var REJECT = { wrong: 'неправильно визначені точки', damaged: 'пошкоджене крило', photo: 'погане фото', left: 'ліве крило', other: 'інша причина' };
+  var dsTxt = function (r) { return r.ds_sign > 0 ? '+' : r.ds_sign < 0 ? '−' : '0'; };
+  var mm = function (px) { var k = parseFloat(Q.ppm); return k ? px / k : null; };
   function render() {
     var host = qs('#q-out');
     if (!host) return;
     if (!Q.items.length) { host.innerHTML = ''; return; }
-    var done = qDone(), busy = Q.items.filter(function (x) { return x.st === 'wait' || x.st === 'run'; }).length;
-    var g = stats(done.map(function (x) { return x.r.ci_goetze; })), al = stats(done.map(function (x) { return x.r.ci_alpatov; }));
-    var cm = stats(done.map(function (x) { return x.r.centroid_mm; }));
+    var done = qUsed(), busy = Q.items.filter(function (x) { return x.st === 'wait' || x.st === 'run'; }).length;
+    var nEx = qDone().length - done.length;
+    var col = function (k) { return stats(done.map(function (x) { return x.r[k]; })); };
+    var g = col('ci_goetze'), al = col('ci_alpatov'), A = col('ci_a'), B = col('ci_b'), cm = col('centroid_mm');
     var pos = done.filter(function (x) { return x.r.ds_sign > 0; }).length, neg = done.filter(function (x) { return x.r.ds_sign < 0; }).length;
     var share = function (k) { return done.length ? 100 * k / done.length : null; };
+    var pm = function (st, n) { return fmt(st.mean, n) + (st.sd != null ? '<span class="small muted"> ± ' + fmt(st.sd, n) + '</span>' : ''); };
+    var unitAB = parseFloat(Q.ppm) ? ' мм' : ' пікс';
+    var ab = function (st) { return parseFloat(Q.ppm) ? { mean: mm(st.mean), sd: st.sd != null ? mm(st.sd) : null } : st; };
     host.innerHTML =
       '<h2>Результат' + (busy ? ' <span class="small muted">· обробляю ' + busy + '…</span>' : '') + '</h2>' +
       (done.length ? '<div class="grid">' +
-        kpi(done.length + (done.length < Q.items.length ? ' з ' + Q.items.length : ''), 'Крил у розрахунку') +
-        kpi(fmt(g.mean, 2) + (g.sd != null ? '<span class="small muted"> ± ' + fmt(g.sd, 2) + '</span>' : ''), 'Кубітальний індекс за Гетце') +
-        kpi(fmt(al.mean, 1) + ' %', 'Кубітальний індекс за Алпатовим') +
-        kpi(fmt(share(pos), 0) + ' %', 'Дискоїдальне зміщення +  (0: ' + fmt(share(done.length - pos - neg), 0) + ' %, −: ' + fmt(share(neg), 0) + ' %)') +
+        kpi(done.length + (nEx ? '<span class="small muted"> + ' + nEx + ' брак</span>' : ''), 'Крил у розрахунку') +
+        kpi(pm(ab(A), parseFloat(Q.ppm) ? 3 : 1), 'Жилка a (точки 2–4),' + unitAB) +
+        kpi(pm(ab(B), parseFloat(Q.ppm) ? 3 : 1), 'Жилка b (точки 1–2),' + unitAB) +
+        kpi(pm(g, 2), 'Кубітальний індекс за Гетце a/b') +
+        kpi(pm(al, 1) + ' %', 'Кубітальний індекс за Алпатовим 100·b/a') +
+        kpi(fmt(share(pos), 0) + ' %', 'Дискоїдальне зміщення + (0: ' + fmt(share(done.length - pos - neg), 0) + ' %, −: ' + fmt(share(neg), 0) + ' %)') +
         (cm.n ? kpi(fmt(cm.mean, 3) + ' мм', 'Розмір центроїда') : '') +
-        '</div>' + clsBlock(classifyLm(done.map(function (x) { return x.landmarks; }))) + explain(g.mean, share(pos)) +
+        '</div>' +
+        '<div class="card"><h3 style="margin-top:0">Вивантаження</h3>' +
+        '<div class="btns"><button class="btn primary" id="q-xlsx">Дані за методикою, Excel</button>' +
+        '<button class="btn" id="q-csv">Координати, CSV</button><button class="btn" id="q-tps">Координати, TPS</button></div>' +
+        '<p class="small muted" style="margin-bottom:0">Excel: аркуші й колонки шаблону даних методики (2_вимірювання_тіла, 3_крила_data, 4_крила_координати, 6_висновок_сімʼя) ' +
+        'та додатковий аркуш з імовірностями лінії й підвиду. CSV: формат відкритої бази крил Європи (Oleksa et al. 2023, Zenodo), y від низу зображення. ' +
+        'TPS: для IdentiFly, tpsDig і MorphoJ' + (parseFloat(Q.ppm) ? ', з масштабом' : '; задайте масштаб, щоб файл мав SCALE') + '.</p></div>' +
+        clsBlock(classifyLm(done.map(function (x) { return x.landmarks; }))) + explain(g.mean, share(pos)) +
         (done.length < 20 ? '<p class="small muted">Для оцінки сімʼї методика радить не менше 20 крил (ознайомче дослідження: 10).</p>' : '') : '') +
       (Q.items.some(function (x) { return x.st === 'need'; }) ? '<div class="callout">Деякі фото не вдалося розпізнати. Спробуйте інше фото: ціле праве переднє крило, чітке, на світлому тлі.</div>' : '') +
-      (done.length ? '<div class="btns"><button class="btn primary" id="q-xlsx">Результати, Excel</button>' +
-        '<button class="btn" id="q-xlsx-lm">Координати, Excel</button><button class="btn" id="q-tps">TPS</button><button class="btn" id="q-csv">CSV координат</button>' +
-        '<button class="btn danger" id="q-clear">Очистити все</button></div>' : '') +
-      '<ul class="list">' + Q.items.map(function (it) {
+      '<div class="qwings">' + Q.items.map(function (it) {
         var r = it.r;
-        return '<li><div class="row"><canvas class="q-thumb" data-t="' + it.id + '" width="132" height="44"></canvas>' +
-          '<div class="grow"><div class="title">' + esc(it.file) + '</div><div class="small muted">' +
-          (r ? 'КІ ' + fmt(r.ci_goetze, 2) + ' · ' + fmt(r.ci_alpatov, 1) + ' % · ДЗ ' + (r.ds_sign > 0 ? '+' : r.ds_sign < 0 ? '−' : '0') +
-               (r.centroid_mm ? ' · ' + fmt(r.centroid_mm, 3) + ' мм' : '') + (it.cls ? '<br>' + esc(clsShort(it.cls)) : '')
-             : (it.bad ? 'не вдалося відкрити фото' : it.st === 'need' ? 'крило не розпізнано, спробуйте інше фото' : '&nbsp;')) +
-          '</div><div>' + badge(AUTO_ST, it.st) + '</div></div>' +
-          (it.landmarks ? '<button class="linkbtn" data-q="' + it.id + '">Редагувати</button>' : '') + '</div></li>';
-      }).join('') + '</ul>';
-    Q.items.forEach(drawThumb);
-    qsa('[data-q]', host).forEach(function (a) {
-      a.addEventListener('click', function (e) { e.preventDefault(); openFix(+a.getAttribute('data-q')); });
-    });
+        return '<div class="qwing' + (it.excl ? ' excl' : '') + '"><canvas class="q-fig" data-t="' + it.id + '" title="Збільшити"></canvas>' +
+          '<div class="qw-body"><div class="title">' + esc(it.file) + ' ' + badge(AUTO_ST, it.st) + '</div><div class="small">' +
+          (r ? 'a ' + fmt(parseFloat(Q.ppm) ? mm(r.ci_a) : r.ci_a, parseFloat(Q.ppm) ? 3 : 1) + ' · b ' + fmt(parseFloat(Q.ppm) ? mm(r.ci_b) : r.ci_b, parseFloat(Q.ppm) ? 3 : 1) + unitAB +
+               ' · КІ ' + fmt(r.ci_goetze, 2) + ' · ' + fmt(r.ci_alpatov, 1) + ' % · ДЗ ' + dsTxt(r) + ' ' + fmt(Math.abs(r.ds_angle), 1) + '°' +
+               (it.cls ? '<br><span class="muted">' + esc(clsShort(it.cls)) + '</span>' : '')
+             : '<span class="muted">' + (it.bad ? 'не вдалося відкрити фото' : it.st === 'need' ? 'крило не розпізнано, спробуйте інше фото' : '&nbsp;') + '</span>') +
+          '</div>' +
+          (r ? '<div class="qw-tools">' +
+               '<button class="linkbtn" data-z="' + it.id + '">Збільшити</button><button class="linkbtn" data-q="' + it.id + '">Редагувати</button></div>' : '') +
+          '</div></div>';
+      }).join('') + '</div>' +
+      '<div class="btns"><button class="btn danger" id="q-clear">Очистити все</button></div>';
+    Q.items.forEach(function (it) { var c = qs('canvas[data-t="' + it.id + '"]', host); if (c) figure(c, it, 360); });
+    var byId = function (id) { return Q.items.filter(function (x) { return x.id === +id; })[0]; };
+    qsa('[data-q]', host).forEach(function (a) { a.addEventListener('click', function () { openFix(+a.getAttribute('data-q')); }); });
+    qsa('[data-z]', host).forEach(function (a) { a.addEventListener('click', function () { zoomFig(byId(a.getAttribute('data-z'))); }); });
+    qsa('canvas[data-t]', host).forEach(function (c) { c.addEventListener('click', function () { var it = byId(c.getAttribute('data-t')); if (it.landmarks) zoomFig(it); }); });
+    qsa('[data-x]', host).forEach(function (cb) { cb.addEventListener('change', function () { byId(cb.getAttribute('data-x')).excl = cb.checked ? 'wrong' : null; render(); }); });
+    qsa('[data-w]', host).forEach(function (sel) { sel.addEventListener('change', function () { byId(sel.getAttribute('data-w')).excl = sel.value; render(); }); });
     function b(id, fn) { var el = qs('#' + id, host); if (el) el.addEventListener('click', fn); }
-    b('q-xlsx', function () { download('beemorf-rezultaty.xlsx', '', BMXlsx.build([{ name: 'Результати', rows: resultRows() }, { name: 'Координати', rows: coordRows() }])); });
-    b('q-xlsx-lm', function () { download('beemorf-koordynaty.xlsx', '', BMXlsx.build([{ name: 'Координати', rows: coordRows() }])); });
+    var base = function () { return (Q.sample || 'beemorf').replace(/[^\w.-]+/g, '_'); };
+    b('q-xlsx', function () { download(base() + '.xlsx', '', BMXlsx.build(methodSheets())); });
     b('q-tps', function () {
-      download('beemorf.tps', 'text/plain', BMWing.toTps(qDone().map(function (x) { return { landmarks: x.landmarks, height: x.h, file: x.file, pxPerMm: parseFloat(Q.ppm) || null }; })));
+      download(base() + '.tps', 'text/plain', BMWing.toTps(qUsed().map(function (x) { return { landmarks: x.landmarks, height: x.h, file: x.file, pxPerMm: parseFloat(Q.ppm) || null }; })));
     });
-    b('q-csv', function () { download('beemorf-coordinates.csv', 'text/csv', BMWing.toCsv(qDone().map(function (x) { return { landmarks: x.landmarks, file: x.file }; }))); });
+    b('q-csv', function () { download(base() + '-raw-coordinates.csv', 'text/csv', BMWing.toCsv(qUsed().map(function (x) { return { landmarks: x.landmarks, height: x.h, file: x.file }; }))); });
     b('q-clear', function () {
       if (!window.confirm('Прибрати всі крила зі сторінки?')) return;
       Q.items.forEach(function (x) { if (!x.demo) URL.revokeObjectURL(x.src); });
       Q.items = []; qs('#q-edit').innerHTML = ''; render();
     });
   }
-  var thumbs = {};
-  function drawThumb(it) {
-    var c = qs('canvas[data-t="' + it.id + '"]');
-    if (!c) return;
-    function draw(img) {
-      var x = c.getContext('2d'), s = Math.min(c.width / img.naturalWidth, c.height / img.naturalHeight);
-      var ox = (c.width - img.naturalWidth * s) / 2, oy = (c.height - img.naturalHeight * s) / 2;
-      x.fillStyle = '#1d1d1f'; x.fillRect(0, 0, c.width, c.height);
-      x.drawImage(img, ox, oy, img.naturalWidth * s, img.naturalHeight * s);
-      (it.landmarks || []).forEach(function (p) {
-        x.beginPath(); x.arc(ox + p[0] * s, oy + p[1] * s, 1.6, 0, 7); x.fillStyle = it.st === 'check' ? '#ff9f0a' : '#ffd60a'; x.fill();
+
+  /*
+   * Малюнок крила з тим, що виміряно: 19 пронумерованих точок, жилки a (2–4) і b (1–2)
+   * кубітального індексу, побудова дискоїдального зміщення (лінія 19–7, перпендикуляр через 3, точка 5).
+   * Той самий малюнок зберігається в PNG з підписом значень.
+   */
+  var imgCache = {};
+  function withImg(src, fn) {
+    if (imgCache[src]) return fn(imgCache[src]);
+    loadImage(src).then(function (img) { imgCache[src] = img; fn(img); }).catch(function () {});
+  }
+  function figure(c, it, cssW, legend) {
+    withImg(it.src, function (img) {
+      var dpr = Math.min(window.devicePixelRatio || 1, 2), W = img.naturalWidth, H = img.naturalHeight;
+      var s = Math.min(1, cssW * dpr / W), leg = legend ? Math.round(64 * Math.max(1, s * W / 900)) : 0;
+      c.width = Math.round(W * s); c.height = Math.round(H * s) + leg;
+      var x = c.getContext('2d'), k = Math.max(1, c.width / 600);
+      x.fillStyle = '#ffffff'; x.fillRect(0, 0, c.width, c.height);
+      x.drawImage(img, 0, 0, W * s, H * s);
+      var L = it.landmarks, r = it.r;
+      if (!L) return;
+      var P = function (i) { return [L[i - 1][0] * s, L[i - 1][1] * s]; };
+      function line(p, q, color, w, dash) { x.save(); x.strokeStyle = color; x.lineWidth = w * k; x.setLineDash(dash ? dash.map(function (d) { return d * k; }) : []); x.beginPath(); x.moveTo(p[0], p[1]); x.lineTo(q[0], q[1]); x.stroke(); x.restore(); }
+      if (r && r._ds) {
+        var f = [r._ds.from[0] * s, r._ds.from[1] * s], t = [r._ds.to[0] * s, r._ds.to[1] * s], u = r._ds.u, p3 = P(3), ext = 0.25;
+        var dx = t[0] - f[0], dy = t[1] - f[1];
+        line([f[0] - dx * ext, f[1] - dy * ext], [t[0] + dx * ext, t[1] + dy * ext], 'rgba(120,120,128,.9)', 1.2, [5, 4]);
+        var n = [-u[1], u[0]], len = Math.hypot(dx, dy) * 0.45;
+        line([p3[0] - n[0] * len, p3[1] - n[1] * len], [p3[0] + n[0] * len, p3[1] + n[1] * len], 'rgba(255,59,48,.9)', 1.2, [5, 4]);
+      }
+      line(P(2), P(4), '#ff9f0a', 3); // a
+      line(P(1), P(2), '#0a84ff', 3); // b
+      var fs = Math.round(10 * k);
+      x.font = '600 ' + fs + 'px -apple-system, Segoe UI, Roboto, sans-serif'; x.textBaseline = 'middle';
+      L.forEach(function (p, i) {
+        var q = [p[0] * s, p[1] * s];
+        x.beginPath(); x.arc(q[0], q[1], 3.2 * k, 0, 7); x.fillStyle = i === 4 ? '#ff3b30' : '#ffd60a'; x.fill();
+        x.lineWidth = 1 * k; x.strokeStyle = '#1d1d1f'; x.stroke();
+        x.lineWidth = 3 * k; x.strokeStyle = 'rgba(255,255,255,.9)'; x.strokeText(String(i + 1), q[0] + 4.5 * k, q[1] - 6 * k);
+        x.fillStyle = '#1d1d1f'; x.fillText(String(i + 1), q[0] + 4.5 * k, q[1] - 6 * k);
       });
-    }
-    if (thumbs[it.src]) draw(thumbs[it.src]);
-    else loadImage(it.src).then(function (img) { thumbs[it.src] = img; draw(img); }).catch(function () {});
-  }
-  function resultRows() {
-    var rows = [['Файл', 'Точки', 'КІ за Гетце (a/b)', 'КІ за Алпатовим, %', 'Жилка a, пікс', 'Жилка b, пікс', 'ДЗ, знак', 'ДЗ, кут °',
-                 'Розмір центроїда, пікс', 'Розмір центроїда, мм', 'Пікс/мм', 'Лінія', 'Лінія, %', 'Підвид 1', 'Підвид 1, %', 'Підвид 2', 'Підвид 2, %', 'Підвид 3', 'Підвид 3, %']];
-    var cl = function (c) {
-      if (!c) return [];
-      var o = [c.lineage[0].name, c.lineage[0].p * 100];
-      for (var i = 0; i < 3; i++) o.push(sspName(c.subspecies[i].name), c.subspecies[i].p * 100);
-      return o;
-    };
-    var done = qDone();
-    done.forEach(function (x) {
-      var r = x.r;
-      rows.push([x.file, AUTO_ST[x.st][0], r.ci_goetze, r.ci_alpatov, r.ci_a, r.ci_b, r.ds_sign, r.ds_angle, r.centroid_px, r.centroid_mm, parseFloat(Q.ppm) || null].concat(cl(x.cls)));
+      // підписи a і b біля середини жилок
+      function tag(p, q, t, color) { var m = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2]; x.lineWidth = 3 * k; x.strokeStyle = '#fff'; x.strokeText(t, m[0] + 4 * k, m[1] + 8 * k); x.fillStyle = color; x.fillText(t, m[0] + 4 * k, m[1] + 8 * k); }
+      tag(P(2), P(4), 'a', '#c45f00'); tag(P(1), P(2), 'b', '#0060df');
+      if (legend && r) {
+        var y0 = H * s + leg / 2, fz = Math.round(leg / 4);
+        x.fillStyle = '#1d1d1f'; x.font = '500 ' + fz + 'px -apple-system, Segoe UI, Roboto, sans-serif';
+        var ppm = parseFloat(Q.ppm), u2 = ppm ? ' мм' : ' пікс', v = function (px) { return ppm ? (px / ppm).toFixed(3) : px.toFixed(1); };
+        x.fillText(it.file + '   a (2–4) = ' + v(r.ci_a) + u2 + '   b (1–2) = ' + v(r.ci_b) + u2, 10, y0 - fz * 0.7);
+        x.fillText('КІ a/b = ' + r.ci_goetze.toFixed(3) + '   100·b/a = ' + r.ci_alpatov.toFixed(2) + ' %   ДЗ ' + dsTxt(r) + ' ' + Math.abs(r.ds_angle).toFixed(1) + '°' +
+          (it.cls ? '   ' + clsShort(it.cls) : ''), 10, y0 + fz * 0.7);
+      }
     });
-    var m = function (k) { return stats(done.map(function (x) { return x.r[k]; })).mean; };
-    var pos = done.filter(function (x) { return x.r.ds_sign > 0; }).length;
-    rows.push(['СЕРЕДНЄ (' + done.length + ' крил)', '', m('ci_goetze'), m('ci_alpatov'), m('ci_a'), m('ci_b'),
-               'ДЗ+ ' + (done.length ? Math.round(100 * pos / done.length) : 0) + ' %', m('ds_angle'), m('centroid_px'), m('centroid_mm'), parseFloat(Q.ppm) || null]
-               .concat(cl(classifyLm(done.map(function (x) { return x.landmarks; })))));
-    return rows.map(function (r) { return r.map(function (v) { return typeof v === 'number' ? Math.round(v * 10000) / 10000 : v; }); });
   }
-  function coordRows() {
-    var h = ['file'];
-    for (var i = 1; i <= BMWing.N; i++) { h.push('x' + i); h.push('y' + i); }
-    return [h].concat(qDone().map(function (x) {
-      var r = [x.file]; x.landmarks.forEach(function (p) { r.push(+p[0].toFixed(2)); r.push(+p[1].toFixed(2)); }); return r;
-    }));
+  function zoomFig(it) {
+    if (!it || !it.landmarks) return;
+    var d = document.createElement('dialog');
+    d.innerHTML = '<div class="dlg"><canvas class="q-big"></canvas><p class="small muted">Жовті точки: 19 точок методики (точка 5 червона). ' +
+      'Помаранчева: жилка a (2–4), синя: жилка b (1–2), кубітальний індекс = a/b. Пунктир: побудова дискоїдального зміщення ' +
+      '(лінія через точки 19 і 7, перпендикуляр через точку 3; знак залежить від боку, де точка 5).</p></div>' +
+      '<div class="dlg-foot"><button class="btn" data-png>Зберегти PNG</button><button class="btn primary" data-close>Закрити</button></div>';
+    document.body.appendChild(d);
+    var c = d.querySelector('canvas');
+    figure(c, it, 1800, true);
+    d.querySelector('[data-close]').addEventListener('click', function () { d.close(); });
+    d.addEventListener('close', function () { d.remove(); });
+    d.querySelector('[data-png]').addEventListener('click', function () {
+      c.toBlob(function (blob) { download(it.file.replace(/\.[^.]+$/, '') + '-landmarks.png', 'image/png', blob); }, 'image/png');
+    });
+    d.showModal();
+  }
+
+  /* Вивантаження за шаблоном даних методики: ті самі аркуші, ключі колонок і порядок. */
+  function sheetRows(key, objs) {
+    var sh = S.forms && S.forms.sheets[key];
+    var cols = sh ? sh.fields.map(function (f) { return f.key; }) : Object.keys(objs[0] || {});
+    return { name: sh ? sh.sheet : key, rows: [cols].concat(objs.map(function (o) { return cols.map(function (c) { var v = o[c]; return typeof v === 'number' ? Math.round(v * 1e4) / 1e4 : (v == null ? '' : v); }); })) };
+  }
+  function methodSheets() {
+    var ppm = parseFloat(Q.ppm) || null, smp = Q.sample || '', all = qDone(), used = qUsed();
+    var sgn = function (r) { return r.ds_sign > 0 ? '+' : r.ds_sign < 0 ? '-' : '0'; };
+    var body = all.map(function (x, i) {
+      return { sample: smp, bee: i + 1, instrument: '', scale: ppm ? ppm + ' пікс/мм' : '', wing_file: x.file, wing_side: 'R',
+        ci_a: x.r.ci_a, ci_b: x.r.ci_b, ci_goetze: x.r.ci_goetze, ci_alpatov: x.r.ci_alpatov, ds_sign: sgn(x.r), ds_angle: x.r.ds_angle,
+        excluded: x.excl ? 'yes' : 'no', notes: (x.excl ? 'брак: ' + REJECT[x.excl] + '; ' : '') + 'точки: BeeMorf автоматично' + (x.st === 'fixed' ? ', відредаговано' : x.st === 'check' ? ', низька впевненість' : '') };
+    });
+    var wdata = used.map(function (x) { return { file: x.file, sample: smp, resolution: ppm ? Math.round(ppm * 1000) : '', notes: '' }; });
+    var coords = used.map(function (x) {
+      var o = { file: x.file };
+      x.landmarks.forEach(function (p, i) { o['x' + (i + 1)] = +p[0].toFixed(2); o['y' + (i + 1)] = +(x.h - p[1]).toFixed(2); });
+      return o;
+    });
+    var col = function (k) { return stats(used.map(function (x) { return x.r[k]; })).mean; };
+    var share = function (f) { return used.length ? 100 * used.filter(f).length / used.length : null; };
+    var c = classifyLm(used.map(function (x) { return x.landmarks; }));
+    var concl = [{ sample: smp, n_bees: used.length, n_wings: used.length, ci_a_mean: col('ci_a'), ci_b_mean: col('ci_b'),
+      ci_alpatov_mean: col('ci_alpatov'), ci_goetze_mean: col('ci_goetze'),
+      ds_pos_share: share(function (x) { return x.r.ds_sign > 0; }), ds_neg_share: share(function (x) { return x.r.ds_sign < 0; }),
+      lineage: c ? c.lineage[0].name : '', breed_best: c ? sspName(c.subspecies[0].name) : '', p_best: c ? c.subspecies[0].p : '',
+      date: new Date().toISOString().slice(0, 10), notes: 'ci_a, ci_b у пікселях' + (ppm ? ' (масштаб ' + ppm + ' пікс/мм)' : '') + '; лінія й підвид: LDA BeeMorf на еталоні Nawrocka et al. 2018' }];
+    // Додатковий аркуш: імовірності для кожного крила і для сімʼї за середньою формою.
+    var cls = [];
+    used.concat([null]).forEach(function (x) {
+      var k = x ? x.cls : c; if (!k) return;
+      var o = { file: x ? x.file : 'MEAN (' + used.length + ')' };
+      k.lineage.slice().sort(function (p, q) { return p.name < q.name ? -1 : 1; }).forEach(function (l) { o['p_' + l.name] = l.p; });
+      o.lineage = k.lineage[0].name;
+      for (var i = 0; i < 3; i++) { o['subspecies_' + (i + 1)] = sspName(k.subspecies[i].name); o['p_subspecies_' + (i + 1)] = k.subspecies[i].p; }
+      cls.push(o);
+    });
+    var out = [sheetRows('body', body), sheetRows('wings_data', wdata), sheetRows('wings_coords', coords), sheetRows('conclusion', concl)];
+    if (cls.length) out.push(sheetRows('7_класифікація', cls));
+    return out;
   }
   function openFix(id) {
     var it = Q.items.filter(function (x) { return x.id === id; })[0];
@@ -494,7 +587,7 @@
     });
     b('ed-csv', function () {
       if (ed.points.length !== 19) return toast('Потрібно 19 точок', true);
-      download(opts.file.replace(/\.\w+$/, '') + '-coordinates.csv', 'text/csv', BMWing.toCsv([{ landmarks: ed.points, file: opts.file }]));
+      download(opts.file.replace(/\.\w+$/, '') + '-coordinates.csv', 'text/csv', BMWing.toCsv([{ landmarks: ed.points, height: ed.img.naturalHeight, file: opts.file }]));
     });
     b('ed-save', function () {
       var pts = ed.points;

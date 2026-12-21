@@ -129,7 +129,8 @@ class Forms
                 'notes' => $w['notes'],
             ]);
             $cr = ['file' => $w['file_name']];
-            foreach (json_decode($w['landmarks'], true) as $i => $p) { $cr['x' . ($i + 1)] = $p[0]; $cr['y' . ($i + 1)] = $p[1]; }
+            // y від низу зображення, як у XX-raw-coordinates.csv бази Oleksa (IdentiFly).
+            foreach (json_decode($w['landmarks'], true) as $i => $p) { $cr['x' . ($i + 1)] = $p[0]; $cr['y' . ($i + 1)] = round($w['height'] - $p[1], 2); }
             $res['wings_coords'][] = $cr;
         }
 

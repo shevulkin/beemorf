@@ -630,7 +630,6 @@ class Api
             $out .= 'IMAGE=' . $w['file_name'] . "\n";
             $out .= 'ID=' . $w['id'] . "\n";
             if ($w['px_per_mm']) $out .= 'SCALE=' . sprintf('%.8f', 1 / $w['px_per_mm']) . "\n";
-            $out .= "\n";
         }
         self::download($s['code'] . '.tps', 'text/plain', $out);
     }
@@ -644,10 +643,13 @@ class Api
         $rows = [$h];
         foreach ($wings as $w) {
             $r = [$w['file_name']];
-            foreach (json_decode($w['landmarks'], true) as $p) { $r[] = $p[0]; $r[] = $p[1]; }
+            foreach (json_decode($w['landmarks'], true) as $p) { $r[] = $p[0]; $r[] = round($w['height'] - $p[1], 2); }
             $rows[] = $r;
         }
-        self::download($s['code'] . '-coordinates.csv', 'text/csv', self::csv($rows));
+        // Як у файлах бази: усі значення в лапках, без BOM, y від низу зображення.
+        $out = '';
+        foreach ($rows as $r) $out .= implode(',', array_map(fn($v) => '"' . str_replace('"', '""', (string)$v) . '"', $r)) . "\n";
+        self::download($s['code'] . '-raw-coordinates.csv', 'text/csv', $out);
     }
 
     /** CSV з BOM: Excel в українській локалі інакше показує кирилицю кракозябрами. */

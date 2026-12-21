@@ -145,6 +145,14 @@ table.tbl { border-collapse: collapse; width: 100%; font-size: .9rem; }
 .drop.over { border-color: var(--accent); background: var(--accent-soft); }
 .drop summary { cursor: pointer; color: var(--accent-ink); }
 .linkbtn { border: 0; background: none; color: var(--muted); font: inherit; font-size: .8rem; padding: .3rem; cursor: pointer; text-decoration: underline; }
+.qwings { display: grid; gap: .8rem; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); margin: 1rem 0; }
+.qwing { background: var(--card); border-radius: var(--r); box-shadow: var(--shadow); overflow: hidden; }
+.q-fig { display: block; width: 100%; height: auto; cursor: zoom-in; background: #fff; }
+.qw-body { padding: .7rem .9rem .8rem; }
+.qw-body .title { font-weight: 600; overflow-wrap: anywhere; margin-bottom: .2rem; }
+.qw-tools { display: flex; gap: .4rem; justify-content: flex-end; margin-top: .3rem; }
+.q-big { display: block; max-width: 100%; height: auto; border-radius: 8px; }
+dialog:has(.q-big) { max-width: min(1200px, 96vw); }
 .q-thumb { width: 132px; height: 44px; border-radius: 8px; flex: 0 0 auto; background: #1d1d1f; }
 @media (max-width: 420px) { .q-thumb { width: 96px; height: 32px; } }
 .pbar { display: grid; grid-template-columns: minmax(7rem, 15rem) 1fr 4.2rem; gap: .6rem; align-items: center; font-size: .9rem; margin: .3rem 0; }

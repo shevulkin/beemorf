@@ -51,30 +51,38 @@
     };
   }
 
-  /* TPS (tpsDig): y знизу вгору, SCALE = мм на піксель. */
+  /*
+   * TPS (формат tpsDig, Rohlf): y знизу вгору (y = висота - y), IMAGE, ID, SCALE = мм на піксель.
+   * Так читають IdentiFly, tpsDig/tpsUtil і MorphoJ.
+   */
   function toTps(items) {
     var out = '';
-    items.forEach(function (it) {
+    items.forEach(function (it, k) {
       out += 'LM=19\n';
       it.landmarks.forEach(function (p) { out += p[0].toFixed(2) + ' ' + (it.height - p[1]).toFixed(2) + '\n'; });
       out += 'IMAGE=' + it.file + '\n';
+      out += 'ID=' + k + '\n';
       if (it.pxPerMm) out += 'SCALE=' + (1 / it.pxPerMm).toFixed(8) + '\n';
-      out += '\n';
     });
     return out;
   }
 
-  /* Координати як у XX-raw-coordinates.csv бази Oleksa et al. 2023. */
+  /*
+   * Координати як у XX-raw-coordinates.csv бази Oleksa et al. 2023 (Zenodo 10.5281/zenodo.7244070):
+   * "file","x1","y1",…,"x19","y19"; пікселі; y від НИЗУ зображення (як в IdentiFly).
+   * Перевірено на AT-0001-031-003678-R: y1 = 327 - 137 = 190, як у файлі бази. Без BOM, кома, крапка.
+   */
   function toCsv(items) {
+    var q = function (v) { return '"' + String(v).replace(/"/g, '""') + '"'; };
     var h = ['file'];
     for (var i = 1; i <= N; i++) { h.push('x' + i); h.push('y' + i); }
-    var rows = [h.join(',')];
+    var rows = [h.map(q).join(',')];
     items.forEach(function (it) {
-      var row = ['"' + String(it.file).replace(/"/g, '""') + '"'];
-      it.landmarks.forEach(function (p) { row.push(r(p[0], 2)); row.push(r(p[1], 2)); });
+      var row = [q(it.file)];
+      it.landmarks.forEach(function (p) { row.push(q(r(p[0], 2))); row.push(q(r(it.height - p[1], 2))); });
       rows.push(row.join(','));
     });
-    return '\ufeff' + rows.join('\n') + '\n';
+    return rows.join('\n') + '\n';
   }
 
   /*
