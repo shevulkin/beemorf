@@ -126,15 +126,15 @@
   function home() {
     set(
       '<section class="hero"><h1>Морфометрія крила медоносної бджоли</h1>' +
-      '<p>Ставите 19 точок на фото правого переднього крила, і BeeMorf рахує кубітальний індекс, дискоїдальне зміщення ' +
+      '<p>Завантажте фото правого переднього крила: BeeMorf сам ставить 19 точок і рахує кубітальний індекс, дискоїдальне зміщення ' +
       'та розмір крила за методикою, сумісною з IdentiFly і відкритою базою крил Європи (Oleksa et al. 2023).</p></section>' +
-      '<div class="btns"><a class="btn primary big" href="#/quick">Порахувати крило зараз</a></div>' +
+      '<div class="btns"><a class="btn primary big" href="#/quick">Завантажити фото крил</a></div>' +
       (S.me ? '<div class="btns"><a class="btn big" href="#/cabinet">Мій кабінет: пасіки, сім\'ї, проби</a></div>'
             : '<div class="btns"><a class="btn big" href="#/login">Увійти, щоб зберігати пасіки й проби</a></div>') +
       installBlock() +
       '<h2>Як це працює</h2><ol class="steps">' +
       '<li>Сфотографуйте або відскануйте праве переднє крило (основою праворуч, переднім краєм угору).</li>' +
-      '<li>Поставте 19 точок у стандартному порядку: застосунок показує, де наступна.</li>' +
+      '<li>BeeMorf сам ставить 19 точок у стандартному порядку. Крила, де він не впевнений, позначаються «перевірити»: точку можна посунути пальцем.</li>' +
       '<li>Отримайте індекси одразу на телефоні. Розрахунок іде на вашому пристрої, фото нікуди не надсилається.</li>' +
       '<li>У кабінеті зберігайте проби, друкуйте бланки й вивантажуйте дані в TPS, CSV і Excel за шаблоном методичних рекомендацій.</li></ol>' +
       '<p class="muted small">Методика: 19 точок правого переднього крила (Nawrocka et al. 2018, IdentiFly), класичні ознаки за наказом Мінагрополітики № 234/2015.</p>'
@@ -175,28 +175,205 @@
     return '<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.6 13.2l7.9 6.2C12.4 13.7 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.3-4.6 6.9l7.4 5.7c4.3-4 6.9-9.9 6.9-17.1z"/><path fill="#FBBC05" d="M10.5 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.2C1 16.6 0 20.2 0 24s1 7.4 2.6 10.8l7.9-6.2z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.4-5.7c-2.1 1.4-4.8 2.3-8.5 2.3-6.3 0-11.6-4.2-13.5-10l-7.9 6.2C6.6 42.6 14.6 48 24 48z"/></svg>';
   }
 
-  // ───────────────────────────── швидкий розрахунок (без входу) ───
+  // ─────────────────────────────────────── автоточки ───
+  /*
+   * Автоматична розстановка 19 точок виконується в браузері модулем assets/js/auto.js
+   * (порт скрипта «Автоточки», без нейромережі). Домовленість про інтерфейс:
+   *   window.BMAuto.ready()            → Promise (завантажити параметри моделі), необовʼязково;
+   *   window.BMAuto.detect(imageData)  → {landmarks: 19×[x, y] у пікселях фото, y згори,
+   *                                       reliable: true|false, info: {...}} або Promise з ним.
+   * Поки модуля немає, крила позначаються «потрібна розмітка» і відкриваються в редакторі.
+   */
+  function autoAvailable() { return !!(window.BMAuto && typeof window.BMAuto.detect === 'function'); }
+  function loadImage(src) {
+    return new Promise(function (res, rej) { var im = new Image(); im.onload = function () { res(im); }; im.onerror = rej; im.src = src; });
+  }
+  function autoDetect(img) {
+    if (!autoAvailable()) return Promise.resolve(null);
+    return Promise.resolve(window.BMAuto.ready ? window.BMAuto.ready() : null).then(function () {
+      var c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
+      var x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0);
+      return window.BMAuto.detect(x.getImageData(0, 0, c.width, c.height));
+    }).then(function (r) {
+      if (!r || !r.landmarks || r.landmarks.length !== BMWing.N) return null;
+      return { landmarks: r.landmarks.map(function (p) { return [+(+p[0]).toFixed(2), +(+p[1]).toFixed(2)]; }), reliable: !!r.reliable, info: r.info || {} };
+    }).catch(function () { return null; });
+  }
+  // Пауза між крилами, щоб сторінка лишалася чуйною на телефоні.
+  function tick() { return new Promise(function (r) { setTimeout(r, 16); }); }
+  function stats(a) {
+    a = a.filter(function (v) { return v != null && !isNaN(v); });
+    if (!a.length) return { n: 0, mean: null, sd: null };
+    var m = a.reduce(function (s, v) { return s + v; }, 0) / a.length;
+    var sd = a.length > 1 ? Math.sqrt(a.reduce(function (s, v) { return s + (v - m) * (v - m); }, 0) / (a.length - 1)) : null;
+    return { n: a.length, mean: m, sd: sd };
+  }
+  var AUTO_ST = { wait: ['у черзі', ''], run: ['розставляю точки…', ''], ok: ['автоматично', 'ok'], check: ['перевірити', 'warn'],
+                  fixed: ['виправлено', 'p'], need: ['потрібна розмітка', 'bad'] };
+
+  // ───────────────────────────── розрахунок (без входу, як DeepWings) ───
+  /*
+   * Потік: завантажили одне чи кілька фото → точки ставляться автоматично → індекси кожного
+   * крила й середнє → вивантаження в Excel (результати й координати), TPS і CSV.
+   * Ручний редактор лише для виправлення крил із позначкою «перевірити».
+   * Фото й результати живуть лише в памʼяті браузера, на сервер нічого не йде.
+   */
+  var Q = { items: [], ppm: '', seq: 0 };
   function quick() {
-    set('<h1>Швидкий розрахунок</h1>' +
-      '<p class="muted">Фото залишається на вашому пристрої. Нічого не зберігається на сервері.</p>' +
-      '<div class="drop"><p><b>Фото правого переднього крила</b><br><span class="small muted">JPG або PNG, основою крила праворуч</span></p>' +
+    set('<h1>Розрахунок</h1>' +
+      '<p class="muted">Завантажте одне чи кілька фото правого переднього крила. Точки ставляться автоматично, ' +
+      'результат зʼявляється одразу. Фото не залишають ваш пристрій.</p>' +
+      (autoAvailable() ? '' : '<div class="callout">Автоматична розстановка точок ще підключається. Поки що точки на крилі ' +
+        'ставляться вручну в редакторі, а все інше вже працює.</div>') +
+      '<div class="drop" id="q-drop"><p><b>Перетягніть фото сюди</b><br><span class="small muted">JPG або PNG, основою крила праворуч, можна багато одразу</span></p>' +
       '<div class="btns" style="justify-content:center">' +
-      '<label class="btn primary">Обрати фото<input type="file" accept="image/*" id="q-file" hidden></label>' +
+      '<label class="btn primary">Обрати фото<input type="file" accept="image/*" multiple id="q-file" hidden></label>' +
       '<label class="btn">Зняти камерою<input type="file" accept="image/*" capture="environment" id="q-cam" hidden></label>' +
-      '<button class="btn" id="q-demo">Приклад з бази Oleksa</button></div></div>' +
-      '<div id="q-work"></div>');
-    function openFile(f) {
-      if (!f) return;
-      var url = URL.createObjectURL(f);
-      editorUi(qs('#q-work'), { src: url, file: f.name.replace(/\.[^.]+$/, '') + '.png', points: [], local: true });
+      '<button class="btn" id="q-demo">Приклад</button></div>' +
+      '<details class="small" style="text-align:left;margin-top:.6rem"><summary>Масштаб (необовʼязково)</summary>' +
+      '<div class="field" style="max-width:22rem;margin-top:.5rem"><label>Пікселів на мм</label><input type="number" step="any" min="0" id="q-ppm" value="' + esc(Q.ppm) + '">' +
+      '<div class="help">1200 dpi = 47,244; 2400 dpi = 94,488. Потрібен лише для розміру крила в мм; індекси від масштабу не залежать.</div></div></details></div>' +
+      '<div id="q-out"></div><div id="q-edit"></div>');
+    function add(files) {
+      Array.prototype.slice.call(files || []).forEach(function (f) {
+        if (!/^image\//.test(f.type)) return;
+        Q.items.push({ id: ++Q.seq, file: f.name, src: URL.createObjectURL(f), st: 'wait' });
+      });
+      render(); run();
     }
-    qs('#q-file').addEventListener('change', function () { openFile(this.files[0]); });
-    qs('#q-cam').addEventListener('change', function () { openFile(this.files[0]); });
+    qs('#q-file').addEventListener('change', function () { add(this.files); this.value = ''; });
+    qs('#q-cam').addEventListener('change', function () { add(this.files); this.value = ''; });
+    qs('#q-ppm').addEventListener('input', function () { Q.ppm = this.value; Q.items.forEach(calc); render(); });
+    var drop = qs('#q-drop');
+    ['dragenter', 'dragover'].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add('over'); }); });
+    ['dragleave', 'drop'].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.remove('over'); }); });
+    drop.addEventListener('drop', function (e) { add(e.dataTransfer.files); });
     qs('#q-demo').addEventListener('click', function () {
       var D = BMWing.DEMO;
-      editorUi(qs('#q-work'), { src: BMApi.base + 'assets/demo/AT-0001-031-003678-R.png', file: D.file, points: D.landmarks, pxPerMm: D.pxPerMm, local: true,
-        caption: 'Крило AT-0001-031-003678-R з відкритої бази Oleksa et al. 2023 (суспільне надбання), точки авторів бази.' });
+      if (!Q.ppm) Q.ppm = String(D.pxPerMm);
+      qs('#q-ppm').value = Q.ppm;
+      // Точки авторів бази Oleksa et al. 2023; автоматика для прикладу не потрібна.
+      var it = { id: ++Q.seq, file: D.file, src: BMApi.base + 'assets/demo/AT-0001-031-003678-R.png', st: 'ok', landmarks: D.landmarks.slice(), w: D.width, h: D.height, demo: true };
+      calc(it); Q.items.push(it); render();
     });
+    render(); run();
+  }
+  function calc(it) { it.r = it.landmarks ? BMWing.compute(it.landmarks, parseFloat(Q.ppm) || null) : null; }
+  var running = false;
+  function run() {
+    if (running) return;
+    var it = Q.items.filter(function (x) { return x.st === 'wait'; })[0];
+    if (!it) return;
+    running = true; it.st = 'run'; render();
+    loadImage(it.src).then(function (img) {
+      it.w = img.naturalWidth; it.h = img.naturalHeight;
+      return tick().then(function () { return autoDetect(img); });
+    }).then(function (r) {
+      if (r) { it.landmarks = r.landmarks; it.st = r.reliable ? 'ok' : 'check'; it.info = r.info; } else it.st = 'need';
+      calc(it);
+    }).catch(function () { it.st = 'need'; it.bad = true; })
+      .then(function () { running = false; render(); run(); });
+  }
+  function qDone() { return Q.items.filter(function (x) { return x.r; }); }
+  function render() {
+    var host = qs('#q-out');
+    if (!host) return;
+    if (!Q.items.length) { host.innerHTML = ''; return; }
+    var done = qDone(), busy = Q.items.filter(function (x) { return x.st === 'wait' || x.st === 'run'; }).length;
+    var g = stats(done.map(function (x) { return x.r.ci_goetze; })), al = stats(done.map(function (x) { return x.r.ci_alpatov; }));
+    var cm = stats(done.map(function (x) { return x.r.centroid_mm; }));
+    var pos = done.filter(function (x) { return x.r.ds_sign > 0; }).length, neg = done.filter(function (x) { return x.r.ds_sign < 0; }).length;
+    var share = function (k) { return done.length ? 100 * k / done.length : null; };
+    var nCheck = Q.items.filter(function (x) { return x.st === 'check' || x.st === 'need'; }).length;
+    host.innerHTML =
+      '<h2>Результат' + (busy ? ' <span class="small muted">· обробляю ' + busy + '…</span>' : '') + '</h2>' +
+      (done.length ? '<div class="grid">' +
+        kpi(done.length + (done.length < Q.items.length ? ' з ' + Q.items.length : ''), 'Крил у розрахунку') +
+        kpi(fmt(g.mean, 2) + (g.sd != null ? '<span class="small muted"> ± ' + fmt(g.sd, 2) + '</span>' : ''), 'Кубітальний індекс за Гетце') +
+        kpi(fmt(al.mean, 1) + ' %', 'Кубітальний індекс за Алпатовим') +
+        kpi(fmt(share(pos), 0) + ' %', 'Дискоїдальне зміщення +  (0: ' + fmt(share(done.length - pos - neg), 0) + ' %, −: ' + fmt(share(neg), 0) + ' %)') +
+        (cm.n ? kpi(fmt(cm.mean, 3) + ' мм', 'Розмір центроїда') : '') +
+        '</div>' + explain(g.mean, share(pos)) +
+        (done.length < 20 ? '<p class="small muted">Для оцінки сімʼї методика радить не менше 20 крил (ознайомче дослідження: 10).</p>' : '') : '') +
+      (nCheck ? '<div class="callout">Крил, які варто переглянути: ' + nCheck + '. Натисніть на крило, щоб поправити точки.</div>' : '') +
+      (done.length ? '<div class="btns"><button class="btn primary" id="q-xlsx">Результати, Excel</button>' +
+        '<button class="btn" id="q-xlsx-lm">Координати, Excel</button><button class="btn" id="q-tps">TPS</button><button class="btn" id="q-csv">CSV координат</button>' +
+        '<button class="btn danger" id="q-clear">Очистити все</button></div>' : '') +
+      '<ul class="list">' + Q.items.map(function (it) {
+        var r = it.r;
+        return '<li><a href="#" data-q="' + it.id + '"><canvas class="q-thumb" data-t="' + it.id + '" width="132" height="44"></canvas>' +
+          '<div class="grow"><div class="title">' + esc(it.file) + '</div><div class="small muted">' +
+          (r ? 'КІ ' + fmt(r.ci_goetze, 2) + ' · ' + fmt(r.ci_alpatov, 1) + ' % · ДЗ ' + (r.ds_sign > 0 ? '+' : r.ds_sign < 0 ? '−' : '0') +
+               (r.centroid_mm ? ' · ' + fmt(r.centroid_mm, 3) + ' мм' : '') : (it.bad ? 'не вдалося відкрити фото' : '&nbsp;')) +
+          '</div><div>' + badge(AUTO_ST, it.st) + '</div></div><span class="chev"></span></a></li>';
+      }).join('') + '</ul>';
+    Q.items.forEach(drawThumb);
+    qsa('[data-q]', host).forEach(function (a) {
+      a.addEventListener('click', function (e) { e.preventDefault(); openFix(+a.getAttribute('data-q')); });
+    });
+    function b(id, fn) { var el = qs('#' + id, host); if (el) el.addEventListener('click', fn); }
+    b('q-xlsx', function () { download('beemorf-rezultaty.xlsx', '', BMXlsx.build([{ name: 'Результати', rows: resultRows() }, { name: 'Координати', rows: coordRows() }])); });
+    b('q-xlsx-lm', function () { download('beemorf-koordynaty.xlsx', '', BMXlsx.build([{ name: 'Координати', rows: coordRows() }])); });
+    b('q-tps', function () {
+      download('beemorf.tps', 'text/plain', BMWing.toTps(qDone().map(function (x) { return { landmarks: x.landmarks, height: x.h, file: x.file, pxPerMm: parseFloat(Q.ppm) || null }; })));
+    });
+    b('q-csv', function () { download('beemorf-coordinates.csv', 'text/csv', BMWing.toCsv(qDone().map(function (x) { return { landmarks: x.landmarks, file: x.file }; }))); });
+    b('q-clear', function () {
+      if (!window.confirm('Прибрати всі крила зі сторінки?')) return;
+      Q.items.forEach(function (x) { if (!x.demo) URL.revokeObjectURL(x.src); });
+      Q.items = []; qs('#q-edit').innerHTML = ''; render();
+    });
+  }
+  var thumbs = {};
+  function drawThumb(it) {
+    var c = qs('canvas[data-t="' + it.id + '"]');
+    if (!c) return;
+    function draw(img) {
+      var x = c.getContext('2d'), s = Math.min(c.width / img.naturalWidth, c.height / img.naturalHeight);
+      var ox = (c.width - img.naturalWidth * s) / 2, oy = (c.height - img.naturalHeight * s) / 2;
+      x.fillStyle = '#1d1d1f'; x.fillRect(0, 0, c.width, c.height);
+      x.drawImage(img, ox, oy, img.naturalWidth * s, img.naturalHeight * s);
+      (it.landmarks || []).forEach(function (p) {
+        x.beginPath(); x.arc(ox + p[0] * s, oy + p[1] * s, 1.6, 0, 7); x.fillStyle = it.st === 'check' ? '#ff9f0a' : '#ffd60a'; x.fill();
+      });
+    }
+    if (thumbs[it.src]) draw(thumbs[it.src]);
+    else loadImage(it.src).then(function (img) { thumbs[it.src] = img; draw(img); }).catch(function () {});
+  }
+  function resultRows() {
+    var rows = [['Файл', 'Точки', 'КІ за Гетце (a/b)', 'КІ за Алпатовим, %', 'Жилка a, пікс', 'Жилка b, пікс', 'ДЗ, знак', 'ДЗ, кут °',
+                 'Розмір центроїда, пікс', 'Розмір центроїда, мм', 'Пікс/мм']];
+    var done = qDone();
+    done.forEach(function (x) {
+      var r = x.r;
+      rows.push([x.file, AUTO_ST[x.st][0], r.ci_goetze, r.ci_alpatov, r.ci_a, r.ci_b, r.ds_sign, r.ds_angle, r.centroid_px, r.centroid_mm, parseFloat(Q.ppm) || null]);
+    });
+    var m = function (k) { return stats(done.map(function (x) { return x.r[k]; })).mean; };
+    var pos = done.filter(function (x) { return x.r.ds_sign > 0; }).length;
+    rows.push(['СЕРЕДНЄ (' + done.length + ' крил)', '', m('ci_goetze'), m('ci_alpatov'), m('ci_a'), m('ci_b'),
+               'ДЗ+ ' + (done.length ? Math.round(100 * pos / done.length) : 0) + ' %', m('ds_angle'), m('centroid_px'), m('centroid_mm'), parseFloat(Q.ppm) || null]);
+    return rows.map(function (r) { return r.map(function (v) { return typeof v === 'number' ? Math.round(v * 10000) / 10000 : v; }); });
+  }
+  function coordRows() {
+    var h = ['file'];
+    for (var i = 1; i <= BMWing.N; i++) { h.push('x' + i); h.push('y' + i); }
+    return [h].concat(qDone().map(function (x) {
+      var r = [x.file]; x.landmarks.forEach(function (p) { r.push(+p[0].toFixed(2)); r.push(+p[1].toFixed(2)); }); return r;
+    }));
+  }
+  function openFix(id) {
+    var it = Q.items.filter(function (x) { return x.id === id; })[0];
+    if (!it || it.st === 'wait' || it.st === 'run' || it.bad) return;
+    var host = qs('#q-edit');
+    host.innerHTML = '<h2>Виправлення: ' + esc(it.file) + '</h2><div id="q-ed"></div><div class="btns"><button class="btn primary" id="q-ed-done">Готово</button></div>';
+    editorUi(qs('#q-ed', host), { src: it.src, file: it.file, points: it.landmarks ? it.landmarks.slice() : [], pxPerMm: parseFloat(Q.ppm) || null, local: true, fixOnly: true,
+      onPoints: function (pts, changed) {
+        if (!changed) return;
+        if (pts.length === BMWing.N) { it.landmarks = pts.slice(); it.st = 'fixed'; } else { it.landmarks = null; it.st = 'need'; }
+        calc(it); render();
+      } });
+    qs('#q-ed-done', host).addEventListener('click', function () { host.innerHTML = ''; if (S.editor) { S.editor.destroy(); S.editor = null; } qs('#q-out').scrollIntoView({ behavior: 'smooth' }); });
+    host.scrollIntoView({ behavior: 'smooth' });
   }
 
   // ───────────────────────────────────────────── редактор ───
@@ -220,10 +397,10 @@
       (opts.local ? '' : (editable ? '<button class="btn primary" id="ed-save">Зберегти</button>' : '')) +
       '</div></div>' +
       '<div class="results" id="ed-res"></div></div>' +
-      '<div class="pad no-print"><div class="field" style="max-width:22rem"><label>Масштаб <span class="unit">пікселів на мм</span></label>' +
+      '<div class="pad no-print"' + (opts.fixOnly ? ' hidden' : '') + '><div class="field" style="max-width:22rem"><label>Масштаб <span class="unit">пікселів на мм</span></label>' +
       '<input type="number" step="0.001" min="0" id="ed-ppm" value="' + esc(opts.pxPerMm || '') + '"' + (editable ? '' : ' disabled') + '>' +
       '<div class="help">З роздільності сканера (1200 dpi = 47,244 пікс/мм) або кнопкою «Масштаб» по лінійці на фото. Потрібен для розміру крила в мм; індекси від масштабу не залежать.</div></div>' +
-      (opts.local ? '<div class="btns"><button class="btn" id="ed-tps">Завантажити TPS</button><button class="btn" id="ed-csv">Завантажити CSV координат</button></div>' : '') +
+      (opts.local && !opts.fixOnly ? '<div class="btns"><button class="btn" id="ed-tps">Завантажити TPS</button><button class="btn" id="ed-csv">Завантажити CSV координат</button></div>' : '') +
       '</div></div>';
 
     var ref = qs('#ed-ref', host), refImg = new Image();
@@ -260,6 +437,7 @@
       var ppm = parseFloat(ppmInput.value) || null;
       var r = n === BMWing.N ? BMWing.compute(pts, ppm) : null;
       qs('#ed-res', host).innerHTML = r ? resultCards(r, true) : '<div class="muted small">Результати зʼявляться після 19-ї точки.</div>';
+      if (opts.onPoints) opts.onPoints(pts.slice(), dirty);
     }
     ppmInput.addEventListener('input', function () { dirty = true; update(ed.points); });
 
@@ -538,7 +716,8 @@
       (d.wings.length ? '<div class="wings" style="margin-top:1rem">' + d.wings.map(function (w) {
         return '<a class="wing" href="#/wing/' + w.id + '"><img loading="lazy" src="' + BMApi.url('/wings/' + w.id + '/image') + '" alt="">' +
           '<div class="meta"><b>Бджола ' + w.bee_no + '</b> · ' + (w.side === 'R' ? 'праве' : 'ліве') + '<br>' +
-          (+w.excluded ? '<span class="badge bad">виключено</span>' : badge(WSTATUS, w.status)) +
+          (+w.excluded ? '<span class="badge bad">виключено</span>' : (w.status === 'marked' && w.lm_source === 'check' ? '<span class="badge warn">перевірити точки</span>'
+            : w.status === 'marked' && w.lm_source === 'auto' ? '<span class="badge ok">точки автоматично</span>' : badge(WSTATUS, w.status))) +
           (w.ci_goetze ? '<br><span class="small">КІ ' + fmt(w.ci_goetze, 2) + ' · ДЗ ' + (w.ds_sign > 0 ? '+' : w.ds_sign < 0 ? '−' : '0') + '</span>' : '') + '</div></a>';
       }).join('') + '</div>' : '<div class="empty" style="margin-top:1rem">Ще немає фото крил.</div>');
     function upload(files) {
@@ -551,7 +730,17 @@
         fd.append('image', f); fd.append('side', qs('#f-side').value); fd.append('px_per_mm', qs('#f-ppm').value);
         st.innerHTML = '<div class="small">' + i + ' з ' + files.length + ': ' + esc(f.name) + '</div><div class="progress"><i></i></div>';
         BMApi.upload('/samples/' + id + '/wings', fd, function (p) { var b = qs('.progress i', st); if (b) b.style.width = Math.round(p * 100) + '%'; })
-          .then(function () { okN++; }).catch(function (e) { toast(f.name + ': ' + e.message, true); }).then(next);
+          .then(function (res) {
+            okN++;
+            // Точки ставимо одразу, на цьому ж пристрої, з локального файлу: без ручної роботи.
+            if (!autoAvailable() || !res || !res.id) return;
+            st.innerHTML = '<div class="small">' + i + ' з ' + files.length + ': розставляю точки…</div>';
+            var url = URL.createObjectURL(f);
+            return loadImage(url).then(autoDetect).then(function (r) {
+              URL.revokeObjectURL(url);
+              if (r) return BMApi.post('/wings/' + res.id, { landmarks: r.landmarks, lm_source: r.reliable ? 'auto' : 'check' });
+            });
+          }).catch(function (e) { toast(f.name + ': ' + e.message, true); }).then(next);
       }
       next();
     }

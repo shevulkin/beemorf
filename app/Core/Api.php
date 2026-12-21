@@ -255,7 +255,7 @@ class Api
     {
         $u = Auth::require();
         $s = self::readable($id, $u);
-        $wings = DB::all('SELECT id, bee_no, side, file_name, width, height, px_per_mm, landmarks, ci_a, ci_b, ci_goetze,
+        $wings = DB::all('SELECT id, bee_no, side, file_name, width, height, px_per_mm, landmarks, lm_source, ci_a, ci_b, ci_goetze,
                           ci_alpatov, ds_sign, ds_angle, centroid_px, centroid_mm, status, excluded, notes
                           FROM wings WHERE sample_id = ? ORDER BY bee_no, side', [$id]);
         foreach ($wings as &$w) $w['landmarks'] = $w['landmarks'] ? json_decode($w['landmarks'], true) : null;
@@ -542,7 +542,7 @@ class Api
         if (array_key_exists('landmarks', $in)) {
             $lm = $in['landmarks'];
             if ($lm === null) {
-                $data += ['landmarks' => null, 'ci_a' => null, 'ci_b' => null, 'ci_goetze' => null, 'ci_alpatov' => null,
+                $data += ['landmarks' => null, 'lm_source' => null, 'ci_a' => null, 'ci_b' => null, 'ci_goetze' => null, 'ci_alpatov' => null,
                           'ds_sign' => null, 'ds_angle' => null, 'centroid_px' => null, 'centroid_mm' => null, 'status' => 'new'];
             } else {
                 if (!Wing::valid($lm)) throw new InvalidArgumentException('Потрібно рівно 19 точок.');
@@ -553,6 +553,8 @@ class Api
                 }
                 $lm = array_map(fn($p) => [round((float)$p[0], 2), round((float)$p[1], 2)], $lm);
                 $data['landmarks'] = json_encode($lm);
+                // Автоматика сама каже, чи надійно; будь-яке збереження з редактора = вручну/виправлено.
+                $data['lm_source'] = in_array($in['lm_source'] ?? null, ['auto', 'check'], true) ? $in['lm_source'] : null;
                 $data += Wing::compute($lm, $ppm);
                 // Будь-яка зміна точок скасовує перевірку експерта.
                 $data['status'] = 'marked';

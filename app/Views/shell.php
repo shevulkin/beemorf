@@ -30,6 +30,9 @@
 <script src="<?= e(asset_v('js/api.js')) ?>"></script>
 <script src="<?= e(asset_v('js/editor.js')) ?>"></script>
 <script src="<?= e(asset_v('js/xlsx.js')) ?>"></script>
+<?php if (is_file(BEEMORF_ROOT . '/assets/js/auto.js')): /* автоточки: модуль BMAuto, див. app.js «автоточки» */ ?>
+<script src="<?= e(asset_v('js/auto.js')) ?>"></script>
+<?php endif; ?>
 <script src="<?= e(asset_v('js/app.js')) ?>"></script>
 </body>
 </html>

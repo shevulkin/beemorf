@@ -142,6 +142,10 @@ table.tbl { border-collapse: collapse; width: 100%; font-size: .9rem; }
 .wing img { width: 100%; aspect-ratio: 3 / 1; object-fit: cover; background: #1d1d1f; display: block; }
 .wing .meta { padding: .5rem .7rem; font-size: .84rem; }
 .drop { border: 1.5px dashed var(--field-line); border-radius: var(--r); padding: 1.25rem; text-align: center; background: var(--card); }
+.drop.over { border-color: var(--accent); background: var(--accent-soft); }
+.drop summary { cursor: pointer; color: var(--accent-ink); }
+.q-thumb { width: 132px; height: 44px; border-radius: 8px; flex: 0 0 auto; background: #1d1d1f; }
+@media (max-width: 420px) { .q-thumb { width: 96px; height: 32px; } }
 .progress { height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; margin-top: .5rem; }
 .progress i { display: block; height: 100%; background: var(--accent); width: 0; transition: width .2s; }
 

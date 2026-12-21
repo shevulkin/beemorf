@@ -10,7 +10,7 @@ declare(strict_types=1);
  */
 class Schema
 {
-    public const VERSION = 1;
+    public const VERSION = 2;
 
     public static function createAll(): void
     {
@@ -185,7 +185,8 @@ class Schema
 
     public static function upgrade(): void
     {
-        // Місце для майбутніх змін: self::addColumn('wings', 'hantel', 'DOUBLE NULL AFTER ds_angle');
+        // v2: як поставлено точки: auto (автоматично, надійно), check (автоматично, перевірити), null (вручну або виправлено).
+        self::addColumn('wings', 'lm_source', "VARCHAR(8) NULL AFTER landmarks");
         DB::query("REPLACE INTO meta (k, v) VALUES ('schema_version', ?)", [(string)self::VERSION]);
     }
 
