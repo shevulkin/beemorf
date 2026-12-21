@@ -300,24 +300,34 @@
     for (i = 0; i < 38; i++) rr += (x[i] - proj[i]) * (x[i] - proj[i]);
     return md / sm.P.length + rr / sm.resvar;
   }
+  function fitFrom(cur, C) {
+    var steps = [[15, simFit], [10, simFit], [8, affFit], [6, affFit]];
+    for (var s = 0; s < steps.length; s++) {
+      var pr = assign(cur, C).filter(function (q) { return q[2] < steps[s][0]; });
+      if (pr.length < 6) break;
+      cur = steps[s][1](pr.map(function (q) { return cur[q[0]]; }), pr.map(function (q) { return C[q[1]]; }))(cur);
+    }
+    cur = cur.map(function (p) { return p.slice(); });
+    assign(cur, C).forEach(function (q) { if (q[2] < 8) cur[q[0]] = C[q[1]].slice(); });
+    return cur;
+  }
+  // Два старти: (1) вільний пошук у канонічній рамці, (2) положення, яке вже дала гіпотеза (точки = еталонне розміщення).
+  // Беремо той, де шаблони точок збігаються краще (середнє NCC). Старт (2) рятує крила, де вільний пошук «з'їжджає».
   function predictCanonical(g) {
-    var w = g.w, h = g.h, C = candidates(g), base = MODEL.mean.map(function (p) { return [p[0] * w, p[1] * w]; }), cur = null;
+    var w = g.w, h = g.h, C = candidates(g), base = MODEL.mean.map(function (p) { return [p[0] * w, p[1] * w]; });
+    var starts = [];
     if (C.length >= 5) {
       var r = hypSearch(C, distT(C, w, h), w, h, base, { smin: 0.45, smax: 1.6, maxAng: 25 * Math.PI / 180 });
-      cur = r.P;
+      if (r.P) starts.push(r.P);
     }
-    if (!cur) cur = base;
-    if (C.length >= 6) {
-      var steps = [[15, simFit], [10, simFit], [8, affFit], [6, affFit]];
-      for (var s = 0; s < steps.length; s++) {
-        var pr = assign(cur, C).filter(function (q) { return q[2] < steps[s][0]; });
-        if (pr.length < 6) break;
-        cur = steps[s][1](pr.map(function (q) { return cur[q[0]]; }), pr.map(function (q) { return C[q[1]]; }))(cur);
-      }
-      cur = cur.map(function (p) { return p.slice(); });
-      assign(cur, C).forEach(function (q) { if (q[2] < 8) cur[q[0]] = C[q[1]].slice(); });
-    }
-    var rf = refine(g, cur), n2 = rf.ncc.slice().sort(function (a, b) { return a - b; })[1], sd = shapeDist(rf.pts);
+    starts.push(MODEL.mean.map(function (p) { return [p[0] * CANW + 80, p[1] * CANW + 80]; })); // так рамку будує detect (tgt)
+    var best = null;
+    starts.forEach(function (st) {
+      var cur = C.length >= 6 ? fitFrom(st, C) : st;
+      var rf = refine(g, cur), m = rf.ncc.reduce(function (a, b) { return a + b; }, 0) / 19;
+      if (!best || m > best.m + 1e-9) best = { rf: rf, m: m };
+    });
+    var rf = best.rf, n2 = rf.ncc.slice().sort(function (a, b) { return a - b; })[1], sd = shapeDist(rf.pts);
     return { pts: rf.pts, ncc: rf.ncc, f: rf.f, ncc2: n2, sd: sd, reliable: n2 >= MODEL.shape.ncc_th && sd <= MODEL.shape.dth };
   }
 
@@ -405,7 +415,8 @@
   function boxSearch(C, w, h, box, base, K) {
     var Cs = C.filter(function (c) { return c[0] >= box[0] && c[0] <= box[2] && c[1] >= box[1] && c[1] <= box[3]; });
     if (Cs.length < 6) return [];
-    if (Cs.length > 150) { var st = Cs.length / 150, cc = []; for (var i = 0; i < 150; i++) cc.push(Cs[Math.floor(i * st)]); Cs = cc; }
+    var CAP = box[4] === 0 ? 400 : 150; // вся картинка: більше кандидатів, бо там і шум, і всі жилки
+    if (Cs.length > CAP) { var st = Cs.length / CAP, cc = []; for (var i = 0; i < CAP; i++) cc.push(Cs[Math.floor(i * st)]); Cs = cc; }
     var DT = distT(Cs, w, h), n = Cs.length, anch = MODEL.anchors, Lb = Math.max(box[2] - box[0], box[3] - box[1]), all = [];
     var px = new Float64Array(19), py = new Float64Array(19);
     for (var ai = 0; ai < anch.length; ai++) for (var aj = ai + 1; aj < anch.length; aj++) {
@@ -451,6 +462,7 @@
     return { mean: vals.reduce(function (a, b) { return a + b; }, 0) / vals.length, min: Math.min.apply(null, vals) };
   }
   var VALID = { ncc2: 0.4, nccm: 0.6, veinMin: 0.5, sd: 6 };
+  var UNCERTAIN = { nccm: 0.6, ncc2: 0.1, sd: 6.5 };
   function detect(imageData, opts) {
     opts = opts || {};
     return ready().then(function () {
@@ -512,6 +524,19 @@
         wings: wings.map(function (w) { return { valid: w.valid, mirrored: w.mirrored, ncc2: w.ncc2, nccMean: w.nccMean, veinMin: w.veinMin, shapeDist: w.shapeDist, wingLengthPx: w.wingLengthPx }; }) };
       info.ms = Date.now() - t0;
       if (!ok.length) {
+        // Проміжний рівень: шаблони точок загалом збігаються (у інших комах на 1051 фото nccMean не вище 0,42),
+        // але одна-дві точки непевні. Повертаємо точки з позначкою «перевірити», а не відмову.
+        var unc = wings.filter(function (w) { return w.nccMean >= UNCERTAIN.nccm && w.ncc2 >= UNCERTAIN.ncc2 && w.shapeDist <= UNCERTAIN.sd; });
+        if (unc.length) {
+          unc.sort(function (a, b) { return (b.mirrored - a.mirrored) || (b.nccMean - a.nccMean); });
+          var u = unc[0];
+          info.side = u.mirrored ? 'праве (якщо фото зверху)' : 'ліве (якщо фото зверху) або розправлене крило';
+          info.mirrored = u.mirrored; info.rotationDeg = u.rotationDeg; info.ncc2 = u.ncc2; info.shapeDist = u.shapeDist; info.wingLengthPx = u.wingLengthPx;
+          info.uncertain = true; info.wingsFound = 1;
+          info.warning = 'Крило знайдено, але частина точок непевна (нечітке або старе фото). Перевірте точки й за потреби перетягніть.';
+          prog('check', 1);
+          return { landmarks: u.landmarks, reliable: false, info: info };
+        }
         var bestW = wings.slice().sort(function (a, b) { return b.nccMean - a.nccMean; })[0];
         info.reason = !wings.length ? 'На фото не знайдено жилкування крила. Завантажте фото крила медоносної бджоли.' :
           (bestW.nccMean >= 0.45 && bestW.shapeDist <= 12 ? 'Знайдено щось схоже на крило, але воно не проходить перевірку крила медоносної бджоли (можлива інша комаха, заднє крило, розмите чи дрібне фото).' :
