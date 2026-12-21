@@ -189,16 +189,44 @@
   function loadImage(src) {
     return new Promise(function (res, rej) { var im = new Image(); im.onload = function () { res(im); }; im.onerror = rej; im.src = src; });
   }
+  /* Розпізнавання йде у фоновому потоці (assets/js/auto-worker.js): на фото 6 Мп це 6–10 с,
+     і сторінка не «замерзає». Якщо Worker недоступний, рахуємо в головному потоці.
+     Відповідь: {landmarks|null, reliable, info, reason (чому не знайдено), warning}. */
+  var AW = null, awSeq = 0, awWait = {};
+  function autoWorker() {
+    if (AW !== null) return AW;
+    try {
+      AW = new Worker(document.body.getAttribute('data-worker'));
+      AW.onmessage = function (e) { var cb = awWait[e.data.id]; delete awWait[e.data.id]; if (cb) cb(e.data); };
+      AW.onerror = function () { AW = false; Object.keys(awWait).forEach(function (k) { awWait[k]({ error: 'worker' }); delete awWait[k]; }); };
+    } catch (e) { AW = false; }
+    return AW;
+  }
+  function abs(u) { return new URL(u, location.href).href; }
+  function detectData(data) {
+    var w = autoWorker();
+    if (!w) return window.BMAuto.ready().then(function () { return window.BMAuto.detect(data); });
+    return new Promise(function (res, rej) {
+      var id = ++awSeq;
+      awWait[id] = function (m) {
+        if (m.error === 'worker') return window.BMAuto.ready().then(function () { return window.BMAuto.detect(data); }).then(res, rej);
+        if (m.error) rej(new Error(m.error)); else res(m.result);
+      };
+      var scr = document.querySelector('script[src*="auto.js"]');
+      w.postMessage({ id: id, autoUrl: abs(scr ? scr.getAttribute('src') : 'assets/js/auto.js'),
+        modelUrl: abs(window.BMAuto.modelUrl || 'assets/data/wing_model.json'), image: data });
+    });
+  }
+  var NOWING = 'Крило не розпізнано. Спробуйте інше фото: ціле переднє крило, чітке, на світлому тлі.';
   function autoDetect(img) {
     if (!autoAvailable()) return Promise.resolve(null);
-    return Promise.resolve(window.BMAuto.ready ? window.BMAuto.ready() : null).then(function () {
-      var c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
-      var x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0);
-      return window.BMAuto.detect(x.getImageData(0, 0, c.width, c.height));
-    }).then(function (r) {
-      if (!r || !r.landmarks || r.landmarks.length !== BMWing.N) return null;
-      return { landmarks: r.landmarks.map(function (p) { return [+(+p[0]).toFixed(2), +(+p[1]).toFixed(2)]; }), reliable: !!r.reliable, info: r.info || {} };
-    }).catch(function () { return null; });
+    var c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
+    var x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0);
+    return detectData(x.getImageData(0, 0, c.width, c.height)).then(function (r) {
+      var info = (r && r.info) || {};
+      if (!r || !r.landmarks || r.landmarks.length !== BMWing.N) return { landmarks: null, reliable: false, info: info, reason: info.reason || NOWING };
+      return { landmarks: r.landmarks.map(function (p) { return [+(+p[0]).toFixed(2), +(+p[1]).toFixed(2)]; }), reliable: !!r.reliable, info: info, warning: info.warning || '' };
+    }).catch(function () { return { landmarks: null, reliable: false, info: {}, reason: NOWING }; });
   }
   /* Лінія й підвид: LDA модуля BMAuto на еталоні Nawrocka et al. 2018 (як в IdentiFly/DeepWings).
      Кілька крил однієї сімʼї класифікуються за середньою формою. */
@@ -230,7 +258,7 @@
     var sd = a.length > 1 ? Math.sqrt(a.reduce(function (s, v) { return s + (v - m) * (v - m); }, 0) / (a.length - 1)) : null;
     return { n: a.length, mean: m, sd: sd };
   }
-  var AUTO_ST = { wait: ['у черзі', ''], run: ['розпізнаю…', ''], ok: ['готово', 'ok'], check: ['низька впевненість', 'warn'],
+  var AUTO_ST = { wait: ['у черзі', ''], run: ['аналіз…', ''], ok: ['готово', 'ok'], check: ['низька впевненість', 'warn'],
                   fixed: ['відредаговано', 'p'], need: ['не розпізнано', 'bad'] };
 
   // ───────────────────────────── розрахунок (без входу, як DeepWings) ───
@@ -294,9 +322,10 @@
     running = true; it.st = 'run'; render();
     loadImage(it.src).then(function (img) {
       it.w = img.naturalWidth; it.h = img.naturalHeight;
-      return tick().then(function () { return autoDetect(img); });
+      return tick().then(function () { return autoDetect(img); })
+        .then(function (r) { return autoAvailable() && window.BMAuto.ready ? window.BMAuto.ready().then(function () { return r; }, function () { return r; }) : r; });
     }).then(function (r) {
-      if (r) { it.landmarks = r.landmarks; it.st = r.reliable ? 'ok' : 'check'; it.info = r.info; } else it.st = 'need';
+      if (r && r.landmarks) { it.landmarks = r.landmarks; it.st = r.reliable ? 'ok' : 'check'; it.info = r.info; it.warn = r.warning; } else { it.st = 'need'; it.reason = r && r.reason; }
       calc(it);
     }).catch(function () { it.st = 'need'; it.bad = true; })
       .then(function () { running = false; render(); run(); });
@@ -338,15 +367,16 @@
         'TPS: для IdentiFly, tpsDig і MorphoJ' + (parseFloat(Q.ppm) ? ', з масштабом' : '; задайте масштаб, щоб файл мав SCALE') + '.</p></div>' +
         clsBlock(classifyLm(done.map(function (x) { return x.landmarks; }))) + explain(g.mean, share(pos)) +
         (done.length < 20 ? '<p class="small muted">Для оцінки сімʼї методика радить не менше 20 крил (ознайомче дослідження: 10).</p>' : '') : '') +
-      (Q.items.some(function (x) { return x.st === 'need'; }) ? '<div class="callout">Деякі фото не вдалося розпізнати. Спробуйте інше фото: ціле праве переднє крило, чітке, на світлому тлі.</div>' : '') +
+      (Q.items.some(function (x) { return x.st === 'need'; }) ? '<div class="callout">Деякі фото не розпізнано: причина під кожним фото. Найкраще працює фото одного переднього крила, чітке, на світлому тлі.</div>' : '') +
       '<div class="qwings">' + Q.items.map(function (it) {
         var r = it.r;
         return '<div class="qwing' + (it.excl ? ' excl' : '') + '"><canvas class="q-fig" data-t="' + it.id + '" title="Збільшити"></canvas>' +
           '<div class="qw-body"><div class="title">' + esc(it.file) + ' ' + badge(AUTO_ST, it.st) + '</div><div class="small">' +
           (r ? 'a ' + fmt(parseFloat(Q.ppm) ? mm(r.ci_a) : r.ci_a, parseFloat(Q.ppm) ? 3 : 1) + ' · b ' + fmt(parseFloat(Q.ppm) ? mm(r.ci_b) : r.ci_b, parseFloat(Q.ppm) ? 3 : 1) + unitAB +
                ' · КІ ' + fmt(r.ci_goetze, 2) + ' · ' + fmt(r.ci_alpatov, 1) + ' % · ДЗ ' + dsTxt(r) + ' ' + fmt(Math.abs(r.ds_angle), 1) + '°' +
-               (it.cls ? '<br><span class="muted">' + esc(clsShort(it.cls)) + '</span>' : '')
-             : '<span class="muted">' + (it.bad ? 'не вдалося відкрити фото' : it.st === 'need' ? 'крило не розпізнано, спробуйте інше фото' : '&nbsp;') + '</span>') +
+               (it.cls ? '<br><span class="muted">' + esc(clsShort(it.cls)) + '</span>' : '') +
+               (it.warn ? '<br><span class="warn-t">' + esc(it.warn) + '</span>' : '')
+             : '<span class="muted">' + (it.bad ? 'не вдалося відкрити фото' : it.st === 'need' ? esc(it.reason || NOWING) : it.st === 'run' ? 'Аналіз… (на великому фото до 10 с)' : '&nbsp;') + '</span>') +
           '</div>' +
           (r ? '<div class="qw-tools">' +
                '<button class="linkbtn" data-z="' + it.id + '">Збільшити</button><button class="linkbtn" data-q="' + it.id + '">Редагувати</button></div>' : '') +
@@ -864,7 +894,7 @@
             var url = URL.createObjectURL(f);
             return loadImage(url).then(autoDetect).then(function (r) {
               URL.revokeObjectURL(url);
-              if (r) return BMApi.post('/wings/' + res.id, { landmarks: r.landmarks, lm_source: r.reliable ? 'auto' : 'check' });
+              if (r && r.landmarks) return BMApi.post('/wings/' + res.id, { landmarks: r.landmarks, lm_source: r.reliable ? 'auto' : 'check' });
             });
           }).catch(function (e) { toast(f.name + ': ' + e.message, true); }).then(next);
       }
@@ -879,7 +909,7 @@
         var w = todo[k];
         if (st0) st0.innerHTML = '<div class="small">Розпізнаю крила: ' + (k + 1) + ' з ' + todo.length + '…</div>';
         loadImage(BMApi.url('/wings/' + w.id + '/image')).then(autoDetect).then(function (r) {
-          if (!r) { sessionStorage.setItem('bm-nolm-' + w.id, '1'); return; }
+          if (!r || !r.landmarks) { sessionStorage.setItem('bm-nolm-' + w.id, '1'); return; }
           return BMApi.post('/wings/' + w.id, { landmarks: r.landmarks, lm_source: r.reliable ? 'auto' : 'check' });
         }).catch(function () { sessionStorage.setItem('bm-nolm-' + w.id, '1'); }).then(function () { step(k + 1); });
       })(0);
@@ -1135,7 +1165,7 @@
       if (!w.landmarks && d.can_edit && autoAvailable()) {
         qs('#ed').innerHTML = '<div class="empty">Розпізнаю крило…</div>';
         loadImage(BMApi.url('/wings/' + id + '/image')).then(autoDetect).then(function (r) {
-          if (!r) { qs('#ed').innerHTML = '<div class="empty">Крило не розпізнано. Спробуйте інше фото: ціле праве переднє крило, чітке, на світлому тлі.</div>'; return; }
+          if (!r || !r.landmarks) { qs('#ed').innerHTML = '<div class="empty">' + esc((r && r.reason) || NOWING) + '</div>'; return; }
           return BMApi.post('/wings/' + id, { landmarks: r.landmarks, lm_source: r.reliable ? 'auto' : 'check' }).then(function () { wingPage(id); });
         }).catch(fail);
       } else

@@ -243,3 +243,4 @@ dialog .dlg-foot { display: flex; gap: .5rem; justify-content: flex-end; padding
   .ed-tools .btn { padding: .4rem .8rem; }
   .tabs { width: auto; }
 }
+.warn-t { color: var(--warn); }
