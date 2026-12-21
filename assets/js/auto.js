@@ -599,7 +599,7 @@
 
   var api = global.BMAuto || {};
   api.ready = ready; api.detect = detect; api.indices = indices; api.classify = classify; api.analyze = analyze;
-  // Для діаграми канонічних змінних на сайті: вирівняні ознаки крил (38 чисел) і модель класифікатора.
+  // для діаграми канонічних змінних на сайті
   api.features = function (Ls) { if (typeof Ls[0][0] === 'number') Ls = [Ls]; return Ls.map(function (L) { return Array.prototype.slice.call(feats(L)); }); };
   api.classifier = function () { return MODEL ? MODEL.classifier : null; };
   global.BMAuto = api;
