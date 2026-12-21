@@ -291,3 +291,19 @@ details.card > summary { cursor: pointer; }
 .q-del { padding: .15rem .55rem; margin-right: .35rem; }
 .q-failin { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; position: sticky; left: 0; max-width: 70vw; }
 .q-fail td, .q-fail th { background: color-mix(in srgb, var(--danger, #d33) 5%, transparent); }
+.q-sum .q-verdict { display: flex; align-items: center; gap: .9rem; font-size: 1.15rem; }
+.q-lin { display: inline-grid; place-items: center; width: 2.6rem; height: 2.6rem; border-radius: 12px; color: #fff; font-weight: 700; font-size: 1.3rem; }
+.q-tabs { width: fit-content; max-width: 100%; }
+.q-tabs a { cursor: pointer; }
+.q-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; }
+.q-cols h4 { margin: 0 0 .4rem; font-size: .9rem; color: var(--muted); font-weight: 600; }
+@media (max-width: 760px) { .q-cols { grid-template-columns: 1fr; } }
+.q-panel .q-ua { box-shadow: none; padding: 0; margin: 0 0 1rem; background: none; }
+.cv-svg { width: 100%; max-width: 760px; height: auto; display: block; color: var(--ink); }
+.cv-svg text { font-size: 11px; font-family: inherit; }
+.cv-svg .cv-lb { opacity: .55; }
+.cv-svg .cv-hi { font-weight: 700; font-size: 13px; }
+.cv-svg .cv-ax { fill: currentColor; opacity: .7; font-size: 12px; }
+.ci-svg { max-width: 640px; }
+.cv-leg { display: flex; flex-wrap: wrap; gap: .4rem 1rem; margin: .4rem 0; }
+.cv-leg i { display: inline-block; width: .7rem; height: .7rem; border-radius: 50%; margin-right: .35rem; vertical-align: -1px; }

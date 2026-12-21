@@ -547,12 +547,126 @@
     if (!done.length) return '';
     var h = '<tr><th></th><th>Файл</th>';
     for (var i = 1; i <= BMWing.N; i++) h += '<th>x' + i + '</th><th>y' + i + '</th>';
-    return '<details class="card"><summary><b>Координати 19 точок</b> <span class="small muted">· пікселі, y від низу зображення, як у CSV і TPS</span></summary>' +
-      '<div class="tbl-wrap" style="margin-top:.6rem"><table class="tbl coordtbl"><thead>' + h + '</tr></thead><tbody>' +
+    return '<p class="small muted">Пікселі оригінального фото, y від низу зображення, як у CSV і TPS (формат бази Oleksa et al. 2023 та IdentiFly).</p>' +
+      '<div class="tbl-wrap"><table class="tbl coordtbl"><thead>' + h + '</tr></thead><tbody>' +
       done.map(function (it) {
         return '<tr><td><canvas class="q-mini" data-t="' + it.id + '" title="Збільшити"></canvas></td><th>' + esc(it.file) + '</th>' +
           it.landmarks.map(function (p) { return '<td class="num">' + Math.round(p[0]) + '</td><td class="num">' + Math.round(it.h - p[1]) + '</td>'; }).join('') + '</tr>';
-      }).join('') + '</tbody></table></div></details>';
+      }).join('') + '</tbody></table></div>';
+  }
+  /* Підсумок проби, як прийнято в морфометрії крил (IdentiFly, DeepWings, Nawrocka 2018, Oleksa 2023):
+     короткий висновок і вкладки: ймовірності, діаграма канонічних змінних, кубітальний індекс, координати, норми. */
+  var SSP_LIN = { adami: 'O', adansonii: 'A', anatoliaca: 'O', armeniaca: 'O', capensis: 'A', carnica: 'C', caucasia: 'O', cecropia: 'C', cypria: 'O',
+    iberiensis: 'M', intermissa: 'A', jemenitica: 'A', lamarckii: 'A', ligustica: 'C', litorea: 'A', macedonica: 'C', major: 'A', meda: 'O', mellifera: 'M',
+    monticola: 'A', ruttneri: 'A', sahariensis: 'A', scutellata: 'A', syriaca: 'O', unicolor: 'A' }; // лінія підвиду: найближча за класифікатором ліній моделі
+  var LIN_COL = { A: '#d97706', C: '#2563eb', M: '#16a34a', O: '#9333ea' };
+  var TABS = [['prob', 'Ймовірності'], ['cv', 'Діаграма CV'], ['ci', 'Кубітальний індекс'], ['xy', 'Координати'], ['norms', 'Норми']];
+  function summary(done) {
+    if (!done.length) return '';
+    var c = classifyLm(done.map(function (x) { return x.landmarks; }));
+    var tab = Q.tab || 'prob', n = done.length;
+    var head = c ? '<div class="q-verdict"><span class="q-lin" style="background:' + (LIN_COL[c.lineage[0].name] || '#888') + '">' + c.lineage[0].name + '</span>' +
+      '<div><b>' + sspName(c.subspecies[0].name) + ' ' + fmt(c.subspecies[0].p * 100, 0) + ' %</b><br><span class="small muted">лінія ' + esc(LINEAGE[c.lineage[0].name] || c.lineage[0].name) + ' ' + fmt(c.lineage[0].p * 100, 0) + ' % · ' +
+      (n > 1 ? 'за середньою формою ' + n + ' крил' : 'за одним крилом') + '</span></div></div>' : '';
+    var body = tab === 'cv' ? cvPlot(done, c) : tab === 'ci' ? ciHist(done) : tab === 'xy' ? coordTable(done) : tab === 'norms' ? (uaHint(done) || '<p class="muted">Немає ввімкнених норм.</p>') : probBars(c);
+    return '<div class="card q-sum">' + head +
+      '<nav class="tabs q-tabs">' + TABS.map(function (t) { return '<a role="button" tabindex="0" data-tab="' + t[0] + '"' + (t[0] === tab ? ' class="on"' : '') + '>' + t[1] + '</a>'; }).join('') + '</nav>' +
+      '<div class="q-panel">' + body + '</div></div>';
+  }
+  function probBars(c) {
+    if (!c) return '<p class="muted">Класифікація недоступна.</p>';
+    var bar = function (name, p, col) {
+      return '<div class="pbar"><span>' + esc(name) + '</span><i><b style="width:' + Math.max(0.5, p * 100).toFixed(1) + '%;background:' + col + '"></b></i><em>' + fmt(p * 100, 1) + ' %</em></div>';
+    };
+    return '<div class="q-cols"><div><h4>Еволюційна лінія</h4>' + c.lineage.map(function (x) { return bar(LINEAGE[x.name] || x.name, x.p, LIN_COL[x.name]); }).join('') + '</div>' +
+      '<div><h4>Найближчі підвиди</h4>' + c.subspecies.slice(0, 5).map(function (x) { return bar(sspName(x.name), x.p, LIN_COL[SSP_LIN[x.name]] || '#888'); }).join('') + '</div></div>' +
+      '<p class="small muted">Форма крила за 19 точками, лінійний дискримінантний аналіз на еталоні Nawrocka et al. 2018 (1832 крила, 187 сімей, 25 підвидів), з урахуванням похибки точок. ' +
+      'Карпатської, степової й поліської бджіл в еталоні немає, тому для них це найближчі підвиди, а не висновок. <a href="#/criteria">Параметри і джерела</a></p>';
+  }
+  /* Канонічні змінні: у просторі класифікатора (ознаки після PCA) відбілюємо внутрішньогрупову мінливість
+     (Wi = R·Rᵀ, Холецький) і беремо дві головні осі міжгрупової мінливості середніх 25 підвидів. У цих осях
+     внутрішньогрупова мінливість одинична, тож коло радіусом 2,45 - приблизно 95 % крил підвиду. */
+  var CV = null;
+  function cvModel() {
+    if (CV) return CV;
+    var M = window.BMAuto && window.BMAuto.classifier && window.BMAuto.classifier(); if (!M) return null;
+    var m = M.subspecies, k = m.P.length, i, j, t;
+    var A = m.Wi.map(function (r) { return r.slice(); }), Rm = [];
+    for (i = 0; i < k; i++) Rm.push(new Array(k).fill(0));
+    for (j = 0; j < k; j++) { // Холецький: Wi = Rm·Rmᵀ
+      var d = A[j][j]; for (t = 0; t < j; t++) d -= Rm[j][t] * Rm[j][t];
+      Rm[j][j] = Math.sqrt(Math.max(d, 1e-12));
+      for (i = j + 1; i < k; i++) { var v = A[i][j]; for (t = 0; t < j; t++) v -= Rm[i][t] * Rm[j][t]; Rm[i][j] = v / Rm[j][j]; }
+    }
+    var white = function (z) { var o = new Array(k).fill(0); for (var a = 0; a < k; a++) for (var b = a; b < k; b++) o[a] += Rm[b][a] * z[b]; return o; }; // Rmᵀ·z
+    var W = m.means.map(white), g = m.means.length, mu = new Array(k).fill(0);
+    W.forEach(function (w) { for (var a = 0; a < k; a++) mu[a] += w[a] / g; });
+    var B = []; for (i = 0; i < k; i++) { B.push(new Array(k).fill(0)); }
+    W.forEach(function (w) { for (var a = 0; a < k; a++) for (var b = 0; b < k; b++) B[a][b] += (w[a] - mu[a]) * (w[b] - mu[b]) / (g - 1); });
+    var V = []; for (i = 0; i < k; i++) { V.push(new Array(k).fill(0)); V[i][i] = 1; }
+    for (var sweep = 0; sweep < 60; sweep++) { // Якобі
+      var off = 0; for (i = 0; i < k; i++) for (j = i + 1; j < k; j++) off += B[i][j] * B[i][j];
+      if (off < 1e-18) break;
+      for (var p = 0; p < k; p++) for (var q = p + 1; q < k; q++) {
+        if (Math.abs(B[p][q]) < 1e-15) continue;
+        var th = (B[q][q] - B[p][p]) / (2 * B[p][q]), tt = (th >= 0 ? 1 : -1) / (Math.abs(th) + Math.sqrt(th * th + 1)), cs = 1 / Math.sqrt(tt * tt + 1), sn = tt * cs;
+        for (var r = 0; r < k; r++) { var bp = B[r][p], bq = B[r][q]; B[r][p] = cs * bp - sn * bq; B[r][q] = sn * bp + cs * bq; }
+        for (r = 0; r < k; r++) { var pp = B[p][r], qq = B[q][r]; B[p][r] = cs * pp - sn * qq; B[q][r] = sn * pp + cs * qq; }
+        for (r = 0; r < k; r++) { var vp = V[r][p], vq = V[r][q]; V[r][p] = cs * vp - sn * vq; V[r][q] = sn * vp + cs * vq; }
+      }
+    }
+    var ord = []; for (i = 0; i < k; i++) ord.push(i); ord.sort(function (a, b) { return B[b][b] - B[a][a]; });
+    var tot = ord.reduce(function (s2, a) { return s2 + Math.max(0, B[a][a]); }, 0);
+    var ax = ord.slice(0, 2).map(function (a) { var v2 = []; for (var r = 0; r < k; r++) v2.push(V[r][a]); return v2; });
+    var proj = function (z) { var w = white(z); return ax.map(function (v2) { var s2 = 0; for (var a = 0; a < k; a++) s2 += v2[a] * (w[a] - mu[a]); return s2; }); };
+    CV = { m: m, k: k, proj: proj, pct: ord.slice(0, 2).map(function (a) { return 100 * B[a][a] / tot; }),
+      means: m.means.map(function (z, c2) { return { name: m.classes[c2], xy: proj(z) }; }) };
+    return CV;
+  }
+  function cvPlot(done, c) {
+    var md = cvModel(); if (!md || !window.BMAuto.features) return '<p class="muted">Діаграма недоступна.</p>';
+    var zOf = function (x) { var m = md.m, z = []; for (var i = 0; i < md.k; i++) { var s2 = 0; for (var j = 0; j < 38; j++) s2 += m.P[i][j] * (x[j] - m.mu0[j]); z.push(s2); } return md.proj(z); };
+    var F = window.BMAuto.features(done.map(function (x) { return x.landmarks; })), pts = F.map(zOf);
+    var mean = [0, 0]; pts.forEach(function (p) { mean[0] += p[0] / pts.length; mean[1] += p[1] / pts.length; });
+    var all = md.means.map(function (x) { return x.xy; }).concat(pts), R95 = 2.45;
+    var x0 = Math.min.apply(null, all.map(function (p) { return p[0]; })) - R95, x1 = Math.max.apply(null, all.map(function (p) { return p[0]; })) + R95;
+    var y0 = Math.min.apply(null, all.map(function (p) { return p[1]; })) - R95, y1 = Math.max.apply(null, all.map(function (p) { return p[1]; })) + R95;
+    var Wd = 640, Hd = 440, pad = 34, sc = Math.min((Wd - 2 * pad) / (x1 - x0), (Hd - 2 * pad) / (y1 - y0));
+    var X = function (v) { return pad + (v - x0) * sc; }, Y = function (v) { return Hd - pad - (v - y0) * sc; };
+    var top = c ? c.subspecies.slice(0, 3).map(function (x) { return x.name; }) : [];
+    var g = '';
+    md.means.forEach(function (o) { var col = LIN_COL[SSP_LIN[o.name]] || '#888'; if (top.indexOf(o.name) < 0) return;
+      g += '<circle cx="' + X(o.xy[0]).toFixed(1) + '" cy="' + Y(o.xy[1]).toFixed(1) + '" r="' + (R95 * sc).toFixed(1) + '" fill="' + col + '" fill-opacity=".08" stroke="' + col + '" stroke-opacity=".7" stroke-dasharray="4 3"/>'; });
+    md.means.forEach(function (o) { var col = LIN_COL[SSP_LIN[o.name]] || '#888', hi = top.indexOf(o.name) >= 0;
+      g += '<circle cx="' + X(o.xy[0]).toFixed(1) + '" cy="' + Y(o.xy[1]).toFixed(1) + '" r="3" fill="' + col + '"/><text x="' + (X(o.xy[0]) + 5).toFixed(1) + '" y="' + (Y(o.xy[1]) - 4).toFixed(1) + '" class="' + (hi ? 'cv-hi' : 'cv-lb') + '" fill="' + col + '">' + o.name + '</text>'; });
+    pts.forEach(function (p) { g += '<circle cx="' + X(p[0]).toFixed(1) + '" cy="' + Y(p[1]).toFixed(1) + '" r="3.5" fill="#111" fill-opacity=".55"/>'; });
+    g += '<path d="M' + (X(mean[0]) - 9) + ' ' + Y(mean[1]) + 'h18M' + X(mean[0]) + ' ' + (Y(mean[1]) - 9) + 'v18" stroke="#e11d48" stroke-width="3"/>' +
+      '<circle cx="' + X(mean[0]) + '" cy="' + Y(mean[1]) + '" r="6" fill="none" stroke="#e11d48" stroke-width="2.5"/>';
+    return '<div class="cv-wrap"><svg viewBox="0 0 ' + Wd + ' ' + Hd + '" class="cv-svg" role="img" aria-label="Діаграма канонічних змінних">' +
+      '<rect x="' + pad + '" y="' + pad / 2 + '" width="' + (Wd - 2 * pad) + '" height="' + (Hd - 1.5 * pad) + '" fill="none" stroke="currentColor" stroke-opacity=".15"/>' + g +
+      '<text x="' + Wd / 2 + '" y="' + (Hd - 8) + '" class="cv-ax" text-anchor="middle">CV1 (' + fmt(md.pct[0], 0) + ' %)</text>' +
+      '<text x="12" y="' + Hd / 2 + '" class="cv-ax" text-anchor="middle" transform="rotate(-90 12 ' + Hd / 2 + ')">CV2 (' + fmt(md.pct[1], 0) + ' %)</text></svg>' +
+      '<div class="cv-leg small">' + ['A', 'C', 'M', 'O'].map(function (l) { return '<span><i style="background:' + LIN_COL[l] + '"></i>' + esc(LINEAGE[l]) + '</span>'; }).join('') +
+      '<span><i style="background:#e11d48"></i>ваша проба' + (pts.length > 1 ? ' (середнє; сірі точки - окремі крила)' : '') + '</span></div>' +
+      '<p class="small muted">Перші дві канонічні змінні 25 підвидів еталону Nawrocka et al. 2018. Кольорові точки - середні форми підвидів; пунктирні кола навколо трьох найближчих - область, куди потрапляє близько 95 % крил підвиду. ' +
+      'Дві осі показують ' + fmt(md.pct[0] + md.pct[1], 0) + ' % відмінностей між підвидами, тому точна відповідь - у вкладці «Ймовірності» (усі осі).</p></div>';
+  }
+  function ciHist(done) {
+    var v = done.map(function (x) { return x.r.ci_goetze; }).filter(function (x) { return x > 0; }), st = stats(v);
+    if (!v.length) return '';
+    var lo = 1.4, hi = 3.6, bw = 0.1, nb = Math.round((hi - lo) / bw), cnt = new Array(nb).fill(0);
+    v.forEach(function (x) { cnt[Math.max(0, Math.min(nb - 1, Math.floor((x - lo) / bw)))]++; });
+    var mx = Math.max.apply(null, cnt), Wd = 640, Hd = 220, pad = 30, cw = (Wd - 2 * pad) / nb, X = function (x) { return pad + (x - lo) / (hi - lo) * (Wd - 2 * pad); };
+    var g = cnt.map(function (n2, i) { var h = n2 ? (Hd - 2 * pad) * n2 / mx : 0; return n2 ? '<rect x="' + (pad + i * cw + 1).toFixed(1) + '" y="' + (Hd - pad - h).toFixed(1) + '" width="' + (cw - 2).toFixed(1) + '" height="' + h.toFixed(1) + '" fill="#2563eb" fill-opacity=".75"/>' : ''; }).join('');
+    for (var t = 1.5; t <= 3.5 + 1e-9; t += 0.5) g += '<line x1="' + X(t) + '" x2="' + X(t) + '" y1="' + (Hd - pad) + '" y2="' + (Hd - pad + 4) + '" stroke="currentColor"/><text x="' + X(t) + '" y="' + (Hd - pad + 16) + '" class="cv-ax" text-anchor="middle">' + fmt(t, 1) + '</text>';
+    g += '<line x1="' + X(st.mean) + '" x2="' + X(st.mean) + '" y1="' + pad / 2 + '" y2="' + (Hd - pad) + '" stroke="#e11d48" stroke-width="2"/>';
+    if (st.sd) g += '<rect x="' + X(st.mean - st.sd) + '" y="' + pad / 2 + '" width="' + (X(st.mean + st.sd) - X(st.mean - st.sd)) + '" height="' + (Hd - 1.5 * pad) + '" fill="#e11d48" fill-opacity=".08"/>';
+    return '<svg viewBox="0 0 ' + Wd + ' ' + Hd + '" class="cv-svg ci-svg"><line x1="' + pad + '" x2="' + (Wd - pad) + '" y1="' + (Hd - pad) + '" y2="' + (Hd - pad) + '" stroke="currentColor" stroke-opacity=".4"/>' + g + '</svg>' +
+      '<p>Кубітальний індекс за Гетце (a/b): <b>' + fmt(st.mean, 2) + (st.sd ? ' ± ' + fmt(st.sd, 2) : '') + '</b>, n = ' + st.n +
+      ' · за Алпатовим ' + fmt(stats(done.map(function (x) { return x.r.ci_alpatov; })).mean, 1) + ' %' +
+      ' · ДЗ позитивне ' + fmt(100 * done.filter(function (x) { return x.r.ds_sign > 0; }).length / done.length, 0) + ' %, негативне ' + fmt(100 * done.filter(function (x) { return x.r.ds_sign < 0; }).length / done.length, 0) + ' %</p>' +
+      '<p class="small muted">' + (st.n < 10 ? 'Для висновку за кубітальним індексом потрібно 20–30 крил з сімʼї; за ' + st.n + ' крил гістограма лише орієнтовна. ' : '') +
+      'Червона лінія - середнє, смуга - ± одне стандартне відхилення.</p>';
   }
   /* Прогрес для великої папки: «Аналіз: 12 з 40» і «Зупинити»; зупинені фото можна дорахувати. */
   function progress() {
@@ -578,7 +692,7 @@
       '<div class="q-head"><h2>' + L('Результат', 'Results') + '</h2><div class="q-add">' +
       '<label for="q-file" class="btn sm primary">' + L('+ Додати фото', '+ Add photos') + '</label><label for="q-dir" class="btn sm">' + L('+ Папка', '+ Folder') + '</label>' +
       '<button class="btn sm" id="q-opts-t">' + L('Масштаб і код', 'Scale and code') + '</button><button class="btn sm danger" id="q-clear">' + L('Очистити', 'Clear') + '</button></div></div>' +
-      progress() + resTable(done) + uaHint(done) +
+      progress() + resTable(done) + summary(done) +
       (done.length ? '<div class="card q-exp"><b>' + L('Вивантажити:', 'Download:') + '</b> ' +
         '<button class="btn sm primary" id="q-xlsx">' + L('Excel за методикою', 'Excel (methodology template)') + '</button>' +
         '<button class="btn sm" id="q-csv">' + L('Координати CSV', 'Coordinates CSV') + '</button><button class="btn sm" id="q-tps">' + L('Координати TPS', 'Coordinates TPS') + '</button>' +
@@ -593,6 +707,7 @@
     qsa('[data-z]', host).forEach(function (a) { a.addEventListener('click', function (e) { e.stopPropagation(); zoomFig(byId(a.getAttribute('data-z'))); }); });
     qsa('canvas[data-t]', host).forEach(function (c) { c.addEventListener('click', function (e) { e.stopPropagation(); var it = byId(c.getAttribute('data-t')); if (it && it.landmarks) zoomFig(it); }); });
     qsa('tr[data-row]', host).forEach(function (tr) { tr.addEventListener('click', function () { var id = tr.getAttribute('data-row'); Q.open[id] = !Q.open[id]; render(); }); });
+    qsa('[data-tab]', host).forEach(function (t) { t.addEventListener('click', function (e) { e.preventDefault(); Q.tab = t.getAttribute('data-tab'); render(); }); });
     function b(id, fn) { var el = qs('#' + id, host); if (el) el.addEventListener('click', fn); }
     b('q-opts-t', function () { Q.optsShown = !Q.optsShown; var o = qs('#q-opts'); if (o) { o.hidden = !Q.optsShown; o.open = Q.optsShown; } });
     var base = function () { return (Q.sample || 'beemorf').replace(/[^\w.-]+/g, '_'); };
