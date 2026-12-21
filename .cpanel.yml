@@ -4,7 +4,7 @@
 # (cPanel → Domains → beemorf.medoizhka.com → Document Root). Якщо там інша тека, змініть рядок нижче.
 #
 # rsync, а не cp -R *: зірочка не бачить .htaccess. --delete немає навмисно: на сервері лежать
-# фото крил (storage/wings), сесії й config.local.php, яких у git немає.
+# мініатюри крил (storage/wings; оригінали фото сайт не зберігає), сесії й config.local.php, яких у git немає.
 deployment:
   tasks:
     - export DEPLOYPATH=$HOME/public_html/beemorf
@@ -15,3 +15,5 @@ deployment:
     - /bin/chmod 755 $DEPLOYPATH/storage $DEPLOYPATH/storage/wings $DEPLOYPATH/storage/sessions $DEPLOYPATH/storage/logs
     # Таблиці бази доводяться до поточної версії при кожному розгортанні (міграції лише додають, нічого не стирають).
     - /bin/sh -c "test -f $DEPLOYPATH/config.local.php && cd $DEPLOYPATH && php bin/cli.php migrate || echo 'Немає config.local.php: створіть його за зразком і виконайте php bin/cli.php migrate'"
+    # Ілюстрації сайту в WebP: нові PNG/JPG в assets конвертуються автоматично (як у Медоїжці).
+    - /bin/sh -c "cd $DEPLOYPATH && php bin/cli.php images || true"

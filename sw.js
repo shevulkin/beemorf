@@ -8,10 +8,10 @@
  *
  * Змінили список SHELL чи логіку - піднімайте VERSION.
  */
-const VERSION = 'beemorf-v23';
+const VERSION = 'beemorf-v24';
 const SHELL = ['./', 'manifest.webmanifest', 'assets/css/app.css', 'assets/js/wing.js', 'assets/js/api.js', 'assets/js/editor.js',
   'assets/js/xlsx.js', 'assets/js/app.js', 'assets/data/forms.json', 'assets/icons/icon-192.png',
-  'assets/demo/AT-0001-031-003678-R.png', 'assets/demo/landmarks.png'];
+  'assets/demo/AT-0001-031-003678-R.png', 'assets/demo/landmarks.webp'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

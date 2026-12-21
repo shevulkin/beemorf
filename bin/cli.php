@@ -3,6 +3,7 @@ declare(strict_types=1);
 /**
  * Службові команди BeeMorf (локально і в cPanel → Terminal):
  *   php bin/cli.php migrate                 створити базу (локально) і таблиці
+ *   php bin/cli.php images                  ілюстрації сайту (PNG/JPG в assets) у WebP
  *   php bin/cli.php status                  що є в базі
  *   php bin/cli.php users                   список користувачів
  *   php bin/cli.php grant <пошта> <роль>    роль: amateur | pro | expert | admin
@@ -26,6 +27,12 @@ try {
             echo "Таблиці створено/оновлено, схема " . Schema::VERSION . ", база " . cfg('db.database') . "\n";
             break;
 
+        case 'images':
+            // Ілюстрації сайту в WebP (як у Медоїжці): PNG/JPG з assets → .webp поруч. Запускається й під час деплою.
+            foreach (Images::optimizeSite(BEEMORF_ROOT) as [$f, $was, $now])
+                printf("%s: %d КБ → %d КБ WebP\n", $f, $was / 1024, $now / 1024);
+            echo "Готово.\n";
+            break;
         case 'status':
             foreach (['users', 'apiaries', 'colonies', 'samples', 'wings', 'bee_traits', 'dna_samples'] as $t) {
                 printf("  %-12s %d\n", $t, DB::val("SELECT COUNT(*) FROM `$t`"));

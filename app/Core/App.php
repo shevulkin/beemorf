@@ -21,10 +21,13 @@ class App
             return;
         }
         if (str_starts_with($path, '/auth/')) {
+            header('X-Robots-Tag: noindex, nofollow');
             self::auth($path);
             return;
         }
-        self::shell();
+        if ($path === '/robots.txt') Seo::robots();
+        if ($path === '/sitemap.xml') Seo::sitemap();
+        self::shell($path);
     }
 
     /** Вхід через Google і одноразові посилання з консолі. Після входу - назад у застосунок. */
@@ -62,6 +65,7 @@ class App
     {
         $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
         if (!in_array($method, ['GET', 'POST', 'HEAD'], true)) api_error('Метод не підтримується.', 405);
+        header('X-Robots-Tag: noindex, nofollow');
 
         if (!Schema::ready()) {
             api_error('База не готова. Запустіть: php bin/cli.php migrate', 503);
@@ -82,8 +86,11 @@ class App
         }
     }
 
-    private static function shell(): void
+    private static function shell(string $path): void
     {
+        // Публічні сторінки мають власні адреси й метадані; будь-яка інша адреса - справжній 404, а не «мʼякий».
+        $page = Seo::page($path);
+        if (!$page) http_response_code(404);
         header('Content-Type: text/html; charset=utf-8');
         header('Cache-Control: no-cache');
         require BEEMORF_ROOT . '/app/Views/shell.php';

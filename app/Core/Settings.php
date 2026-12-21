@@ -19,6 +19,7 @@ class Settings
                                    'options' => ['amateur' => 'Аматор', 'pro' => 'Професіонал'], 'default' => 'amateur'],
         'notice'               => ['type' => 'textarea', 'group' => 'Сайт', 'label' => 'Оголошення вгорі сторінки',
                                    'help' => 'Наприклад, про технічні роботи. Порожнє - не показується.'],
+        'seo_noindex'          => ['type' => 'bool', 'group' => 'Пошуковики', 'label' => 'Закрити сайт від пошуковиків (поки тестуємо)', 'default' => '0'],
         'max_upload_mb'        => ['type' => 'number', 'group' => 'Фото крил', 'label' => 'Найбільший розмір фото, МБ', 'default' => '15'],
         'p_min_bees'           => ['type' => 'number', 'group' => 'Методика', 'label' => 'Племінне (P): бджіл у пробі', 'default' => '50',
                                    'help' => 'Методичні рекомендації 4.4: проба P - 50 бджіл, серпень.'],
@@ -47,41 +48,65 @@ class Settings
         ],
         'sources' => [
             ['name' => 'наказ № 234/2015', 'cite' => 'Технологічні вимоги до проведення селекційно-племінної роботи в галузі бджільництва: наказ Мінагрополітики України від 19.06.2015 № 234. https://zakon.rada.gov.ua/laws/show/z0810-15', 'enabled' => true, 'scale' => 'alp', 'ranges' => [
-                'steppe' => ['ci_min' => 55, 'ci_max' => 60, 'pos_min' => 80],
-                'carp'   => ['ci_min' => 45, 'ci_max' => 50, 'pos_min' => 80],
-                'polis'  => ['ci_min' => 60, 'ci_max' => 65, 'neg_min' => 100]]],
+                // 09, табл. 2.3 (додаток 1 до наказу): хоботок, T3, маса одноденної бджоли (одне число = нижня межа), забарвлення
+                'steppe' => ['ci_min' => 55, 'ci_max' => 60, 'pos_min' => 80, 'prob_min' => 6.3, 'prob_max' => 6.7, 't3_min' => 4.6, 't3_max' => 5.1, 'mass_min' => 105, 'colour' => 'сірий'],
+                'carp'   => ['ci_min' => 45, 'ci_max' => 50, 'pos_min' => 80, 'prob_min' => 6.3, 'prob_max' => 7.0, 't3_min' => 4.4, 't3_max' => 5.1, 'mass_min' => 110, 'colour' => 'світло-сірий'],
+                'polis'  => ['ci_min' => 60, 'ci_max' => 65, 'neg_min' => 100, 'prob_min' => 5.9, 'prob_max' => 6.3, 't3_min' => 5.0, 'mass_min' => 110, 'colour' => 'темно-сірий']]],
             ['name' => 'монографія 2021', 'cite' => 'Бджільництво України: монографія / ННЦ «Ін-т бджільництва ім. П. І. Прокоповича»; за ред. В. О. Постоєнка. Київ: Ліра-К, 2021. С. 8, 82–98, 155–171.', 'enabled' => true, 'scale' => 'alp', 'ranges' => [
-                'steppe' => ['ci_min' => 40, 'ci_max' => 45, 'pos_min' => 80, 'neg_max' => 10],
-                'carp'   => ['ci_min' => 37, 'ci_max' => 43, 'pos_min' => 80, 'neg_max' => 5],
-                'polis'  => ['ci_min' => 54, 'ci_max' => 67, 'pos_max' => 0, 'neg_min' => 100]]],
+                // 09, табл. 2.4: хоботок; вигнутий край дзеркальця S5, % бджіл
+                'steppe' => ['ci_min' => 40, 'ci_max' => 45, 'pos_min' => 80, 'neg_max' => 10, 'prob_min' => 6.3, 'prob_max' => 6.7, 'wm_max' => 90],
+                'carp'   => ['ci_min' => 37, 'ci_max' => 43, 'pos_min' => 80, 'neg_max' => 5, 'prob_min' => 6.5, 'prob_max' => 6.9, 'wm_min' => 100],
+                'polis'  => ['ci_min' => 54, 'ci_max' => 67, 'pos_max' => 0, 'neg_min' => 100, 'prob_min' => 5.9, 'prob_max' => 6.4, 'wm_max' => 0]]],
             ['name' => 'чинна методика', 'cite' => 'Поліщук В. П., Головецький І. І., Метлицька О. І., Скрипник В. В. Методичні рекомендації з оцінювання чистопородності бджіл та створення внутрішньопородного типу. Київ, 2009. С. 4–6.', 'enabled' => true, 'scale' => 'goe', 'ranges' => [
-                'steppe' => ['ci_min' => 2.2, 'ci_max' => 2.5, 'pos_min' => 70, 'pos_max' => 90],
-                'carp'   => ['ci_min' => 2.4, 'ci_max' => 2.6, 'pos_min' => 80],
-                'polis'  => ['ci_min' => 1.4, 'ci_max' => 1.9, 'neg_min' => 85]]],
+                'steppe' => ['ci_min' => 2.2, 'ci_max' => 2.5, 'pos_min' => 70, 'pos_max' => 90, 'prob_min' => 6.4, 'prob_max' => 6.6, 'wm_min' => 75, 'wm_max' => 90],
+                'carp'   => ['ci_min' => 2.4, 'ci_max' => 2.6, 'pos_min' => 80, 'prob_min' => 6.4, 'prob_max' => 6.7, 'wm_min' => 100],
+                'polis'  => ['ci_min' => 1.4, 'ci_max' => 1.9, 'neg_min' => 85, 'prob_min' => 5.9, 'prob_max' => 6.3, 'wm_max' => 0]]],
             // Ruttner 1988 [2] через Tofilski [67]: середнє ± SD КІ за Гетце для робочих бджіл (09, табл. Е.1); межі = середнє ± 1 SD.
             ['name' => 'Ruttner 1988, середнє ± SD (09, табл. Е.1)', 'cite' => 'Ruttner F. Biogeography and taxonomy of honeybees. Springer, 1988. https://doi.org/10.1007/978-3-642-72649-1; значення за Tofilski A. Cubital index, https://honeybee.drawwing.org/book/cubital-index', 'enabled' => true, 'scale' => 'goe', 'ranges' => [
-                'carnica'    => ['ci_min' => 2.17, 'ci_max' => 3.01],
-                'macedonica' => ['ci_min' => 2.18, 'ci_max' => 3.00],
-                'ligustica'  => ['ci_min' => 2.14, 'ci_max' => 2.96],
-                'caucasica'  => ['ci_min' => 1.85, 'ci_max' => 2.47],
-                'mellifera'  => ['ci_min' => 1.56, 'ci_max' => 2.12]]],
+                // довжина переднього крила, мм: середнє ± SD (09, табл. Е.1)
+                'carnica'    => ['ci_min' => 2.17, 'ci_max' => 3.01, 'wl_min' => 9.253, 'wl_max' => 9.553],
+                'macedonica' => ['ci_min' => 2.18, 'ci_max' => 3.00, 'wl_min' => 9.029, 'wl_max' => 9.331],
+                'ligustica'  => ['ci_min' => 2.14, 'ci_max' => 2.96, 'wl_min' => 9.033, 'wl_max' => 9.383],
+                'caucasica'  => ['ci_min' => 1.85, 'ci_max' => 2.47, 'wl_min' => 9.136, 'wl_max' => 9.502],
+                'mellifera'  => ['ci_min' => 1.56, 'ci_max' => 2.12, 'wl_min' => 9.223, 'wl_max' => 9.445]]],
             // Племінні стандарти карніки (09, табл. Е.2): Deutscher Imkerbund 2021 [40]: середнє > 2,5; Словенія 2005 [49]: 2,4–3,0.
             ['name' => 'Стандарт карніки, Deutscher Imkerbund 2021 (09, Е.2)', 'cite' => 'Richtlinien für das Zuchtwesen des Deutschen Imkerbundes e. V., Stand 17.06.2021. https://deutscherimkerbund.de/wp-content/uploads/2024/11/zuchtrichtlinien-stand-juni-2021.pdf', 'enabled' => true, 'scale' => 'goe', 'ranges' => [
                 'carnica' => ['ci_min' => 2.5]]],
             ['name' => 'Стандарт карніки, Словенія 2005 (09, Е.2)', 'cite' => 'Rejski program za kranjsko čebelo (Apis mellifera carnica). Čebelarska zveza Slovenije, Kmetijski inštitut Slovenije, 2005. https://czs.si/wp-content/uploads/2025/11/REJSKI20PROGRAM.pdf', 'enabled' => true, 'scale' => 'goe', 'ranges' => [
-                'carnica' => ['ci_min' => 2.4, 'ci_max' => 3.0]]],
+                'carnica' => ['ci_min' => 2.4, 'ci_max' => 3.0, 'prob_min' => 6.4, 'prob_max' => 6.8, 'hair_min' => 0.25, 'hair_max' => 0.35]]],
             // Сіра гірська кавказька за методичними рекомендаціями 2014 [4] (09, табл. Е.4): КІ 1,8–2,0; ДЗ позитивне у 3–5 %.
             ['name' => 'Методичні рекомендації 2014, кавказька (09, Е.4)', 'cite' => 'Метлицька О. І., Поліщук В. П., Головецький І. І., Палькіна М. Д. Методичні рекомендації з морфо-генетичної ідентифікації українських бджіл. Полтава, 2014. 30 с.', 'enabled' => true, 'scale' => 'goe', 'ranges' => [
-                'caucasica' => ['ci_min' => 1.8, 'ci_max' => 2.0, 'pos_min' => 3, 'pos_max' => 5]]],
+                'caucasica' => ['ci_min' => 1.8, 'ci_max' => 2.0, 'pos_min' => 3, 'pos_max' => 5, 'prob_min' => 6.7, 'prob_max' => 7.2, 'wm_min' => 100, 'mass_min' => 90, 'colour' => 'сірий']]],
         ],
     ];
-    public const UA_NORM_FIELDS = ['ci_min', 'ci_max', 'pos_min', 'pos_max', 'neg_min', 'neg_max'];
+    public const UA_NORM_FIELDS = ['ci_min', 'ci_max', 'pos_min', 'pos_max', 'neg_min', 'neg_max',
+        'prob_min', 'prob_max', 't3_min', 't3_max', 'wm_min', 'wm_max', 'hair_min', 'hair_max', 'mass_min', 'mass_max', 'wl_min', 'wl_max'];
+    /** Відтінок опушення (паспорт, owner_hair_shade): ті самі значення, що в бланку. */
+    public const COLOURS = ['сірий', 'світло-сірий', 'темно-сірий'];
+    /** Версія набору ознак у нормах: збережені адміном норми старішої версії доповнюються новими ознаками з типових. */
+    public const NORMS_REV = 2;
 
     public static function uaNorms(): array
     {
         $raw = self::all()['ua_norms'] ?? '';
         $j = $raw !== '' ? json_decode($raw, true) : null;
-        return is_array($j) && isset($j['races'], $j['sources']) ? $j : self::UA_NORMS_DEFAULT;
+        if (!is_array($j) || !isset($j['races'], $j['sources'])) return self::UA_NORMS_DEFAULT + ['rev' => self::NORMS_REV];
+        if ((int)($j['rev'] ?? 1) < self::NORMS_REV) {
+            // Доповнюємо лише ті ознаки, яких у збережених нормах ще не було; зміни адміністратора не чіпаємо.
+            $def = [];
+            foreach (self::UA_NORMS_DEFAULT['sources'] as $d) $def[$d['name']] = $d['ranges'];
+            foreach ($j['sources'] as &$src) {
+                foreach ($def[$src['name']] ?? [] as $rid => $g) {
+                    foreach ($g as $k => $v) {
+                        if (in_array($k, ['ci_min', 'ci_max', 'pos_min', 'pos_max', 'neg_min', 'neg_max'], true)) continue;
+                        if (!isset($src['ranges'][$rid][$k])) $src['ranges'][$rid][$k] = $v;
+                    }
+                }
+            }
+            unset($src);
+            $j['rev'] = self::NORMS_REV;
+        }
+        return $j;
     }
 
     /** Перевіряє й очищує норми з адмінки; кидає InvalidArgumentException з поясненням. */
@@ -115,13 +140,16 @@ class Settings
                     if (!is_numeric($v)) throw new InvalidArgumentException('«' . $name . '»: ' . $f . ' має бути числом.');
                     $o[$f] = (float)$v;
                 }
-                if (isset($o['ci_min'], $o['ci_max']) && $o['ci_min'] > $o['ci_max'])
-                    throw new InvalidArgumentException('«' . $name . '»: нижня межа КІ більша за верхню.');
+                foreach (['ci', 'pos', 'neg', 'prob', 't3', 'wm', 'hair', 'mass', 'wl'] as $k) {
+                    if (isset($o[$k . '_min'], $o[$k . '_max']) && $o[$k . '_min'] > $o[$k . '_max'])
+                        throw new InvalidArgumentException('«' . $name . '»: нижня межа більша за верхню (' . $k . ').');
+                }
+                if (in_array($r['colour'] ?? '', self::COLOURS, true)) $o['colour'] = $r['colour'];
                 if ($o) $ranges[$id] = $o;
             }
             $sources[] = ['name' => mb_substr($name, 0, 120), 'cite' => mb_substr(trim((string)($s['cite'] ?? '')), 0, 600), 'enabled' => !empty($s['enabled']), 'scale' => $scale, 'ranges' => $ranges];
         }
-        return ['races' => $races, 'sources' => $sources];
+        return ['rev' => self::NORMS_REV, 'races' => $races, 'sources' => $sources];
     }
 
     private static ?array $cache = null;

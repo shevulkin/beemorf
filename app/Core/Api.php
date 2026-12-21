@@ -37,6 +37,7 @@ class Api
         ['GET',  '/samples/(\d+)/coords\.csv',  'exportCoords'],
         ['GET',  '/samples/(\d+)/sheets',       'sheets'],
         ['POST', '/samples/(\d+)/conclusion',   'conclusionSave'],
+        ['POST', '/samples/(\d+)/morph',        'morphSave'],
         ['POST', '/samples/(\d+)/dna',          'dnaSave'],
         ['POST', '/samples/(\d+)/dna/delete',   'dnaDelete'],
         ['GET',  '/forms',                      'forms'],
@@ -44,6 +45,7 @@ class Api
         ['POST', '/samples/(\d+)/wings',        'wingUpload'],
         ['GET',  '/wings/(\d+)',                'wing'],
         ['GET',  '/wings/(\d+)/image',          'wingImage'],
+        ['GET',  '/wings/(\d+)/thumb',          'wingThumb'],
         ['POST', '/wings/(\d+)',                'wingSave'],
         ['POST', '/wings/(\d+)/check',          'wingCheck'],
         ['POST', '/wings/(\d+)/delete',         'wingDelete'],
@@ -252,6 +254,7 @@ class Api
             if ($e->getCode() === '23000') throw new InvalidArgumentException('Проба з таким кодом у вас уже є.');
             throw $e;
         }
+        Morph::invalidate((int)$id);
         json_response(['ok' => true, 'item' => DB::row('SELECT * FROM samples WHERE id = ?', [$id])]);
     }
 
@@ -259,8 +262,8 @@ class Api
     {
         $u = Auth::require();
         $s = self::readable($id, $u);
-        $wings = DB::all('SELECT id, bee_no, side, file_name, width, height, px_per_mm, landmarks, lm_source, ci_a, ci_b, ci_goetze,
-                          ci_alpatov, ds_sign, ds_angle, centroid_px, centroid_mm, status, excluded, notes
+        $wings = DB::all('SELECT id, bee_no, side, file_name, orig_name, width, height, px_per_mm, landmarks, lm_source, ci_a, ci_b, ci_goetze,
+                          ci_alpatov, ds_sign, ds_angle, centroid_px, centroid_mm, status, excluded, notes, archive_path
                           FROM wings WHERE sample_id = ? ORDER BY bee_no, side', [$id]);
         foreach ($wings as &$w) $w['landmarks'] = $w['landmarks'] ? json_decode($w['landmarks'], true) : null;
         unset($w);
@@ -274,11 +277,15 @@ class Api
         }
         $s['passport'] = json_decode((string)$s['passport'], true) ?: (object)[];
         $s['conclusion'] = json_decode((string)$s['conclusion'], true) ?: (object)[];
+        $manual = json_decode((string)($s['morph_manual'] ?? ''), true) ?: [];
+        $s['morph_manual'] = $manual ?: (object)[];
+        $cache = $s['summary_cache'] ?? null; unset($s['summary_cache']);
+        $sheets = Forms::sampleSheets($id);
         $colony = DB::row('SELECT * FROM colonies WHERE id = ?', [$s['colony_id']]);
         $apiary = DB::row('SELECT * FROM apiaries WHERE id = ?', [$colony['apiary_id']]);
         json_response(['ok' => true, 'sample' => $s, 'colony' => $colony, 'apiary' => $apiary,
                        'wings' => $wings, 'traits' => $traits, 'dna' => $dna,
-                       'summary' => Forms::sampleSheets($id)['conclusion'][0],
+                       'summary' => $sheets['conclusion'][0], 'morph' => Morph::cached($id, $cache, $sheets, $manual),
                        'can_edit' => (int)$s['user_id'] === (int)$u['id'] && $s['status'] !== 'approved']);
     }
 
@@ -358,6 +365,7 @@ class Api
                        ON DUPLICATE KEY UPDATE data = VALUES(data), updated_at = VALUES(updated_at)',
                 [$id, $bee, json_encode($data, JSON_UNESCAPED_UNICODE), now()]);
         }
+        Morph::invalidate($id);
         json_response(['ok' => true]);
     }
 
@@ -366,6 +374,15 @@ class Api
         self::editableSample($id);
         $data = array_filter(Forms::clean('conclusion', 'conclusion', input()), fn($v) => $v !== null);
         DB::update('samples', ['conclusion' => $data ? json_encode($data, JSON_UNESCAPED_UNICODE) : null], 'id = ?', [$id]);
+        json_response(['ok' => true]);
+    }
+
+    /** Підсумок проби «як у бланку»: середнє, SD, n для ознак, які лабораторія виміряла без запису по бджолах. */
+    private static function morphSave(int $id): void
+    {
+        self::editableSample($id);
+        $m = Morph::cleanManual(input()['manual'] ?? []);
+        DB::update('samples', ['morph_manual' => $m ? json_encode($m, JSON_UNESCAPED_UNICODE) : null, 'summary_cache' => null], 'id = ?', [$id]);
         json_response(['ok' => true]);
     }
 
@@ -440,46 +457,60 @@ class Api
 
     // ───────────────────────────────────────────── крила ───
 
+    /** Шлях до фото в архівній теці (мережева шара, диск): лише текст, сайт туди не звертається. */
+    private static function archivePath($v): ?string
+    {
+        $v = trim(str_replace("\0", '', (string)$v));
+        if ($v === '') return null;
+        if (mb_strlen($v) > 500 || preg_match('/[\x00-\x1F<>"]/', $v)) throw new InvalidArgumentException('Шлях в архіві: до 500 знаків, без службових символів.');
+        return $v;
+    }
+
+    /**
+     * Нове крило. Оригінал фото на сервер не надходить: браузер сам ставить точки, рахує SHA-256
+     * і надсилає лише мініатюру WebP, розміри, хеш, назву файлу, шлях в архіві і точки.
+     */
     private static function wingUpload(int $sampleId): void
     {
         $u = Auth::require();
         $s = self::own('samples', $sampleId, $u);
         if ($s['status'] === 'approved') throw new InvalidArgumentException('Затверджену пробу змінювати не можна.');
-        $f = $_FILES['image'] ?? null;
-        if (!$f || ($f['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
-            $err = $f['error'] ?? UPLOAD_ERR_NO_FILE;
-            throw new InvalidArgumentException(in_array($err, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true)
-                ? 'Файл завеликий для сервера.' : 'Файл не отримано.');
-        }
-        $maxMb = (int)Settings::get('max_upload_mb');
-        if ($f['size'] > $maxMb * 1024 * 1024) throw new InvalidArgumentException("Файл більший за $maxMb МБ.");
-        $info = @getimagesize($f['tmp_name']);
-        $ext = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'][$info['mime'] ?? ''] ?? null;
-        if (!$info || !$ext) throw new InvalidArgumentException('Потрібне фото JPG, PNG або WebP.');
-
         $in = input();
+        $sha = strtolower((string)($in['sha256'] ?? ''));
+        if (!preg_match('/^[0-9a-f]{64}$/', $sha)) throw new InvalidArgumentException('Потрібен SHA-256 фото.');
+        $width = (int)($in['width'] ?? 0); $height = (int)($in['height'] ?? 0);
+        if ($width < 50 || $height < 50 || $width > 30000 || $height > 30000) throw new InvalidArgumentException('Розміри фото поза межами.');
+        $mime = (string)($in['mime'] ?? '');
+        $ext = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp', 'image/tiff' => 'tif'][$mime] ?? null;
+        if (!$ext) throw new InvalidArgumentException('Потрібне фото JPG, PNG, WebP або TIFF.');
         $side = ($in['side'] ?? 'R') === 'L' ? 'L' : 'R';
         $bee = (int)($in['bee_no'] ?? 0);
         if ($bee < 1) $bee = (int)DB::val('SELECT COALESCE(MAX(bee_no), 0) + 1 FROM wings WHERE sample_id = ? AND side = ?', [$sampleId, $side]);
         $ppm = num_in($in, 'px_per_mm');
+        if ($ppm !== null && ($ppm < 1 || $ppm > 100000)) throw new InvalidArgumentException('Масштаб поза межами.');
 
         // Назва файлу за методикою: <проба>-<рік>-<бджола>-<бік>.<розш>
         $year = $s['date'] ? substr($s['date'], 0, 4) : date('Y');
         $name = preg_replace('/[^A-Za-z0-9_-]+/', '_', $s['code']) . "-$year-" . sprintf('%03d', $bee) . "-$side.$ext";
-        $sha = hash_file('sha256', $f['tmp_name']);
-        $dir = cfg('wings_dir') . '/' . (int)$u['id'];
-        if (!is_dir($dir) && !@mkdir($dir, 0775, true)) throw new RuntimeException('Не вдалося створити теку для фото.');
-        $stored = $sha . '.' . $ext;
-        if (!is_file("$dir/$stored") && !move_uploaded_file($f['tmp_name'], "$dir/$stored")) {
-            throw new RuntimeException('Не вдалося зберегти фото.');
+        $row = ['sample_id' => $sampleId, 'user_id' => $u['id'], 'bee_no' => $bee, 'side' => $side,
+                'file_name' => $name, 'orig_name' => mb_substr(basename(str_replace('\\', '/', (string)($in['orig_name'] ?? ''))), 0, 190) ?: null,
+                'mime' => $mime, 'width' => $width, 'height' => $height, 'sha256' => $sha,
+                'px_per_mm' => $ppm, 'archive_path' => self::archivePath($in['archive_path'] ?? ''), 'created_at' => now()];
+
+        $lm = isset($in['landmarks']) && $in['landmarks'] !== '' ? json_decode((string)$in['landmarks'], true) : null;
+        if ($lm !== null) {
+            if (!Wing::valid($lm)) throw new InvalidArgumentException('Потрібно рівно 19 точок.');
+            foreach ($lm as $p) if ($p[0] < 0 || $p[1] < 0 || $p[0] > $width || $p[1] > $height) throw new InvalidArgumentException('Точка поза межами фото.');
+            $lm = array_map(fn($p) => [round((float)$p[0], 2), round((float)$p[1], 2)], $lm);
+            $row += ['landmarks' => json_encode($lm), 'status' => 'marked',
+                     'lm_source' => in_array($in['lm_source'] ?? null, ['auto', 'check'], true) ? $in['lm_source'] : null] + Wing::compute($lm, $ppm);
         }
+        $t = $_FILES['thumb'] ?? null;
+        $thumb = cfg('wings_dir') . '/' . (int)$u['id'] . '/' . $sha . '-t.webp';
+        if ($t && ($t['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK && !is_file($thumb)) Images::thumbFromUpload($t['tmp_name'], $thumb);
         try {
-            $id = DB::insert('wings', [
-                'sample_id' => $sampleId, 'user_id' => $u['id'], 'bee_no' => $bee, 'side' => $side,
-                'file_name' => $name, 'orig_name' => mb_substr((string)$f['name'], 0, 190),
-                'mime' => $info['mime'], 'width' => $info[0], 'height' => $info[1], 'sha256' => $sha,
-                'px_per_mm' => $ppm, 'created_at' => now(),
-            ]);
+            $id = DB::insert('wings', $row);
+            Morph::invalidate($sampleId);
         } catch (PDOException $e) {
             if ($e->getCode() === '23000') throw new InvalidArgumentException("Бджола № $bee ($side) у цій пробі вже має фото.");
             throw $e;
@@ -500,26 +531,65 @@ class Api
         $w = self::wingRow($id, $u);
         $w['landmarks'] = $w['landmarks'] ? json_decode($w['landmarks'], true) : null;
         $s = DB::row('SELECT id, code, status, user_id FROM samples WHERE id = ?', [$w['sample_id']]);
-        unset($w['sha256']);
+        // Хеш потрібен браузеру, щоб перевірити, що для виправлення точок відкрито саме той файл з диска.
+        $w['has_original'] = is_file(self::wingFile($w));
+        $w['has_thumb'] = is_file(self::thumbFile($w));
         json_response(['ok' => true, 'wing' => $w, 'sample' => $s,
                        'can_edit' => (int)$w['user_id'] === (int)$u['id'] && $s['status'] !== 'approved',
                        'can_check' => Auth::isExpert()]);
+    }
+
+    /** Оригінал, завантажений до 2026-12 (тепер оригінали не зберігаються). */
+    private static function wingFile(array $w): string
+    {
+        return cfg('wings_dir') . '/' . (int)$w['user_id'] . '/' . $w['sha256'] . '.' . pathinfo($w['file_name'], PATHINFO_EXTENSION);
+    }
+
+    private static function thumbFile(array $w): string
+    {
+        return cfg('wings_dir') . '/' . (int)$w['user_id'] . '/' . $w['sha256'] . '-t.webp';
+    }
+
+    private static function sendFile(string $file, string $mime, string $name): never
+    {
+        header('Content-Type: ' . $mime);
+        header('Content-Length: ' . filesize($file));
+        // Назва файлу = хеш вмісту, тож браузер може тримати його скільки завгодно.
+        header('Cache-Control: private, max-age=31536000, immutable');
+        header('X-Content-Type-Options: nosniff');
+        header('Content-Disposition: inline; filename="' . preg_replace('/[^A-Za-z0-9._-]/', '_', $name) . '"');
+        readfile($file);
+        exit;
     }
 
     private static function wingImage(int $id): void
     {
         $u = Auth::require();
         $w = self::wingRow($id, $u);
-        $ext = pathinfo($w['file_name'], PATHINFO_EXTENSION);
-        $file = cfg('wings_dir') . '/' . (int)$w['user_id'] . '/' . $w['sha256'] . '.' . $ext;
-        if (!is_file($file)) api_error('Файл фото відсутній на сервері.', 404);
-        header('Content-Type: ' . $w['mime']);
-        header('Content-Length: ' . filesize($file));
-        // Фото незмінне (назва = його хеш), тож браузер може тримати його скільки завгодно.
-        header('Cache-Control: private, max-age=31536000, immutable');
-        header('Content-Disposition: inline; filename="' . $w['file_name'] . '"');
-        readfile($file);
-        exit;
+        $file = self::wingFile($w);
+        if (!is_file($file)) api_error('Оригінал фото на сервері не зберігається. Відкрийте файл з диска.', 404);
+        self::sendFile($file, $w['mime'], $w['file_name']);
+    }
+
+    private static function wingThumb(int $id): void
+    {
+        $u = Auth::require();
+        $w = self::wingRow($id, $u);
+        $t = self::thumbFile($w);
+        if (!is_file($t)) {
+            // Старі крила мають оригінал: робимо з нього мініатюру один раз.
+            $o = self::wingFile($w);
+            if (!is_file($o)) api_error('Мініатюри немає.', 404);
+            @ini_set('memory_limit', '512M');
+            $im = @imagecreatefromstring((string)file_get_contents($o));
+            if (!$im) self::sendFile($o, $w['mime'], $w['file_name']);
+            $k = min(1, Images::THUMB_SIDE / max(imagesx($im), imagesy($im)));
+            $d = imagecreatetruecolor(max(1, (int)round(imagesx($im) * $k)), max(1, (int)round(imagesy($im) * $k)));
+            imagecopyresampled($d, $im, 0, 0, 0, 0, imagesx($d), imagesy($d), imagesx($im), imagesy($im));
+            imagewebp($d, $t, Images::THUMB_QUALITY);
+            imagedestroy($im); imagedestroy($d);
+        }
+        self::sendFile($t, 'image/webp', pathinfo($w['file_name'], PATHINFO_FILENAME) . '-thumb.webp');
     }
 
     private static function wingSave(int $id): void
@@ -540,6 +610,7 @@ class Api
         if (isset($in['side'])) $data['side'] = $in['side'] === 'L' ? 'L' : 'R';
         if (isset($in['bee_no']) && (int)$in['bee_no'] > 0) $data['bee_no'] = (int)$in['bee_no'];
         if (array_key_exists('notes', $in)) $data['notes'] = str_in($in, 'notes', 5000);
+        if (array_key_exists('archive_path', $in)) $data['archive_path'] = self::archivePath($in['archive_path']);
         if (isset($in['excluded'])) $data['excluded'] = $in['excluded'] ? 1 : 0;
 
         $ppm = array_key_exists('px_per_mm', $data) ? $data['px_per_mm'] : ($w['px_per_mm'] !== null ? (float)$w['px_per_mm'] : null);
@@ -577,6 +648,7 @@ class Api
         $row = DB::row('SELECT * FROM wings WHERE id = ?', [$id]);
         $row['landmarks'] = $row['landmarks'] ? json_decode($row['landmarks'], true) : null;
         unset($row['sha256']);
+        Morph::invalidate((int)$w['sample_id']);
         json_response(['ok' => true, 'wing' => $row]);
     }
 
@@ -597,6 +669,7 @@ class Api
         if ((int)$w['user_id'] !== (int)$u['id']) api_error('Видаляти може лише власник.', 403);
         self::deleteFilesWhere('w.id = ?', [$id], true);
         DB::query('DELETE FROM wings WHERE id = ?', [$id]);
+        Morph::invalidate((int)$w['sample_id']);
         json_response(['ok' => true]);
     }
 
@@ -737,6 +810,7 @@ class Api
             Settings::set('ua_norms', json_encode($n, JSON_UNESCAPED_UNICODE), (int)$u['id']);
             self::audit('settings', null, 'ua_norms');
         }
+        DB::query('UPDATE samples SET summary_cache = NULL');   // вердикти залежать від норм
         json_response(['ok' => true, 'norms' => Settings::uaNorms()]);
     }
 
@@ -846,7 +920,8 @@ class Api
         foreach (DB::all($sql, $params) as $w) {
             $others = (int)DB::val('SELECT COUNT(*) FROM wings WHERE sha256 = ? AND user_id = ? AND id <> ?', [$w['sha256'], $w['user_id'], $w['id']]);
             if ($others === 0) {
-                @unlink(cfg('wings_dir') . '/' . (int)$w['user_id'] . '/' . $w['sha256'] . '.' . pathinfo($w['file_name'], PATHINFO_EXTENSION));
+                @unlink(self::wingFile($w));
+                @unlink(self::thumbFile($w));
             }
         }
     }

@@ -10,7 +10,7 @@ declare(strict_types=1);
  */
 class Schema
 {
-    public const VERSION = 2;
+    public const VERSION = 4;
 
     public static function createAll(): void
     {
@@ -187,6 +187,14 @@ class Schema
     {
         // v2: як поставлено точки: auto (автоматично, надійно), check (автоматично, перевірити), null (вручну або виправлено).
         self::addColumn('wings', 'lm_source', "VARCHAR(8) NULL AFTER landmarks");
+        // v4 (номер 3 зайнятий гілкою обліку маток): морфологія методики 09 і фото без зберігання оригіналів.
+        self::addColumn('samples', 'morph_manual', "JSON NULL");      // підсумок «середнє, SD, n» без запису по бджолах
+        self::addColumn('samples', 'summary_cache', "JSON NULL");     // середні й вердикт: рахуються раз, скидаються при змінах
+        self::addColumn('wings', 'archive_path', "VARCHAR(500) NULL"); // де лежить оригінал фото (архівна шара), сайт туди не звертається
+        // Масштаб: десятки мільйонів крил. Усі вибірки йдуть за пробою, сімʼєю, пасікою, власником, статусом і датою.
+        self::addIndex('samples', 'ix_samples_status', '(status, id)');
+        self::addIndex('samples', 'ix_samples_date', '(date)');
+        self::addIndex('wings', 'ix_wings_user_sha', '(user_id, sha256)');
         DB::query("REPLACE INTO meta (k, v) VALUES ('schema_version', ?)", [(string)self::VERSION]);
     }
 
@@ -195,6 +203,13 @@ class Schema
         $has = DB::val('SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()
                         AND TABLE_NAME = ? AND COLUMN_NAME = ?', [$table, $col]);
         if (!$has) DB::query("ALTER TABLE `$table` ADD COLUMN `$col` $def");
+    }
+
+    public static function addIndex(string $table, string $name, string $cols): void
+    {
+        $has = DB::val('SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE()
+                        AND TABLE_NAME = ? AND INDEX_NAME = ?', [$table, $name]);
+        if (!$has) DB::query("ALTER TABLE `$table` ADD INDEX `$name` $cols");
     }
 
     public static function ready(): bool
