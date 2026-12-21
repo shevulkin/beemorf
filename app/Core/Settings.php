@@ -35,9 +35,15 @@ class Settings
      */
     public const UA_NORMS_DEFAULT = [
         'races' => [
-            ['id' => 'steppe', 'name' => 'українська степова', 'near' => ['macedonica']],
-            ['id' => 'carp',   'name' => 'карпатська',         'near' => ['carnica']],
-            ['id' => 'polis',  'name' => 'поліська',           'near' => ['mellifera']],
+            ['id' => 'steppe', 'group' => 'ua', 'name' => 'українська степова', 'near' => ['macedonica']],
+            ['id' => 'carp',   'group' => 'ua', 'name' => 'карпатська',         'near' => ['carnica']],
+            ['id' => 'polis',  'group' => 'ua', 'name' => 'поліська',           'near' => ['mellifera']],
+            // Міжнародні підвиди: довідкові значення з методики 09, додаток Е (лише те, що там є).
+            ['id' => 'carnica',    'group' => 'intl', 'name' => 'A. m. carnica',    'near' => ['carnica']],
+            ['id' => 'macedonica', 'group' => 'intl', 'name' => 'A. m. macedonica', 'near' => ['macedonica']],
+            ['id' => 'ligustica',  'group' => 'intl', 'name' => 'A. m. ligustica',  'near' => ['ligustica']],
+            ['id' => 'caucasica',  'group' => 'intl', 'name' => 'A. m. caucasica',  'near' => ['caucasica']],
+            ['id' => 'mellifera',  'group' => 'intl', 'name' => 'A. m. mellifera',  'near' => ['mellifera']],
         ],
         'sources' => [
             ['name' => 'наказ № 234/2015', 'enabled' => true, 'scale' => 'alp', 'ranges' => [
@@ -52,6 +58,21 @@ class Settings
                 'steppe' => ['ci_min' => 2.2, 'ci_max' => 2.5, 'pos_min' => 70, 'pos_max' => 90],
                 'carp'   => ['ci_min' => 2.4, 'ci_max' => 2.6, 'pos_min' => 80],
                 'polis'  => ['ci_min' => 1.4, 'ci_max' => 1.9, 'neg_min' => 85]]],
+            // Ruttner 1988 [2] через Tofilski [67]: середнє ± SD КІ за Гетце для робочих бджіл (09, табл. Е.1); межі = середнє ± 1 SD.
+            ['name' => 'Ruttner 1988, середнє ± SD (09, табл. Е.1)', 'enabled' => true, 'scale' => 'goe', 'ranges' => [
+                'carnica'    => ['ci_min' => 2.17, 'ci_max' => 3.01],
+                'macedonica' => ['ci_min' => 2.18, 'ci_max' => 3.00],
+                'ligustica'  => ['ci_min' => 2.14, 'ci_max' => 2.96],
+                'caucasica'  => ['ci_min' => 1.85, 'ci_max' => 2.47],
+                'mellifera'  => ['ci_min' => 1.56, 'ci_max' => 2.12]]],
+            // Племінні стандарти карніки (09, табл. Е.2): Deutscher Imkerbund 2021 [40]: середнє > 2,5; Словенія 2005 [49]: 2,4–3,0.
+            ['name' => 'Стандарт карніки, Deutscher Imkerbund 2021 (09, Е.2)', 'enabled' => true, 'scale' => 'goe', 'ranges' => [
+                'carnica' => ['ci_min' => 2.5]]],
+            ['name' => 'Стандарт карніки, Словенія 2005 (09, Е.2)', 'enabled' => true, 'scale' => 'goe', 'ranges' => [
+                'carnica' => ['ci_min' => 2.4, 'ci_max' => 3.0]]],
+            // Сіра гірська кавказька за методичними рекомендаціями 2014 [4] (09, табл. Е.4): КІ 1,8–2,0; ДЗ позитивне у 3–5 %.
+            ['name' => 'Методичні рекомендації 2014, кавказька (09, Е.4)', 'enabled' => true, 'scale' => 'goe', 'ranges' => [
+                'caucasica' => ['ci_min' => 1.8, 'ci_max' => 2.0, 'pos_min' => 3, 'pos_max' => 5]]],
         ],
     ];
     public const UA_NORM_FIELDS = ['ci_min', 'ci_max', 'pos_min', 'pos_max', 'neg_min', 'neg_max'];
@@ -75,7 +96,7 @@ class Settings
             if ($name === '') continue;
             if ($id === '' || isset($ids[$id])) $id = 'r' . (count($ids) + 1);
             $near = array_values(array_filter(array_map(fn($x) => preg_replace('/[^a-z]/', '', strtolower(trim((string)$x))), (array)($r['near'] ?? []))));
-            $races[] = ['id' => $id, 'name' => mb_substr($name, 0, 80), 'near' => $near];
+            $races[] = ['id' => $id, 'group' => ($r['group'] ?? '') === 'intl' ? 'intl' : 'ua', 'name' => mb_substr($name, 0, 80), 'near' => $near];
             $ids[$id] = true;
         }
         if (!$races) throw new InvalidArgumentException('Норми: потрібна хоча б одна раса.');

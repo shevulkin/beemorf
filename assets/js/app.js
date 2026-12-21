@@ -452,43 +452,58 @@
     else { if (g.neg_min != null) ds.push(g.neg_min >= 100 ? 'ДЗ тільки −' : 'ДЗ− ≥ ' + fmt(g.neg_min, 0) + ' %'); if (g.neg_max != null) ds.push('ДЗ− ≤ ' + fmt(g.neg_max, 0) + ' %'); }
     return t.concat(ds).join('; ');
   }
-  function uaHint(done) {
-    var N = normsOf(), srcs = N.sources.filter(function (x) { return x.enabled; });
+  /* Два блоки підказок за класичними нормами (КІ, ДЗ):
+     intl - міжнародні підвиди (методика 09, додаток Е), показується завжди;
+     ua   - українські раси (09, табл. 2.4), лише коли форма крила близька до повʼязаного підвиду. */
+  function uaHint(done) { return normBlock(done, 'intl') + normBlock(done, 'ua'); }
+  function normBlock(done, group) {
+    var N = normsOf(), races = N.races.filter(function (r) { return (r.group || 'ua') === group; });
+    var ids = races.map(function (r) { return r.id; });
+    var srcs = N.sources.filter(function (x) { return x.enabled && ids.some(function (id) { return x.ranges && x.ranges[id]; }); });
     if (!done.length || !srcs.length) return '';
     var cAll = classifyLm(done.map(function (x) { return x.landmarks; }));
-    if (!cAll) return '';
+    var pOf = {}; if (cAll) cAll.subspecies.forEach(function (x) { pOf[x.name] = x.p; });
     var near = {};
-    cAll.subspecies.slice(0, 3).forEach(function (x) {
-      if (x.p < 0.05) return;
-      N.races.forEach(function (rc) { if ((rc.near || []).indexOf(x.name) >= 0 && !near[rc.id]) near[rc.id] = x; });
-    });
-    if (!Object.keys(near).length) return '';
+    if (group === 'ua') {
+      if (!cAll) return '';
+      cAll.subspecies.slice(0, 3).forEach(function (x) {
+        if (x.p < 0.05) return;
+        races.forEach(function (rc) { if ((rc.near || []).indexOf(x.name) >= 0 && !near[rc.id]) near[rc.id] = x; });
+      });
+      if (!Object.keys(near).length) return '';
+    }
+    races = races.filter(function (rc) { return srcs.some(function (sr) { return sr.ranges[rc.id]; }); });
     var m = function (k) { return stats(done.map(function (x) { return x.r[k]; })).mean; };
     var alp = m('ci_alpatov'), goe = m('ci_goetze'), n = done.length;
     var pos = 100 * done.filter(function (x) { return x.r.ds_sign > 0; }).length / n, neg = 100 * done.filter(function (x) { return x.r.ds_sign < 0; }).length / n;
     var judge = function (src, race) {
       var g = (src.ranges || {})[race.id]; if (!g) return null;
       var v = src.scale === 'goe' ? goe : alp;
-      var ciIn = (g.ci_min == null || v >= g.ci_min) && (g.ci_max == null || v <= g.ci_max);
-      return { g: g, ci: ciIn, ds: dsOkN(g, pos, neg) };
+      return { g: g, ci: (g.ci_min == null || v >= g.ci_min) && (g.ci_max == null || v <= g.ci_max), ds: dsOkN(g, pos, neg) };
     };
-    var hits = N.races.filter(function (rc) { return srcs.some(function (sr) { var j = judge(sr, rc); return j && j.ci && j.ds; }); });
+    var hits = races.filter(function (rc) { return srcs.some(function (sr) { var j = judge(sr, rc); return j && j.ci && j.ds; }); });
     var cell = function (sr, rc) {
       var j = judge(sr, rc); if (!j) return '<td class="muted">–</td>';
       var mk = j.ci && j.ds ? '✓' : j.ci ? '≈' : '✗';
       return '<td class="' + (j.ci && j.ds ? 'ok-t' : 'muted') + '">' + mk + ' ' + esc(normTxt(j.g, sr.scale)) + '</td>';
     };
-    var nm = function (id) { var r = N.races.filter(function (q) { return q.id === id; })[0]; return r ? r.name : id; };
-    return '<div class="card q-ua"><h3>Українські раси: підказка за національними нормами</h3>' +
-      '<p class="small">Ваша проба (n = ' + n + '): КІ за Алпатовим <b>' + fmt(alp, 1) + ' %</b>, за Гетце <b>' + fmt(goe, 2) + '</b>; ДЗ позитивне <b>' + fmt(pos, 0) + ' %</b>, негативне <b>' + fmt(neg, 0) + ' %</b>.</p>' +
-      '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Раса</th>' + srcs.map(function (sr) { return '<th>' + esc(sr.name) + '<br><span class="muted">КІ ' + (sr.scale === 'goe' ? 'за Гетце a/b' : 'за Алпатовим, %') + '</span></th>'; }).join('') + '</tr></thead><tbody>' +
-      N.races.map(function (rc) { return '<tr><th>' + esc(rc.name) + '</th>' + srcs.map(function (sr) { return cell(sr, rc); }).join('') + '</tr>'; }).join('') +
+    var geo = function (rc) { var p = null; (rc.near || []).forEach(function (nm) { if (pOf[nm] != null) p = Math.max(p || 0, pOf[nm]); }); return p; };
+    var nm = function (id) { var r = races.filter(function (q) { return q.id === id; })[0]; return r ? r.name : id; };
+    var intl = group === 'intl';
+    return '<div class="card q-ua"><h3>' + (intl ? 'Класичні ознаки: норми підвидів' : 'Українські раси: підказка за національними нормами') + '</h3>' +
+      '<p class="small">Ваша проба (n = ' + n + '): КІ за Гетце <b>' + fmt(goe, 2) + '</b>, за Алпатовим <b>' + fmt(alp, 1) + ' %</b>; ДЗ позитивне <b>' + fmt(pos, 0) + ' %</b>, негативне <b>' + fmt(neg, 0) + ' %</b>.</p>' +
+      '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>' + (intl ? 'Підвид' : 'Раса') + '</th>' + (intl ? '<th>За формою крила</th>' : '') +
+      srcs.map(function (sr) { return '<th>' + esc(sr.name) + '<br><span class="muted">КІ ' + (sr.scale === 'goe' ? 'за Гетце a/b' : 'за Алпатовим, %') + '</span></th>'; }).join('') + '</tr></thead><tbody>' +
+      races.map(function (rc) { var p = geo(rc);
+        return '<tr><th>' + esc(rc.name) + '</th>' + (intl ? '<td class="num">' + (p != null ? fmt(p * 100, 1) + ' %' : '–') + '</td>' : '') + srcs.map(function (sr) { return cell(sr, rc); }).join('') + '</tr>'; }).join('') +
       '</tbody></table></div>' +
-      '<p class="small">' + Object.keys(near).map(function (id) { return 'За формою крила проба близька до ' + sspName(near[id].name) + ' (' + fmt(near[id].p * 100, 0) + ' %), з цим підвидом методика 09 повʼязує расу «' + esc(nm(id)) + '».'; }).join(' ') + '</p>' +
-      '<p class="small"><b>' + (hits.length ? 'У межі норм потрапляє: ' + hits.map(function (rc) { return esc(rc.name); }).join(', ') : 'Жодна українська раса не підходить за цими нормами.') + '</b></p>' +
-      '<p class="small muted">✓ кубітальний індекс і дискоїдальне зміщення в межах норми; ≈ індекс у межах, зміщення ні; ✗ індекс поза межами. ' +
-      'Норми зведено в методиці BeeMorf 09 (таблиця 2.4); джерела помітно розходяться, особливо наказ № 234/2015 щодо КІ. ' +
-      'Це підказка лише на рівні раси, а не висновок: за крилом не виміряти хоботок, тергіти й воскове дзеркальце, які наказ № 234/2015 теж вимагає, тому потрібні не менше 20 бджіл і ці ознаки, а за потреби ДНК. Інші породи можливі.</p></div>';
+      (intl ? '' : '<p class="small">' + Object.keys(near).map(function (id) { return 'За формою крила проба близька до ' + sspName(near[id].name) + ' (' + fmt(near[id].p * 100, 0) + ' %), з цим підвидом методика 09 повʼязує расу «' + esc(nm(id)) + '».'; }).join(' ') + '</p>') +
+      '<p class="small"><b>' + (hits.length ? 'У межі норм потрапляє: ' + hits.map(function (rc) { return esc(rc.name); }).join(', ') : (intl ? 'Жоден підвид не підходить за цими нормами.' : 'Жодна українська раса не підходить за цими нормами.')) + '</b></p>' +
+      '<p class="small muted">✓ кубітальний індекс і дискоїдальне зміщення в межах норми; ≈ індекс у межах, зміщення ні; ✗ індекс поза межами; – норми в джерелі немає. ' +
+      (intl ? 'Межі Ruttner 1988 - середнє ± одне стандартне відхилення окремих бджіл, тому діапазони підвидів перекриваються: один кубітальний індекс підвид не визначає. ' +
+        'Головне визначення - стовпчик «За формою крила» (19 точок, еталон Nawrocka et al. 2018). Значення взято з методики BeeMorf 09, додаток Е; норми можна змінити в адмінці.'
+        : 'Норми зведено в методиці BeeMorf 09 (таблиця 2.4); джерела помітно розходяться, особливо наказ № 234/2015 щодо КІ. ' +
+        'Це підказка лише на рівні раси, а не висновок: за крилом не виміряти хоботок, тергіти й воскове дзеркальце, які наказ № 234/2015 теж вимагає, тому потрібні не менше 20 бджіл і ці ознаки, а за потреби ДНК. Інші породи можливі.') + '</p></div>';
   }
   /* Розгорнутий рядок: малюнок з точками й відрізками, довжини a і b, координати 19 точок (y від низу, як у CSV/TPS). */
   function detailRow(it) {
@@ -1438,8 +1453,9 @@
     function draw(N) {
       host.innerHTML = '<p class="muted">Ці норми показуються в підказці «Українські раси» на сторінці «Розрахунок», коли проба за формою крила близька до повʼязаного підвиду. ' +
         'КІ за Алпатовим задається у %, за Гетце як a/b. ДЗ - частка крил з позитивним чи негативним зміщенням, %. Порожня клітинка означає, що межі немає.</p>' +
-        '<fieldset><legend>Раси</legend><div class="tbl-wrap"><table class="tbl nrm"><thead><tr><th>Назва</th><th>Близькі підвиди (латиною, через кому)</th><th></th></tr></thead><tbody>' +
-        N.races.map(function (r, i) { return '<tr><td><input data-rn="' + i + '" value="' + esc(r.name) + '"></td><td><input data-rs="' + i + '" value="' + esc((r.near || []).join(', ')) + '" placeholder="carnica"></td>' +
+        '<fieldset><legend>Раси</legend><div class="tbl-wrap"><table class="tbl nrm"><thead><tr><th>Назва</th><th>Блок</th><th>Близькі підвиди (латиною, через кому)</th><th></th></tr></thead><tbody>' +
+        N.races.map(function (r, i) { return '<tr><td><input data-rn="' + i + '" value="' + esc(r.name) + '"></td>' +
+          '<td><select data-rg="' + i + '"><option value="ua"' + (r.group !== 'intl' ? ' selected' : '') + '>українські раси</option><option value="intl"' + (r.group === 'intl' ? ' selected' : '') + '>міжнародні підвиди</option></select></td><td><input data-rs="' + i + '" value="' + esc((r.near || []).join(', ')) + '" placeholder="carnica"></td>' +
           '<td><button type="button" class="btn sm danger" data-rdel="' + i + '">Видалити</button></td></tr>'; }).join('') +
         '</tbody></table></div><div class="btns"><button type="button" class="btn sm" id="n-race">+ Раса</button></div></fieldset>' +
         N.sources.map(function (sr, k) {
@@ -1456,6 +1472,7 @@
         '<div class="btns"><button type="button" class="btn primary" id="n-save">Зберегти норми</button><button type="button" class="btn" id="n-reset">Повернути норми методики 09</button></div>';
       function collect() {
         qsa('[data-rn]', host).forEach(function (el) { N.races[+el.getAttribute('data-rn')].name = el.value; });
+        qsa('[data-rg]', host).forEach(function (el) { N.races[+el.getAttribute('data-rg')].group = el.value; });
         qsa('[data-rs]', host).forEach(function (el) { N.races[+el.getAttribute('data-rs')].near = el.value.split(/[,;\s]+/).map(function (x) { return x.replace(/^a\.?\s*m\.?\s*/i, '').trim().toLowerCase(); }).filter(Boolean); });
         qsa('[data-sn]', host).forEach(function (el) { N.sources[+el.getAttribute('data-sn')].name = el.value; });
         qsa('[data-sc]', host).forEach(function (el) { N.sources[+el.getAttribute('data-sc')].scale = el.value; });
@@ -1467,7 +1484,7 @@
         });
         return N;
       }
-      qs('#n-race', host).addEventListener('click', function () { collect(); N.races.push({ id: 'r' + Date.now().toString(36), name: 'нова раса', near: [] }); draw(N); });
+      qs('#n-race', host).addEventListener('click', function () { collect(); N.races.push({ id: 'r' + Date.now().toString(36), group: 'ua', name: 'нова раса', near: [] }); draw(N); });
       qs('#n-src', host).addEventListener('click', function () { collect(); N.sources.push({ name: 'нове джерело', enabled: false, scale: 'alp', ranges: {} }); draw(N); });
       qsa('[data-rdel]', host).forEach(function (b) { b.addEventListener('click', function () { collect(); N.races.splice(+b.getAttribute('data-rdel'), 1); draw(N); }); });
       qsa('[data-sdel]', host).forEach(function (b) { b.addEventListener('click', function () { collect(); N.sources.splice(+b.getAttribute('data-sdel'), 1); draw(N); }); });
