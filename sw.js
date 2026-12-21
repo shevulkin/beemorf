@@ -8,7 +8,7 @@
  *
  * Змінили список SHELL чи логіку - піднімайте VERSION.
  */
-const VERSION = 'beemorf-v4';
+const VERSION = 'beemorf-v5';
 const SHELL = ['./', 'manifest.webmanifest', 'assets/css/app.css', 'assets/js/wing.js', 'assets/js/api.js', 'assets/js/editor.js',
   'assets/js/xlsx.js', 'assets/js/app.js', 'assets/data/forms.json', 'assets/icons/icon-192.png',
   'assets/demo/AT-0001-031-003678-R.png', 'assets/demo/landmarks.png'];
@@ -42,9 +42,11 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
-  // Статика: одразу з кешу, у фоні оновлюємо. Адреси css/js мають ?v=час зміни.
-  e.respondWith(caches.open(VERSION).then((cache) => cache.match(req, { ignoreSearch: true }).then((hit) => {
-    const net = fetch(req).then((res) => { if (res.ok) cache.put(req, res.clone()); return res; }).catch(() => hit);
-    return hit || net;
+  // Статика. Адреси css/js мають ?v=час зміни, тож точний збіг адреси = актуальна версія:
+  // беремо з кешу лише точний збіг, інакше мережа; стару версію (без урахування ?v) лише без мережі.
+  e.respondWith(caches.open(VERSION).then((cache) => cache.match(req).then((hit) => {
+    if (hit) return hit;
+    return fetch(req).then((res) => { if (res.ok) cache.put(req, res.clone()); return res; })
+      .catch(() => cache.match(req, { ignoreSearch: true }));
   })));
 });

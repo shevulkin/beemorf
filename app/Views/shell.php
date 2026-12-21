@@ -18,7 +18,7 @@
 <link rel="apple-touch-icon" href="<?= e(base_url('assets/icons/apple-touch-icon.png')) ?>">
 <link rel="stylesheet" href="<?= e(asset_v('css/app.css')) ?>">
 </head>
-<body data-base="<?= e(rtrim(base_url(''), '/') . '/') ?>">
+<body data-base="<?= e(rtrim(base_url(''), '/') . '/') ?>" data-model="<?= e(asset_v('data/wing_model.json')) ?>">
 <header class="top">
   <a class="brand" href="#/"><img src="<?= e(base_url('assets/icons/icon-192.png')) ?>" alt="" width="28" height="28">BeeMorf</a>
   <nav id="nav"></nav>
