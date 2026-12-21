@@ -75,6 +75,7 @@
     [/^\/quick$/, quick],
     [/^\/login$/, login],
     [/^\/help$/, help],
+    [/^\/criteria$/, criteria],
     [/^\/cabinet$/, needUser(cabinet)],
     [/^\/apiary\/(\d+)$/, needUser(apiary)],
     [/^\/colony\/(\d+)$/, needUser(colony)],
@@ -501,9 +502,9 @@
       '<p class="small"><b>' + (hits.length ? 'У межі норм потрапляє: ' + hits.map(function (rc) { return esc(rc.name); }).join(', ') : (intl ? 'Жоден підвид не підходить за цими нормами.' : 'Жодна українська раса не підходить за цими нормами.')) + '</b></p>' +
       '<p class="small muted">✓ кубітальний індекс і дискоїдальне зміщення в межах норми; ≈ індекс у межах, зміщення ні; ✗ індекс поза межами; – норми в джерелі немає. ' +
       (intl ? 'Межі Ruttner 1988 - середнє ± одне стандартне відхилення окремих бджіл, тому діапазони підвидів перекриваються: один кубітальний індекс підвид не визначає. ' +
-        'Головне визначення - стовпчик «За формою крила» (19 точок, еталон Nawrocka et al. 2018). Значення взято з методики BeeMorf 09, додаток Е; норми можна змінити в адмінці.'
+        'Головне визначення - стовпчик «За формою крила» (19 точок, еталон Nawrocka et al. 2018). Значення взято з методики BeeMorf 09, додаток Е. <a href="#/criteria">Усі параметри і джерела</a>.'
         : 'Норми зведено в методиці BeeMorf 09 (таблиця 2.4); джерела помітно розходяться, особливо наказ № 234/2015 щодо КІ. ' +
-        'Це підказка лише на рівні раси, а не висновок: за крилом не виміряти хоботок, тергіти й воскове дзеркальце, які наказ № 234/2015 теж вимагає, тому потрібні не менше 20 бджіл і ці ознаки, а за потреби ДНК. Інші породи можливі.') + '</p></div>';
+        'Це підказка лише на рівні раси, а не висновок: за крилом не виміряти хоботок, тергіти й воскове дзеркальце, які наказ № 234/2015 теж вимагає, тому потрібні не менше 20 бджіл і ці ознаки, а за потреби ДНК. Інші породи можливі. <a href="#/criteria">Усі параметри і джерела</a>.') + '</p></div>';
   }
   /* Розгорнутий рядок: малюнок з точками й відрізками, довжини a і b, координати 19 точок (y від низу, як у CSV/TPS). */
   function detailRow(it) {
@@ -1461,6 +1462,7 @@
         N.sources.map(function (sr, k) {
           return '<fieldset><legend>Джерело норм</legend><div class="form cols">' +
             '<div class="field"><label>Назва</label><input data-sn="' + k + '" value="' + esc(sr.name) + '"></div>' +
+            '<div class="field"><label>Джерело (посилання)</label><input data-sci="' + k + '" value="' + esc(sr.cite || '') + '"></div>' +
             '<div class="field"><label>Шкала КІ</label><select data-sc="' + k + '"><option value="alp"' + (sr.scale !== 'goe' ? ' selected' : '') + '>за Алпатовим, %</option><option value="goe"' + (sr.scale === 'goe' ? ' selected' : '') + '>за Гетце, a/b</option></select></div></div>' +
             '<label class="check"><input type="checkbox" data-se="' + k + '"' + (sr.enabled ? ' checked' : '') + '> Показувати в підказці</label>' +
             '<div class="tbl-wrap"><table class="tbl nrm"><thead><tr><th>Раса</th>' + NF.map(function (f) { return '<th>' + f[1] + '</th>'; }).join('') + '</tr></thead><tbody>' +
@@ -1475,6 +1477,7 @@
         qsa('[data-rg]', host).forEach(function (el) { N.races[+el.getAttribute('data-rg')].group = el.value; });
         qsa('[data-rs]', host).forEach(function (el) { N.races[+el.getAttribute('data-rs')].near = el.value.split(/[,;\s]+/).map(function (x) { return x.replace(/^a\.?\s*m\.?\s*/i, '').trim().toLowerCase(); }).filter(Boolean); });
         qsa('[data-sn]', host).forEach(function (el) { N.sources[+el.getAttribute('data-sn')].name = el.value; });
+        qsa('[data-sci]', host).forEach(function (el) { N.sources[+el.getAttribute('data-sci')].cite = el.value; });
         qsa('[data-sc]', host).forEach(function (el) { N.sources[+el.getAttribute('data-sc')].scale = el.value; });
         qsa('[data-se]', host).forEach(function (el) { N.sources[+el.getAttribute('data-se')].enabled = el.checked; });
         qsa('[data-f]', host).forEach(function (el) {
@@ -1723,8 +1726,48 @@
   }
 
   // ───────────────────────────────────────────── довідка ───
+  /* Сторінка «Параметри і джерела»: усе, за чим сайт визначає лінію, підвид і расу, з посиланнями.
+     Норми КІ/ДЗ беруться з налаштувань (те саме, що бачить підказка), тому сторінка завжди актуальна. */
+  function criteria() {
+    var N = normsOf();
+    var link = function (t) { return esc(t).replace(/(https?:\/\/[^\s;,]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>'); };
+    var ref = function (t, url) { return '<li>' + esc(t) + (url ? ' <a href="' + url + '" target="_blank" rel="noopener">' + esc(url.replace(/^https:\/\/(doi\.org\/)?/, url.indexOf('doi.org') > 0 ? 'DOI ' : '')) + '</a>' : '') + '</li>'; };
+    var grp = function (g) {
+      var races = N.races.filter(function (r) { return (r.group || 'ua') === g; });
+      return N.sources.filter(function (sr) { return races.some(function (r) { return sr.ranges && sr.ranges[r.id]; }); }).map(function (sr) {
+        return '<h3>' + esc(sr.name) + (sr.enabled ? '' : ' <span class="muted">(вимкнено)</span>') + '</h3>' +
+          '<p class="small">' + (sr.cite ? link(sr.cite) : '<span class="muted">Джерело не вказано.</span>') + '</p>' +
+          '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>' + (g === 'intl' ? 'Підвид' : 'Раса') + '</th><th>Норма (КІ ' + (sr.scale === 'goe' ? 'за Гетце a/b' : 'за Алпатовим, %') + ', ДЗ)</th></tr></thead><tbody>' +
+          races.filter(function (r) { return sr.ranges[r.id]; }).map(function (r) { return '<tr><th>' + esc(r.name) + '</th><td>' + esc(normTxt(sr.ranges[r.id], sr.scale)) + '</td></tr>'; }).join('') +
+          '</tbody></table></div>';
+      }).join('');
+    };
+    set('<h1>Параметри і джерела</h1>' +
+      '<p class="lead">Усе, за чим BeeMorf визначає лінію, підвид і расу бджоли, та звідки взято кожне значення.</p>' +
+      '<div class="card"><h2>1. Форма крила: лінія і підвид (головне визначення)</h2>' +
+      '<ul><li><b>Ознаки:</b> 19 точок на передньому крилі в порядку IdentiFly; координати вирівнюються прокрустовим методом (форма без розміру й повороту).</li>' +
+      '<li><b>Класифікація:</b> лінійний дискримінантний аналіз, ймовірність за відстанню Махаланобіса з урахуванням похибки розстановки точок.</li>' +
+      '<li><b>Еталон:</b> 1832 крила зі 187 сімей; 4 еволюційні лінії (A, C, M, O) і 25 підвидів.</li>' +
+      '<li><b>Точки</b> ставляться автоматично; крило відхиляється, якщо форма не схожа на крило медоносної бджоли.</li></ul>' +
+      '<p class="small"><b>Джерела:</b></p><ul class="small">' +
+      ref('Nawrocka A. et al. Computer software for identification of honey bee subspecies and evolutionary lineages. Apidologie, 2018, 49(2): 172–184.', 'https://doi.org/10.1007/s13592-017-0538-y') +
+      ref('Еталонні дані Nawrocka et al. 2018 (Zenodo, CC BY 4.0).', 'https://doi.org/10.5281/zenodo.7567336') +
+      ref('Oleksa A. et al. Honey bee (Apis mellifera) wing images: a tool for identification and conservation. GigaScience, 2023, 12: giad019 (формат координат, демо-крило).', 'https://doi.org/10.1093/gigascience/giad019') +
+      ref('Методика BeeMorf 09, 8.1 (форма крила за 19 точками).', '') + '</ul></div>' +
+      '<div class="card"><h2>2. Класичні ознаки крила</h2><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Ознака</th><th>Як рахується</th><th>Джерело</th></tr></thead><tbody>' +
+      '<tr><th>Кубітальний індекс за Гетце</th><td>a / b: a - відрізок між точками 2 і 4, b - між точками 1 і 2; поруч 90 % межі з урахуванням похибки точок</td><td>Ruttner, Tassencourt, Louveaux 1978 (<a href="https://doi.org/10.1051/apido:19780408" target="_blank" rel="noopener">DOI</a>); Tofilski, <a href="https://honeybee.drawwing.org/book/cubital-index" target="_blank" rel="noopener">Cubital index</a></td></tr>' +
+      '<tr><th>Кубітальний індекс за Алпатовим</th><td>100 · b / a, %</td><td>наказ № 234/2015; монографія 2021; методика 09, 8.2</td></tr>' +
+      '<tr><th>Дискоїдальне зміщення</th><td>знак зміщення дискоїдальної клітинки відносно лінії через точки радіальної клітинки: +, 0 або −; для проби - частка позитивних і негативних</td><td>наказ № 234/2015; методика 09, 8.3</td></tr>' +
+      '<tr><th>Гантельний індекс</th><td>(1–4) / (3–6), <span class="muted">формула попередня, у висновках не використовується</span></td><td>методика 09, 8.3; норма &gt; 0,923 - Herdebuchreglement apisuisse 2013 (<a href="https://apis-mellifera-mellifera.de/downloads/herdebuchreglement_2013d1.pdf" target="_blank" rel="noopener">PDF</a>)</td></tr>' +
+      '</tbody></table></div></div>' +
+      '<div class="card"><h2>3. Норми міжнародних підвидів</h2><p class="small muted">Довідково: за кубітальним індексом підвиди сильно перекриваються, тому головне - форма крила (розділ 1). Значення з методики BeeMorf 09, додаток Е.</p>' + grp('intl') + '</div>' +
+      '<div class="card"><h2>4. Норми українських рас</h2><p class="small muted">Методика BeeMorf 09, таблиця 2.4. Звʼязок рас з підвидами: ' +
+        N.races.filter(function (r) { return (r.group || 'ua') === 'ua'; }).map(function (r) { return esc(r.name) + ' ~ ' + (r.near || []).map(sspName).join(', '); }).join('; ') +
+        ' (методика 09, 1.5.2). Повна оцінка за наказом № 234/2015 вимагає ще хоботка, тергітів і воскового дзеркальця, які за фото крила не виміряти.</p>' + grp('ua') + '</div>' +
+      '<p class="small muted">Норми редагує адміністратор у розділі «Адміністрування → Норми рас»; ця сторінка завжди показує чинні значення.</p>');
+  }
   function help() {
-    set('<h1>Довідка</h1>' +
+    set('<h1>Довідка</h1><p><a class="btn" href="#/criteria">Параметри визначення раси і джерела</a></p>' +
       '<h2>Фото крила</h2><ul><li>Праве переднє крило робочої бджоли, розправлене між предметними стеклами, без складок і бульбашок.</li>' +
       '<li>Сканер 2400 dpi (94,488 пікс/мм) або 1200 dpi (47,244 пікс/мм), чи камера мікроскопа з фото лінійки при тому самому збільшенні.</li>' +
       '<li>Орієнтація як у IdentiFly: основа крила праворуч, передній край угору. Бік крила записують під час препарування: на фото праве й ліве не розрізнити.</li></ul>' +

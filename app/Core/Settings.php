@@ -42,36 +42,36 @@ class Settings
             ['id' => 'carnica',    'group' => 'intl', 'name' => 'A. m. carnica',    'near' => ['carnica']],
             ['id' => 'macedonica', 'group' => 'intl', 'name' => 'A. m. macedonica', 'near' => ['macedonica']],
             ['id' => 'ligustica',  'group' => 'intl', 'name' => 'A. m. ligustica',  'near' => ['ligustica']],
-            ['id' => 'caucasica',  'group' => 'intl', 'name' => 'A. m. caucasica',  'near' => ['caucasica']],
+            ['id' => 'caucasica',  'group' => 'intl', 'name' => 'A. m. caucasica',  'near' => ['caucasia']],
             ['id' => 'mellifera',  'group' => 'intl', 'name' => 'A. m. mellifera',  'near' => ['mellifera']],
         ],
         'sources' => [
-            ['name' => 'наказ № 234/2015', 'enabled' => true, 'scale' => 'alp', 'ranges' => [
+            ['name' => 'наказ № 234/2015', 'cite' => 'Технологічні вимоги до проведення селекційно-племінної роботи в галузі бджільництва: наказ Мінагрополітики України від 19.06.2015 № 234. https://zakon.rada.gov.ua/laws/show/z0810-15', 'enabled' => true, 'scale' => 'alp', 'ranges' => [
                 'steppe' => ['ci_min' => 55, 'ci_max' => 60, 'pos_min' => 80],
                 'carp'   => ['ci_min' => 45, 'ci_max' => 50, 'pos_min' => 80],
                 'polis'  => ['ci_min' => 60, 'ci_max' => 65, 'neg_min' => 100]]],
-            ['name' => 'монографія 2021', 'enabled' => true, 'scale' => 'alp', 'ranges' => [
+            ['name' => 'монографія 2021', 'cite' => 'Бджільництво України: монографія / ННЦ «Ін-т бджільництва ім. П. І. Прокоповича»; за ред. В. О. Постоєнка. Київ: Ліра-К, 2021. С. 8, 82–98, 155–171.', 'enabled' => true, 'scale' => 'alp', 'ranges' => [
                 'steppe' => ['ci_min' => 40, 'ci_max' => 45, 'pos_min' => 80, 'neg_max' => 10],
                 'carp'   => ['ci_min' => 37, 'ci_max' => 43, 'pos_min' => 80, 'neg_max' => 5],
                 'polis'  => ['ci_min' => 54, 'ci_max' => 67, 'pos_max' => 0, 'neg_min' => 100]]],
-            ['name' => 'чинна методика', 'enabled' => true, 'scale' => 'goe', 'ranges' => [
+            ['name' => 'чинна методика', 'cite' => 'Поліщук В. П., Головецький І. І., Метлицька О. І., Скрипник В. В. Методичні рекомендації з оцінювання чистопородності бджіл та створення внутрішньопородного типу. Київ, 2009. С. 4–6.', 'enabled' => true, 'scale' => 'goe', 'ranges' => [
                 'steppe' => ['ci_min' => 2.2, 'ci_max' => 2.5, 'pos_min' => 70, 'pos_max' => 90],
                 'carp'   => ['ci_min' => 2.4, 'ci_max' => 2.6, 'pos_min' => 80],
                 'polis'  => ['ci_min' => 1.4, 'ci_max' => 1.9, 'neg_min' => 85]]],
             // Ruttner 1988 [2] через Tofilski [67]: середнє ± SD КІ за Гетце для робочих бджіл (09, табл. Е.1); межі = середнє ± 1 SD.
-            ['name' => 'Ruttner 1988, середнє ± SD (09, табл. Е.1)', 'enabled' => true, 'scale' => 'goe', 'ranges' => [
+            ['name' => 'Ruttner 1988, середнє ± SD (09, табл. Е.1)', 'cite' => 'Ruttner F. Biogeography and taxonomy of honeybees. Springer, 1988. https://doi.org/10.1007/978-3-642-72649-1; значення за Tofilski A. Cubital index, https://honeybee.drawwing.org/book/cubital-index', 'enabled' => true, 'scale' => 'goe', 'ranges' => [
                 'carnica'    => ['ci_min' => 2.17, 'ci_max' => 3.01],
                 'macedonica' => ['ci_min' => 2.18, 'ci_max' => 3.00],
                 'ligustica'  => ['ci_min' => 2.14, 'ci_max' => 2.96],
                 'caucasica'  => ['ci_min' => 1.85, 'ci_max' => 2.47],
                 'mellifera'  => ['ci_min' => 1.56, 'ci_max' => 2.12]]],
             // Племінні стандарти карніки (09, табл. Е.2): Deutscher Imkerbund 2021 [40]: середнє > 2,5; Словенія 2005 [49]: 2,4–3,0.
-            ['name' => 'Стандарт карніки, Deutscher Imkerbund 2021 (09, Е.2)', 'enabled' => true, 'scale' => 'goe', 'ranges' => [
+            ['name' => 'Стандарт карніки, Deutscher Imkerbund 2021 (09, Е.2)', 'cite' => 'Richtlinien für das Zuchtwesen des Deutschen Imkerbundes e. V., Stand 17.06.2021. https://deutscherimkerbund.de/wp-content/uploads/2024/11/zuchtrichtlinien-stand-juni-2021.pdf', 'enabled' => true, 'scale' => 'goe', 'ranges' => [
                 'carnica' => ['ci_min' => 2.5]]],
-            ['name' => 'Стандарт карніки, Словенія 2005 (09, Е.2)', 'enabled' => true, 'scale' => 'goe', 'ranges' => [
+            ['name' => 'Стандарт карніки, Словенія 2005 (09, Е.2)', 'cite' => 'Rejski program za kranjsko čebelo (Apis mellifera carnica). Čebelarska zveza Slovenije, Kmetijski inštitut Slovenije, 2005. https://czs.si/wp-content/uploads/2025/11/REJSKI20PROGRAM.pdf', 'enabled' => true, 'scale' => 'goe', 'ranges' => [
                 'carnica' => ['ci_min' => 2.4, 'ci_max' => 3.0]]],
             // Сіра гірська кавказька за методичними рекомендаціями 2014 [4] (09, табл. Е.4): КІ 1,8–2,0; ДЗ позитивне у 3–5 %.
-            ['name' => 'Методичні рекомендації 2014, кавказька (09, Е.4)', 'enabled' => true, 'scale' => 'goe', 'ranges' => [
+            ['name' => 'Методичні рекомендації 2014, кавказька (09, Е.4)', 'cite' => 'Метлицька О. І., Поліщук В. П., Головецький І. І., Палькіна М. Д. Методичні рекомендації з морфо-генетичної ідентифікації українських бджіл. Полтава, 2014. 30 с.', 'enabled' => true, 'scale' => 'goe', 'ranges' => [
                 'caucasica' => ['ci_min' => 1.8, 'ci_max' => 2.0, 'pos_min' => 3, 'pos_max' => 5]]],
         ],
     ];
@@ -119,7 +119,7 @@ class Settings
                     throw new InvalidArgumentException('«' . $name . '»: нижня межа КІ більша за верхню.');
                 if ($o) $ranges[$id] = $o;
             }
-            $sources[] = ['name' => mb_substr($name, 0, 120), 'enabled' => !empty($s['enabled']), 'scale' => $scale, 'ranges' => $ranges];
+            $sources[] = ['name' => mb_substr($name, 0, 120), 'cite' => mb_substr(trim((string)($s['cite'] ?? '')), 0, 600), 'enabled' => !empty($s['enabled']), 'scale' => $scale, 'ranges' => $ranges];
         }
         return ['races' => $races, 'sources' => $sources];
     }
