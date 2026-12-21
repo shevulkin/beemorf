@@ -26,5 +26,12 @@ $hits"
 # 3. config.local.php обовʼязково в .gitignore
 git check-ignore -q config.local.php || say "config.local.php не в .gitignore"
 
+# 4. .cpanel.yml: команда з «: » без лапок навколо всього рядка YAML читає як словник, і cPanel не розгортає сайт.
+if [ -f .cpanel.yml ]; then
+  bad=$(grep -n -E '^[[:space:]]*-[[:space:]]+[^"'"'"'#].*:[[:space:]]' .cpanel.yml)
+  [ -n "$bad" ] && say ".cpanel.yml: двокрапка з пробілом у команді (YAML зламається, деплой не піде):
+$bad"
+fi
+
 [ $fail -eq 0 ] && echo "Секретів у git не знайдено." 
 exit $fail

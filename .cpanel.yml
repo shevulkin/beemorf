@@ -5,6 +5,10 @@
 #
 # rsync, а не cp -R *: зірочка не бачить .htaccess. --delete немає навмисно: на сервері лежать
 # мініатюри крил (storage/wings; оригінали фото сайт не зберігає), сесії й config.local.php, яких у git немає.
+#
+# УВАГА: у командах нижче не можна писати двокрапку з пробілом (": ") поза лапками всього рядка:
+# YAML читає це як «ключ: значення», завдання ламається, і cPanel нічого не розгортає.
+# Перевірка перед пушем: bin/check-secrets.sh також розбирає цей файл.
 deployment:
   tasks:
     - export DEPLOYPATH=$HOME/public_html/beemorf
@@ -14,6 +18,6 @@ deployment:
     - /bin/mkdir -p $DEPLOYPATH/storage/wings $DEPLOYPATH/storage/sessions $DEPLOYPATH/storage/logs
     - /bin/chmod 755 $DEPLOYPATH/storage $DEPLOYPATH/storage/wings $DEPLOYPATH/storage/sessions $DEPLOYPATH/storage/logs
     # Таблиці бази доводяться до поточної версії при кожному розгортанні (міграції лише додають, нічого не стирають).
-    - /bin/sh -c "test -f $DEPLOYPATH/config.local.php && cd $DEPLOYPATH && php bin/cli.php migrate || echo 'Немає config.local.php: створіть його за зразком і виконайте php bin/cli.php migrate'"
-    # Ілюстрації сайту в WebP: нові PNG/JPG в assets конвертуються автоматично (як у Медоїжці).
+    - /bin/sh -c "if test -f $DEPLOYPATH/config.local.php; then cd $DEPLOYPATH && php bin/cli.php migrate; else echo 'Немає config.local.php. Створіть його за зразком і виконайте php bin/cli.php migrate'; fi"
+    # Ілюстрації сайту в WebP - нові PNG/JPG в assets конвертуються автоматично (як у Медоїжці).
     - /bin/sh -c "cd $DEPLOYPATH && php bin/cli.php images || true"
