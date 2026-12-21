@@ -146,6 +146,11 @@ table.tbl { border-collapse: collapse; width: 100%; font-size: .9rem; }
 .drop summary { cursor: pointer; color: var(--accent-ink); }
 .q-thumb { width: 132px; height: 44px; border-radius: 8px; flex: 0 0 auto; background: #1d1d1f; }
 @media (max-width: 420px) { .q-thumb { width: 96px; height: 32px; } }
+.pbar { display: grid; grid-template-columns: minmax(7rem, 15rem) 1fr 4.2rem; gap: .6rem; align-items: center; font-size: .9rem; margin: .3rem 0; }
+.pbar i { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; }
+.pbar b { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
+.pbar em { font-style: normal; text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+@media (max-width: 520px) { .pbar { grid-template-columns: 1fr 3.8rem; } .pbar i { grid-column: 1 / -1; grid-row: 2; } }
 .progress { height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; margin-top: .5rem; }
 .progress i { display: block; height: 100%; background: var(--accent); width: 0; transition: width .2s; }
 

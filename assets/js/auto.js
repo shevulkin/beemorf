@@ -1,0 +1,391 @@
+/* BeeMorf — автоматична розстановка 19 точок на передньому крилі медоносної бджоли
+ * (схема Nawrocka et al. 2018 / IdentiFly), індекси та визначення лінії/підвиду.
+ * Чистий JavaScript, без бібліотек, без eval, усе в браузері.
+ *
+ * API (window.BMAuto):
+ *   BMAuto.ready()            -> Promise (завантажує assets/data/wing_model.json)
+ *   BMAuto.detect(imageData)  -> Promise<{landmarks:[[x,y]x19] (пікселі оригіналу, y згори),
+ *                                         reliable:bool, info:{...}}>
+ *   BMAuto.indices(landmarks) -> {ci, ci_a, ci_b, hantel}
+ *   BMAuto.classify(landmarks | [landmarks,...]) -> {lineage:[{name,p}], subspecies:[{name,p}]}
+ *       (кілька крил однієї сім'ї -> класифікація за середньою формою, як в IdentiFly)
+ *   BMAuto.analyze(imageData) -> Promise<{...detect, indices, classification}>
+ */
+(function (global) {
+  'use strict';
+  var MODEL = null, loading = null;
+  var CANW = 900;
+
+  function modelUrl() {
+    if (global.BMAuto && global.BMAuto.modelUrl) return global.BMAuto.modelUrl;
+    var base = (global.BMApi && global.BMApi.base) || '';
+    return base + 'assets/data/wing_model.json';
+  }
+  function ready() {
+    if (MODEL) return Promise.resolve(MODEL);
+    if (global.BMAuto && global.BMAuto.modelData) { MODEL = prepModel(global.BMAuto.modelData); return Promise.resolve(MODEL); }
+    if (!loading) {
+      loading = fetch(modelUrl(), { credentials: 'same-origin' })
+        .then(function (r) { if (!r.ok) throw new Error('wing_model.json: HTTP ' + r.status); return r.json(); })
+        .then(function (j) { MODEL = prepModel(j); return MODEL; });
+    }
+    return loading;
+  }
+  function prepModel(j) {
+    j.tplF = j.tpl.map(function (t) { var a = new Float32Array(t.length * t.length), n = t.length, k = 0;
+      for (var y = 0; y < n; y++) for (var x = 0; x < n; x++) a[k++] = t[y][x]; return a; });
+    j.tplN = j.tpl[0].length;
+    return j;
+  }
+
+  /* ---------- зображення ---------- */
+  function Img(w, h, data) { this.w = w; this.h = h; this.d = data || new Float32Array(w * h); }
+  function toGray(id) {
+    var w = id.width, h = id.height, s = id.data, g = new Img(w, h);
+    for (var i = 0, j = 0; i < w * h; i++, j += 4) g.d[i] = 0.299 * s[j] + 0.587 * s[j + 1] + 0.114 * s[j + 2];
+    return g;
+  }
+  function round8(img) { var d = img.d; for (var i = 0; i < d.length; i++) { var v = Math.round(d[i]); d[i] = v < 0 ? 0 : v > 255 ? 255 : v; } return img; }
+  function resize(src, f) {
+    var w = Math.max(1, Math.round(src.w * f)), h = Math.max(1, Math.round(src.h * f)), o = new Img(w, h), sd = src.d;
+    if (f < 1) { // усереднення по площі
+      var inv = 1 / f;
+      for (var y = 0; y < h; y++) {
+        var y0 = y * inv, y1 = Math.min(src.h, (y + 1) * inv);
+        for (var x = 0; x < w; x++) {
+          var x0 = x * inv, x1 = Math.min(src.w, (x + 1) * inv), s = 0, a = 0;
+          for (var yy = Math.floor(y0); yy < Math.ceil(y1); yy++) {
+            var wy = Math.min(yy + 1, y1) - Math.max(yy, y0); if (wy <= 0) continue;
+            for (var xx = Math.floor(x0); xx < Math.ceil(x1); xx++) {
+              var wx = Math.min(xx + 1, x1) - Math.max(xx, x0); if (wx <= 0) continue;
+              s += sd[yy * src.w + xx] * wx * wy; a += wx * wy;
+            }
+          }
+          o.d[y * w + x] = s / a;
+        }
+      }
+    } else {
+      for (var y2 = 0; y2 < h; y2++) for (var x2 = 0; x2 < w; x2++) o.d[y2 * w + x2] = bilin(src, (x2 + 0.5) / f - 0.5, (y2 + 0.5) / f - 0.5);
+    }
+    return round8(o);
+  }
+  function bilin(im, x, y) {
+    if (x < 0) x = 0; if (y < 0) y = 0; if (x > im.w - 1) x = im.w - 1; if (y > im.h - 1) y = im.h - 1;
+    var x0 = Math.floor(x), y0 = Math.floor(y), x1 = Math.min(x0 + 1, im.w - 1), y1 = Math.min(y0 + 1, im.h - 1), fx = x - x0, fy = y - y0, d = im.d, w = im.w;
+    return (d[y0 * w + x0] * (1 - fx) + d[y0 * w + x1] * fx) * (1 - fy) + (d[y1 * w + x0] * (1 - fx) + d[y1 * w + x1] * fx) * fy;
+  }
+  function flipX(im) { var o = new Img(im.w, im.h); for (var y = 0; y < im.h; y++) for (var x = 0; x < im.w; x++) o.d[y * im.w + x] = im.d[y * im.w + im.w - 1 - x]; return o; }
+  function warpSim(src, A, w, h) { // A: [a,b,c; d,e,f] відображає src->dst; беремо обернене
+    var det = A[0] * A[4] - A[1] * A[3], i0 = A[4] / det, i1 = -A[1] / det, i3 = -A[3] / det, i4 = A[0] / det;
+    var i2 = -(i0 * A[2] + i1 * A[5]), i5 = -(i3 * A[2] + i4 * A[5]), o = new Img(w, h);
+    for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) o.d[y * w + x] = bilin(src, i0 * x + i1 * y + i2, i3 * x + i4 * y + i5);
+    return { img: round8(o), inv: [i0, i1, i2, i3, i4, i5] };
+  }
+  function refl(i, n) { if (n === 1) return 0; while (i < 0 || i >= n) { if (i < 0) i = -i; if (i >= n) i = 2 * n - 2 - i; } return i; }
+  function gaussK(sigma, r) { var k = new Float32Array(2 * r + 1), s = 0; for (var i = -r; i <= r; i++) { k[i + r] = Math.exp(-i * i / (2 * sigma * sigma)); s += k[i + r]; } for (i = 0; i < k.length; i++) k[i] /= s; return k; }
+  function blur(im, sigma, r) {
+    var k = gaussK(sigma, r), w = im.w, h = im.h, t = new Float32Array(w * h), o = new Img(w, h), x, y, i, s;
+    for (y = 0; y < h; y++) for (x = 0; x < w; x++) { s = 0; for (i = -r; i <= r; i++) s += im.d[y * w + refl(x + i, w)] * k[i + r]; t[y * w + x] = s; }
+    for (y = 0; y < h; y++) for (x = 0; x < w; x++) { s = 0; for (i = -r; i <= r; i++) s += t[refl(y + i, h) * w + x] * k[i + r]; o.d[y * w + x] = s; }
+    return o;
+  }
+
+  /* ---------- кандидати: перетини і кінці жилок ---------- */
+  function otsu(d) {
+    var hist = new Float64Array(256), n = d.length, i;
+    for (i = 0; i < n; i++) hist[d[i]]++;
+    var sum = 0; for (i = 0; i < 256; i++) sum += i * hist[i];
+    var sB = 0, wB = 0, best = -1, th = 0;
+    for (i = 0; i < 256; i++) { wB += hist[i]; if (!wB) continue; var wF = n - wB; if (!wF) break; sB += i * hist[i];
+      var mB = sB / wB, mF = (sum - sB) / wF, v = wB * wF * (mB - mF) * (mB - mF); if (v > best) { best = v; th = i; } }
+    return th;
+  }
+  function morph(b, w, h, dil) {
+    var o = new Uint8Array(w * h);
+    for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) {
+      var v = dil ? 0 : 1;
+      for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
+        var xx = x + dx, yy = y + dy, p;
+        if (xx < 0 || yy < 0 || xx >= w || yy >= h) p = dil ? 0 : 1; else p = b[yy * w + xx];
+        if (dil) { if (p) v = 1; } else { if (!p) v = 0; }
+      }
+      o[y * w + x] = v;
+    }
+    return o;
+  }
+  function thin(b, w, h) { // Zhang–Suen
+    var img = new Uint8Array(b), changed = true, del = [];
+    function P(x, y) { return (x < 0 || y < 0 || x >= w || y >= h) ? 0 : img[y * w + x]; }
+    while (changed) {
+      changed = false;
+      for (var it = 0; it < 2; it++) {
+        del.length = 0;
+        for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) {
+          if (!img[y * w + x]) continue;
+          var p2 = P(x, y - 1), p3 = P(x + 1, y - 1), p4 = P(x + 1, y), p5 = P(x + 1, y + 1), p6 = P(x, y + 1), p7 = P(x - 1, y + 1), p8 = P(x - 1, y), p9 = P(x - 1, y - 1);
+          var B = p2 + p3 + p4 + p5 + p6 + p7 + p8 + p9; if (B < 2 || B > 6) continue;
+          var A = (!p2 && p3) + (!p3 && p4) + (!p4 && p5) + (!p5 && p6) + (!p6 && p7) + (!p7 && p8) + (!p8 && p9) + (!p9 && p2);
+          if (A !== 1) continue;
+          if (it === 0) { if (p2 * p4 * p6 || p4 * p6 * p8) continue; } else { if (p2 * p4 * p8 || p2 * p6 * p8) continue; }
+          del.push(y * w + x);
+        }
+        for (var i = 0; i < del.length; i++) img[del[i]] = 0;
+        if (del.length) changed = true;
+      }
+    }
+    return img;
+  }
+  function components(b, w, h) {
+    var lab = new Int32Array(w * h), n = 0, area = [0], stack = [];
+    for (var i = 0; i < w * h; i++) {
+      if (!b[i] || lab[i]) continue; n++; area.push(0); lab[i] = n; stack.push(i);
+      while (stack.length) { var p = stack.pop(), x = p % w, y = (p - x) / w; area[n]++;
+        for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) { var xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue; var q = yy * w + xx; if (b[q] && !lab[q]) { lab[q] = n; stack.push(q); } } }
+    }
+    return { n: n + 1, lab: lab, area: area };
+  }
+  function candidates(g) {
+    var w = g.w, h = g.h, bg = round8(blur(g, 15, 45)), d = new Img(w, h), i;
+    for (i = 0; i < w * h; i++) { var v = bg.d[i] - g.d[i]; d.d[i] = v < 0 ? 0 : v; }
+    d = round8(blur(d, 0.8, 1));
+    var th = otsu(d.d), b = new Uint8Array(w * h);
+    for (i = 0; i < w * h; i++) b[i] = d.d[i] > th ? 1 : 0;
+    b = morph(morph(b, w, h, true), w, h, false);
+    var sk0 = thin(b, w, h), cc = components(b, w, h), sl = new Int32Array(cc.n), keep = new Uint8Array(cc.n), any = false, k;
+    for (i = 0; i < w * h; i++) if (sk0[i]) sl[cc.lab[i]]++;
+    for (k = 1; k < cc.n; k++) if (cc.area[k] >= 300 && sl[k] > 0 && cc.area[k] / sl[k] < 14) { keep[k] = 1; any = true; }
+    if (!any && cc.n > 1) { var bi = 1; for (k = 2; k < cc.n; k++) if (cc.area[k] > cc.area[bi]) bi = k; keep[bi] = 1; }
+    var sk = new Uint8Array(w * h); for (i = 0; i < w * h; i++) sk[i] = sk0[i] && keep[cc.lab[i]] ? 1 : 0;
+    var J = [], E = [];
+    for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) {
+      if (!sk[y * w + x]) continue;
+      // сусіди по колу: N, NE, E, SE, S, SW, W, NW
+      var ring = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]], v = [], nb = 0;
+      for (var t = 0; t < 8; t++) { var xx = x + ring[t][0], yy = y + ring[t][1], on = (xx >= 0 && yy >= 0 && xx < w && yy < h && sk[yy * w + xx]) ? 1 : 0; v.push(on); nb += on; }
+      var tr = 0; for (t = 0; t < 8; t++) if (!v[t] && v[(t + 1) % 8]) tr++;
+      if (tr >= 3) J.push([x, y]); else if (nb === 1 || (tr === 1 && nb === 2 && (v[0] + v[2] + v[4] + v[6]) === 1 && (v[1] + v[3] + v[5] + v[7]) === 1 && adjacent(v))) E.push([x, y]);
+    }
+    return clus(J).concat(clus(E));
+  }
+  function adjacent(v) { for (var t = 0; t < 8; t++) if (v[t] && v[(t + 1) % 8]) return true; return false; }
+  function clus(P) {
+    var out = [], used = new Uint8Array(P.length);
+    for (var i = 0; i < P.length; i++) { if (used[i]) continue; var sx = 0, sy = 0, n = 0;
+      for (var j = 0; j < P.length; j++) { var dx = P[j][0] - P[i][0], dy = P[j][1] - P[i][1]; if (dx * dx + dy * dy < 25) { used[j] = 1; sx += P[j][0]; sy += P[j][1]; n++; } }
+      out.push([sx / n, sy / n]); }
+    return out;
+  }
+  function distT(C, w, h) { // фаска 3x3 як у OpenCV DIST_L2/3
+    var a = 0.955, b = 1.3693, D = new Float32Array(w * h).fill(1e9), x, y, i;
+    for (i = 0; i < C.length; i++) { x = Math.min(w - 1, Math.max(0, C[i][0] | 0)); y = Math.min(h - 1, Math.max(0, C[i][1] | 0)); D[y * w + x] = 0; }
+    for (y = 0; y < h; y++) for (x = 0; x < w; x++) { var p = y * w + x, v = D[p];
+      if (x > 0) v = Math.min(v, D[p - 1] + a); if (y > 0) { v = Math.min(v, D[p - w] + a); if (x > 0) v = Math.min(v, D[p - w - 1] + b); if (x < w - 1) v = Math.min(v, D[p - w + 1] + b); } D[p] = v; }
+    for (y = h - 1; y >= 0; y--) for (x = w - 1; x >= 0; x--) { var q = y * w + x, u = D[q];
+      if (x < w - 1) u = Math.min(u, D[q + 1] + a); if (y < h - 1) { u = Math.min(u, D[q + w] + a); if (x < w - 1) u = Math.min(u, D[q + w + 1] + b); if (x > 0) u = Math.min(u, D[q + w - 1] + b); } D[q] = u; }
+    return D;
+  }
+
+  /* ---------- підгонка шаблону ---------- */
+  function hypSearch(C, DT, w, h, base, opts) {
+    var n = C.length, best = { s: 1e18, P: null }, anch = MODEL.anchors, L = Math.max(w, h);
+    var px = new Float64Array(19), py = new Float64Array(19);
+    for (var ai = 0; ai < anch.length; ai++) for (var aj = ai + 1; aj < anch.length; aj++) {
+      var i = anch[ai], j = anch[aj], tx = base[j][0] - base[i][0], ty = base[j][1] - base[i][1], tt = tx * tx + ty * ty;
+      if (Math.sqrt(tt) <= 80) continue;
+      for (var a = 0; a < n; a++) for (var c = 0; c < n; c++) {
+        if (a === c) continue;
+        var dx = C[c][0] - C[a][0], dy = C[c][1] - C[a][1];
+        var qr = (dx * tx + dy * ty) / tt, qi = (dy * tx - dx * ty) / tt, s = Math.sqrt(qr * qr + qi * qi);
+        if (opts.anyAngle) { var sr = s * opts.canw / L; if (sr <= 0.25 || sr >= 1.3) continue; }
+        else { if (s <= opts.smin || s >= opts.smax || Math.abs(Math.atan2(qi, qr)) >= opts.maxAng) continue; }
+        var sc = 0, out = false;
+        for (var k = 0; k < 19; k++) {
+          var bx = base[k][0] - base[i][0], by = base[k][1] - base[i][1];
+          var X = qr * bx - qi * by + C[a][0], Y = qi * bx + qr * by + C[a][1];
+          if (opts.anyAngle && (X < 0 || X >= w || Y < 0 || Y >= h)) { out = true; break; }
+          var xi = X | 0, yi = Y | 0; if (xi < 0) xi = 0; if (yi < 0) yi = 0; if (xi > w - 1) xi = w - 1; if (yi > h - 1) yi = h - 1;
+          var dv = DT[yi * w + xi]; sc += dv < 12 ? dv : 12; px[k] = X; py[k] = Y;
+          if (sc >= best.s) { out = true; break; }
+        }
+        if (!out && sc < best.s) { best.s = sc; best.P = []; for (k = 0; k < 19; k++) best.P.push([px[k], py[k]]); }
+      }
+    }
+    return best;
+  }
+  function hungarian(cost, n, m) { // n<=m, повертає assign[row]=col
+    var INF = 1e18, u = new Float64Array(n + 1), v = new Float64Array(m + 1), p = new Int32Array(m + 1), way = new Int32Array(m + 1);
+    for (var i = 1; i <= n; i++) {
+      p[0] = i; var j0 = 0, minv = new Float64Array(m + 1).fill(INF), used = new Uint8Array(m + 1);
+      do { used[j0] = 1; var i0 = p[j0], delta = INF, j1 = 0;
+        for (var j = 1; j <= m; j++) if (!used[j]) { var cur = cost[i0 - 1][j - 1] - u[i0] - v[j]; if (cur < minv[j]) { minv[j] = cur; way[j] = j0; } if (minv[j] < delta) { delta = minv[j]; j1 = j; } }
+        for (j = 0; j <= m; j++) { if (used[j]) { u[p[j]] += delta; v[j] -= delta; } else minv[j] -= delta; }
+        j0 = j1; } while (p[j0] !== 0);
+      do { var jj = way[j0]; p[j0] = p[jj]; j0 = jj; } while (j0);
+    }
+    var asg = new Int32Array(n).fill(-1); for (var q = 1; q <= m; q++) if (p[q]) asg[p[q] - 1] = q - 1; return asg;
+  }
+  function assign(cur, C) { // пари (точка шаблону, кандидат) з мінімальною сумою відстаней
+    var n = cur.length, m = C.length, D = [], r, c, pairs = [];
+    for (r = 0; r < n; r++) { D.push([]); for (c = 0; c < m; c++) D[r].push(Math.hypot(cur[r][0] - C[c][0], cur[r][1] - C[c][1])); }
+    if (n <= m) { var a = hungarian(D, n, m); for (r = 0; r < n; r++) if (a[r] >= 0) pairs.push([r, a[r], D[r][a[r]]]); }
+    else { var T = []; for (c = 0; c < m; c++) { T.push([]); for (r = 0; r < n; r++) T[c].push(D[r][c]); } var b = hungarian(T, m, n); for (c = 0; c < m; c++) if (b[c] >= 0) pairs.push([b[c], c, D[b[c]][c]]); }
+    return pairs;
+  }
+  function simFit(A, B) {
+    var n = A.length, ma = [0, 0], mb = [0, 0], i;
+    for (i = 0; i < n; i++) { ma[0] += A[i][0] / n; ma[1] += A[i][1] / n; mb[0] += B[i][0] / n; mb[1] += B[i][1] / n; }
+    var s1 = 0, s2 = 0, nn = 0;
+    for (i = 0; i < n; i++) { var ax = A[i][0] - ma[0], ay = A[i][1] - ma[1], bx = B[i][0] - mb[0], by = B[i][1] - mb[1]; s1 += ax * bx + ay * by; s2 += ax * by - ay * bx; nn += ax * ax + ay * ay; }
+    var c = s1 / nn, s = s2 / nn;
+    return function (P) { return P.map(function (p) { var x = p[0] - ma[0], y = p[1] - ma[1]; return [c * x - s * y + mb[0], s * x + c * y + mb[1]]; }); };
+  }
+  function affFit(A, B) { // найменші квадрати, 3x2
+    var M = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], R = [[0, 0], [0, 0], [0, 0]], i, r, c;
+    for (i = 0; i < A.length; i++) { var v = [A[i][0], A[i][1], 1]; for (r = 0; r < 3; r++) { for (c = 0; c < 3; c++) M[r][c] += v[r] * v[c]; R[r][0] += v[r] * B[i][0]; R[r][1] += v[r] * B[i][1]; } }
+    var X = solve3(M, R);
+    return function (P) { return P.map(function (p) { return [p[0] * X[0][0] + p[1] * X[1][0] + X[2][0], p[0] * X[0][1] + p[1] * X[1][1] + X[2][1]]; }); };
+  }
+  function solve3(M, R) {
+    var a = M.map(function (row, i) { return row.concat(R[i]); }), n = 3, i, j, k;
+    for (i = 0; i < n; i++) { var piv = i; for (j = i + 1; j < n; j++) if (Math.abs(a[j][i]) > Math.abs(a[piv][i])) piv = j; var t = a[i]; a[i] = a[piv]; a[piv] = t;
+      for (j = 0; j < n; j++) if (j !== i) { var f = a[j][i] / a[i][i]; for (k = i; k < 5; k++) a[j][k] -= f * a[i][k]; } }
+    return [[a[0][3] / a[0][0], a[0][4] / a[0][0]], [a[1][3] / a[1][1], a[1][4] / a[1][1]], [a[2][3] / a[2][2], a[2][4] / a[2][2]]];
+  }
+  function prepF(g) { // фон мінус зображення (жилки світлі), легке згладжування
+    var bg = blur(g, 15, 60), o = new Img(g.w, g.h);
+    for (var i = 0; i < g.d.length; i++) o.d[i] = bg.d[i] - g.d[i];
+    return blur(o, 1.0, 4);
+  }
+  function refine(g, pts) {
+    var f = prepF(g), HP = MODEL.HP, SR = MODEL.SR, N = 2 * HP + 1, W = 2 * SR + 1, out = [], ncc = [], w = g.w, h = g.h;
+    for (var k = 0; k < 19; k++) {
+      var x = Math.round(pts[k][0]), y = Math.round(pts[k][1]), r = HP + SR, T = MODEL.tplF[k];
+      if (!(x >= r && x < w - r && y >= r && y < h - r)) { out.push(pts[k].slice()); ncc.push(0); continue; }
+      var tm = 0, i; for (i = 0; i < T.length; i++) tm += T[i]; tm /= T.length; var tn = 0; for (i = 0; i < T.length; i++) tn += (T[i] - tm) * (T[i] - tm);
+      var res = new Float64Array(W * W);
+      for (var oy = 0; oy < W; oy++) for (var ox = 0; ox < W; ox++) {
+        var x0 = x - r + ox, y0 = y - r + oy, s = 0, ss = 0, st = 0, n = N * N;
+        for (var ty = 0; ty < N; ty++) { var row = (y0 + ty) * w + x0; for (var tx = 0; tx < N; tx++) { var v = f.d[row + tx]; s += v; ss += v * v; st += v * (T[ty * N + tx] - tm); } }
+        var vv = ss - s * s / n, c = vv > 1e-9 ? st / Math.sqrt(vv * tn) : 0, ddx = ox - SR, ddy = oy - SR;
+        res[oy * W + ox] = c - 0.002 * (ddx * ddx + ddy * ddy);
+      }
+      var bi = 0; for (i = 1; i < res.length; i++) if (res[i] > res[bi]) bi = i;
+      var jy = (bi / W) | 0, jx = bi % W, sx = 0, sy = 0, A, B, Cc, dd;
+      if (jx > 0 && jx < W - 1) { A = res[bi - 1]; B = res[bi]; Cc = res[bi + 1]; dd = A - 2 * B + Cc; sx = dd < 0 ? 0.5 * (A - Cc) / dd : 0; }
+      if (jy > 0 && jy < W - 1) { A = res[bi - W]; B = res[bi]; Cc = res[bi + W]; dd = A - 2 * B + Cc; sy = dd < 0 ? 0.5 * (A - Cc) / dd : 0; }
+      out.push([x + jx - SR + sx, y + jy - SR + sy]); ncc.push(res[bi]);
+    }
+    return { pts: out, ncc: ncc };
+  }
+  function procrustesTo(S, ref) { // вирівнює S (19x2) до ref, повертає 38 чисел
+    var n = S.length, mx = 0, my = 0, i; for (i = 0; i < n; i++) { mx += S[i][0] / n; my += S[i][1] / n; }
+    var a = [], ss = 0; for (i = 0; i < n; i++) { a.push([S[i][0] - mx, S[i][1] - my]); ss += a[i][0] * a[i][0] + a[i][1] * a[i][1]; }
+    ss = Math.sqrt(ss); for (i = 0; i < n; i++) { a[i][0] /= ss; a[i][1] /= ss; }
+    // найкраще ортогональне вирівнювання (поворот або поворот+дзеркало), як SVD у Python
+    function rot(b) { var p = 0, q = 0; for (var k = 0; k < n; k++) { p += b[k][0] * ref[k][0] + b[k][1] * ref[k][1]; q += b[k][0] * ref[k][1] - b[k][1] * ref[k][0]; }
+      return { t: Math.atan2(q, p), score: Math.sqrt(p * p + q * q) }; }
+    var m = a.map(function (v) { return [v[0], -v[1]]; }), r1 = rot(a), r2 = rot(m), use = r2.score > r1.score ? m : a, r = r2.score > r1.score ? r2 : r1;
+    var c = Math.cos(r.t), s = Math.sin(r.t), out = [];
+    for (i = 0; i < n; i++) out.push(c * use[i][0] - s * use[i][1], s * use[i][0] + c * use[i][1]);
+    return out;
+  }
+  function shapeDist(pts) {
+    var sm = MODEL.shape, x = procrustesTo(pts, sm.ref), i, k;
+    for (i = 0; i < 38; i++) x[i] -= sm.mu[i];
+    var b = [], md = 0, rr = 0, proj = new Float64Array(38);
+    for (k = 0; k < sm.P.length; k++) { var bk = 0; for (i = 0; i < 38; i++) bk += sm.P[k][i] * x[i]; b.push(bk); md += bk * bk / sm.var[k]; for (i = 0; i < 38; i++) proj[i] += bk * sm.P[k][i]; }
+    for (i = 0; i < 38; i++) rr += (x[i] - proj[i]) * (x[i] - proj[i]);
+    return md / sm.P.length + rr / sm.resvar;
+  }
+  function predictCanonical(g) {
+    var w = g.w, h = g.h, C = candidates(g), base = MODEL.mean.map(function (p) { return [p[0] * w, p[1] * w]; }), cur = null;
+    if (C.length >= 5) {
+      var r = hypSearch(C, distT(C, w, h), w, h, base, { smin: 0.45, smax: 1.6, maxAng: 25 * Math.PI / 180 });
+      cur = r.P;
+    }
+    if (!cur) cur = base;
+    if (C.length >= 6) {
+      var steps = [[15, simFit], [10, simFit], [8, affFit], [6, affFit]];
+      for (var s = 0; s < steps.length; s++) {
+        var pr = assign(cur, C).filter(function (q) { return q[2] < steps[s][0]; });
+        if (pr.length < 6) break;
+        cur = steps[s][1](pr.map(function (q) { return cur[q[0]]; }), pr.map(function (q) { return C[q[1]]; }))(cur);
+      }
+      cur = cur.map(function (p) { return p.slice(); });
+      assign(cur, C).forEach(function (q) { if (q[2] < 8) cur[q[0]] = C[q[1]].slice(); });
+    }
+    var rf = refine(g, cur), n2 = rf.ncc.slice().sort(function (a, b) { return a - b; })[1], sd = shapeDist(rf.pts);
+    return { pts: rf.pts, ncc2: n2, sd: sd, reliable: n2 >= MODEL.shape.ncc_th && sd <= MODEL.shape.dth };
+  }
+
+  function detect(imageData) {
+    return ready().then(function () {
+      var t0 = Date.now(), g0 = toGray(imageData), f = 1000 / Math.max(g0.w, g0.h), g = resize(g0, f);
+      var best = null, dbg = [], base = MODEL.mean.map(function (p) { return [p[0] * CANW, p[1] * CANW]; });
+      [false, true].forEach(function (flip) {
+        var gi = flip ? flipX(g) : g, C = candidates(gi);
+        if (C.length < 6) return;
+        if (C.length > 160) { var step = C.length / 160, cc = []; for (var i = 0; i < 160; i++) cc.push(C[Math.floor(i * step)]); C = cc; }
+        var r = hypSearch(C, distT(C, gi.w, gi.h), gi.w, gi.h, base, { anyAngle: true, canw: CANW });
+        dbg.push({ flip: flip, s: r.s, nC: C.length });
+        if (r.P && (!best || r.s < best.s)) best = { s: r.s, P: r.P, flip: flip, gi: gi };
+      });
+      if (!best) return { landmarks: null, reliable: false, info: { error: 'крило не знайдено' } };
+      // перетворення знайдених точок у канонічну рамку (основа праворуч, ширина 900 + поля)
+      var tgt = base.map(function (p) { return [p[0] + 50, p[1] + 40]; }), P = best.P;
+      var n = 19, ma = [0, 0], mb = [0, 0], i2; for (i2 = 0; i2 < n; i2++) { ma[0] += P[i2][0] / n; ma[1] += P[i2][1] / n; mb[0] += tgt[i2][0] / n; mb[1] += tgt[i2][1] / n; }
+      var s1 = 0, s2 = 0, nn = 0; for (i2 = 0; i2 < n; i2++) { var ax = P[i2][0] - ma[0], ay = P[i2][1] - ma[1], bx = tgt[i2][0] - mb[0], by = tgt[i2][1] - mb[1]; s1 += ax * bx + ay * by; s2 += ax * by - ay * bx; nn += ax * ax + ay * ay; }
+      var c = s1 / nn, s = s2 / nn, A = [c, -s, mb[0] - c * ma[0] + s * ma[1], s, c, mb[1] - s * ma[0] - c * ma[1]];
+      var maxY = 0; MODEL.mean.forEach(function (p) { if (p[1] > maxY) maxY = p[1]; });
+      var wp = warpSim(best.gi, A, CANW + 100, Math.floor(maxY * CANW + 120));
+      var res = predictCanonical(wp.img), iv = wp.inv;
+      var pts = res.pts.map(function (p) {
+        var x = iv[0] * p[0] + iv[1] * p[1] + iv[2], y = iv[3] * p[0] + iv[4] * p[1] + iv[5];
+        if (best.flip) x = g.w - 1 - x;
+        return [(x + 0.5) / f - 0.5, (y + 0.5) / f - 0.5];
+      });
+      return { landmarks: pts, reliable: res.reliable,
+        info: { ncc2: res.ncc2, shapeDist: res.sd, mirrored: best.flip, rotationDeg: Math.atan2(s, c) * 180 / Math.PI, stage1: dbg, ms: Date.now() - t0, version: MODEL.version } };
+    });
+  }
+
+  /* ---------- індекси ---------- */
+  function dist(p, q) { return Math.hypot(p[0] - q[0], p[1] - q[1]); }
+  function indices(L) {
+    // нумерація з 1: a = 2–4, b = 1–2 (нижній край 3-ї кубітальної комірки)
+    var a = dist(L[1], L[3]), b = dist(L[0], L[1]);
+    return { ci: a / b, ci_a_px: a, ci_b_px: b,
+      hantel: dist(L[0], L[3]) / dist(L[2], L[5]), // (1–4)/(3–6), попередня формула
+      note: 'CI = a/b з точок 2–4 і 1–2; гантельний = (1–4)/(3–6) — формула попередня, звіряється з першоджерелом' };
+  }
+
+  /* ---------- лінія / підвид (LDA на еталоні Nawrocka et al. 2018) ---------- */
+  function feats(L) { return procrustesTo(L.map(function (p) { return [p[0], -p[1]]; }), MODEL.classifier.ref); } // y догори, як у TPS
+  function post(m, x) {
+    var k = m.P.length, z = new Float64Array(k), i, j, c;
+    for (i = 0; i < k; i++) { var s = 0; for (j = 0; j < 38; j++) s += m.P[i][j] * (x[j] - m.mu0[j]); z[i] = s; }
+    var d2 = [];
+    for (c = 0; c < m.classes.length; c++) { var dv = new Float64Array(k), q = 0; for (i = 0; i < k; i++) dv[i] = z[i] - m.means[c][i];
+      for (i = 0; i < k; i++) { var t = 0; for (j = 0; j < k; j++) t += m.Wi[i][j] * dv[j]; q += dv[i] * t; } d2.push(q); }
+    var mn = Math.min.apply(null, d2), ps = d2.map(function (d) { return Math.exp(-0.5 * (d - mn)); }), sum = ps.reduce(function (a, b) { return a + b; }, 0);
+    return m.classes.map(function (name, i) { return { name: name, p: ps[i] / sum, d2: d2[i] }; }).sort(function (a, b) { return b.p - a.p; });
+  }
+  function classify(Ls) {
+    if (!MODEL) throw new Error('BMAuto: спершу ready()');
+    if (typeof Ls[0][0] === 'number') Ls = [Ls];
+    var F = Ls.map(feats), x = new Float64Array(38);
+    F.forEach(function (f) { for (var i = 0; i < 38; i++) x[i] += f[i] / F.length; });
+    return { lineage: post(MODEL.classifier.lineage, x), subspecies: post(MODEL.classifier.subspecies, x), n: Ls.length,
+      source: MODEL.classifier.source };
+  }
+  function analyze(imageData) {
+    return detect(imageData).then(function (r) {
+      if (r.landmarks) { r.indices = indices(r.landmarks); r.classification = classify(r.landmarks); }
+      return r;
+    });
+  }
+
+  var api = global.BMAuto || {};
+  api.ready = ready; api.detect = detect; api.indices = indices; api.classify = classify; api.analyze = analyze;
+  global.BMAuto = api;
+})(typeof window !== 'undefined' ? window : globalThis);

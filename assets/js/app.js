@@ -199,6 +199,27 @@
       return { landmarks: r.landmarks.map(function (p) { return [+(+p[0]).toFixed(2), +(+p[1]).toFixed(2)]; }), reliable: !!r.reliable, info: r.info || {} };
     }).catch(function () { return null; });
   }
+  /* Лінія й підвид: LDA модуля BMAuto на еталоні Nawrocka et al. 2018 (як в IdentiFly/DeepWings).
+     Кілька крил однієї сімʼї класифікуються за середньою формою. */
+  function classifyLm(list) {
+    if (!autoAvailable() || !window.BMAuto.classify || !list.length) return null;
+    try { return window.BMAuto.classify(list.length === 1 ? list[0] : list); } catch (e) { return null; }
+  }
+  function sspName(n) { return /^[A-Z]$/.test(n) ? n : 'A. m. ' + n; }
+  var LINEAGE = { A: 'A (африканська)', C: 'C (південно-східноєвропейська)', M: 'M (західно- й північноєвропейська)', O: 'O (близькосхідна)' };
+  function clsShort(c) { return c ? c.lineage[0].name + ' · ' + sspName(c.subspecies[0].name) + ' ' + Math.round(c.subspecies[0].p * 100) + ' %' : ''; }
+  function clsBlock(c) {
+    if (!c) return '';
+    var bar = function (name, p) {
+      return '<div class="pbar"><span>' + esc(name) + '</span><i><b style="width:' + Math.max(1, Math.round(p * 100)) + '%"></b></i><em>' + fmt(p * 100, 1) + ' %</em></div>';
+    };
+    return '<div class="card"><h3 style="margin-top:0">Лінія і підвид' + (c.n > 1 ? ' <span class="small muted">за середньою формою ' + c.n + ' крил</span>' : '') + '</h3>' +
+      c.lineage.filter(function (x) { return x.p >= 0.005; }).map(function (x) { return bar(LINEAGE[x.name] || x.name, x.p); }).join('') +
+      '<div style="height:.6rem"></div>' +
+      c.subspecies.slice(0, 4).filter(function (x, i) { return i === 0 || x.p >= 0.005; }).map(function (x) { return bar(sspName(x.name), x.p); }).join('') +
+      '<p class="small muted" style="margin-bottom:0">Геометрична морфометрія 19 точок, лінійний дискримінантний аналіз на еталоні Nawrocka et al. 2018 ' +
+      '(1832 крила, 187 сімей, 25 підвидів). Українських карпатської й степової бджіл в еталоні немає, тож для них це найближчі підвиди, а не висновок.</p></div>';
+  }
   // Пауза між крилами, щоб сторінка лишалася чуйною на телефоні.
   function tick() { return new Promise(function (r) { setTimeout(r, 16); }); }
   function stats(a) {
@@ -254,11 +275,15 @@
       qs('#q-ppm').value = Q.ppm;
       // Точки авторів бази Oleksa et al. 2023; автоматика для прикладу не потрібна.
       var it = { id: ++Q.seq, file: D.file, src: BMApi.base + 'assets/demo/AT-0001-031-003678-R.png', st: 'ok', landmarks: D.landmarks.slice(), w: D.width, h: D.height, demo: true };
-      calc(it); Q.items.push(it); render();
+      Q.items.push(it); calc(it); render();
+      if (autoAvailable() && window.BMAuto.ready) window.BMAuto.ready().then(function () { calc(it); render(); }).catch(function () {});
     });
     render(); run();
   }
-  function calc(it) { it.r = it.landmarks ? BMWing.compute(it.landmarks, parseFloat(Q.ppm) || null) : null; }
+  function calc(it) {
+    it.r = it.landmarks ? BMWing.compute(it.landmarks, parseFloat(Q.ppm) || null) : null;
+    it.cls = it.landmarks ? classifyLm([it.landmarks]) : null;
+  }
   var running = false;
   function run() {
     if (running) return;
@@ -293,7 +318,7 @@
         kpi(fmt(al.mean, 1) + ' %', 'Кубітальний індекс за Алпатовим') +
         kpi(fmt(share(pos), 0) + ' %', 'Дискоїдальне зміщення +  (0: ' + fmt(share(done.length - pos - neg), 0) + ' %, −: ' + fmt(share(neg), 0) + ' %)') +
         (cm.n ? kpi(fmt(cm.mean, 3) + ' мм', 'Розмір центроїда') : '') +
-        '</div>' + explain(g.mean, share(pos)) +
+        '</div>' + clsBlock(classifyLm(done.map(function (x) { return x.landmarks; }))) + explain(g.mean, share(pos)) +
         (done.length < 20 ? '<p class="small muted">Для оцінки сімʼї методика радить не менше 20 крил (ознайомче дослідження: 10).</p>' : '') : '') +
       (nCheck ? '<div class="callout">Крил, які варто переглянути: ' + nCheck + '. Натисніть на крило, щоб поправити точки.</div>' : '') +
       (done.length ? '<div class="btns"><button class="btn primary" id="q-xlsx">Результати, Excel</button>' +
@@ -304,7 +329,8 @@
         return '<li><a href="#" data-q="' + it.id + '"><canvas class="q-thumb" data-t="' + it.id + '" width="132" height="44"></canvas>' +
           '<div class="grow"><div class="title">' + esc(it.file) + '</div><div class="small muted">' +
           (r ? 'КІ ' + fmt(r.ci_goetze, 2) + ' · ' + fmt(r.ci_alpatov, 1) + ' % · ДЗ ' + (r.ds_sign > 0 ? '+' : r.ds_sign < 0 ? '−' : '0') +
-               (r.centroid_mm ? ' · ' + fmt(r.centroid_mm, 3) + ' мм' : '') : (it.bad ? 'не вдалося відкрити фото' : '&nbsp;')) +
+               (r.centroid_mm ? ' · ' + fmt(r.centroid_mm, 3) + ' мм' : '') + (it.cls ? '<br>' + esc(clsShort(it.cls)) : '')
+             : (it.bad ? 'не вдалося відкрити фото' : it.st === 'need' && autoAvailable() ? 'крило не знайдено, натисніть, щоб поставити точки' : '&nbsp;')) +
           '</div><div>' + badge(AUTO_ST, it.st) + '</div></div><span class="chev"></span></a></li>';
       }).join('') + '</ul>';
     Q.items.forEach(drawThumb);
@@ -342,16 +368,23 @@
   }
   function resultRows() {
     var rows = [['Файл', 'Точки', 'КІ за Гетце (a/b)', 'КІ за Алпатовим, %', 'Жилка a, пікс', 'Жилка b, пікс', 'ДЗ, знак', 'ДЗ, кут °',
-                 'Розмір центроїда, пікс', 'Розмір центроїда, мм', 'Пікс/мм']];
+                 'Розмір центроїда, пікс', 'Розмір центроїда, мм', 'Пікс/мм', 'Лінія', 'Лінія, %', 'Підвид 1', 'Підвид 1, %', 'Підвид 2', 'Підвид 2, %', 'Підвид 3', 'Підвид 3, %']];
+    var cl = function (c) {
+      if (!c) return [];
+      var o = [c.lineage[0].name, c.lineage[0].p * 100];
+      for (var i = 0; i < 3; i++) o.push(sspName(c.subspecies[i].name), c.subspecies[i].p * 100);
+      return o;
+    };
     var done = qDone();
     done.forEach(function (x) {
       var r = x.r;
-      rows.push([x.file, AUTO_ST[x.st][0], r.ci_goetze, r.ci_alpatov, r.ci_a, r.ci_b, r.ds_sign, r.ds_angle, r.centroid_px, r.centroid_mm, parseFloat(Q.ppm) || null]);
+      rows.push([x.file, AUTO_ST[x.st][0], r.ci_goetze, r.ci_alpatov, r.ci_a, r.ci_b, r.ds_sign, r.ds_angle, r.centroid_px, r.centroid_mm, parseFloat(Q.ppm) || null].concat(cl(x.cls)));
     });
     var m = function (k) { return stats(done.map(function (x) { return x.r[k]; })).mean; };
     var pos = done.filter(function (x) { return x.r.ds_sign > 0; }).length;
     rows.push(['СЕРЕДНЄ (' + done.length + ' крил)', '', m('ci_goetze'), m('ci_alpatov'), m('ci_a'), m('ci_b'),
-               'ДЗ+ ' + (done.length ? Math.round(100 * pos / done.length) : 0) + ' %', m('ds_angle'), m('centroid_px'), m('centroid_mm'), parseFloat(Q.ppm) || null]);
+               'ДЗ+ ' + (done.length ? Math.round(100 * pos / done.length) : 0) + ' %', m('ds_angle'), m('centroid_px'), m('centroid_mm'), parseFloat(Q.ppm) || null]
+               .concat(cl(classifyLm(done.map(function (x) { return x.landmarks; })))));
     return rows.map(function (r) { return r.map(function (v) { return typeof v === 'number' ? Math.round(v * 10000) / 10000 : v; }); });
   }
   function coordRows() {
@@ -764,13 +797,20 @@
                 kpi(fmt(sum.wm5_curved_share, 1) + ' %', 'Вигнутий край S5') : '') +
       '</div>' +
       (sum.n_wings < (minW || 0) ? '<div class="callout">Крил менше, ніж потрібно (' + minW + '): середні значення ще ненадійні.</div>' : '') +
-      explain(sum.ci_goetze_mean, sum.ds_pos_share) +
+      '<div id="cls"></div>' + explain(sum.ci_goetze_mean, sum.ds_pos_share) +
       (s.purpose === 'O' ? '<p class="small muted">Ознайомче дослідження: «Орієнтовна оцінка, не є підставою для племінного обліку» (методика 4.4).</p>' : '') +
       (isPro() && edit && (s.status === 'draft' || s.status === 'rejected')
         ? '<div class="card"><h3>Подати пробу в базу BeeMorf</h3><p class="small">Після рецензії експерта проба увійде до еталонної бази. Затверджену пробу змінити не можна.</p>' +
           '<button class="btn primary" id="submit">Подати на рецензію</button></div>' : '') +
       (isExpert() && s.status === 'submitted'
         ? '<div class="card"><h3>Рецензія</h3><div class="btns"><button class="btn primary" id="approve">Затвердити</button><button class="btn danger" id="reject">Повернути на доопрацювання</button></div></div>' : '');
+    var lms = d.wings.filter(function (w) { return w.landmarks && !+w.excluded; }).map(function (w) {
+      var l = typeof w.landmarks === 'string' ? JSON.parse(w.landmarks) : w.landmarks;
+      return w.side === 'L' ? l.map(function (p) { return [w.width - p[0], p[1]]; }) : l; // ліве крило дзеркалимо до правого
+    });
+    if (lms.length && autoAvailable() && window.BMAuto.ready) window.BMAuto.ready().then(function () {
+      var el = qs('#cls', host); if (el) el.innerHTML = clsBlock(classifyLm(lms));
+    }).catch(function () {});
     var b = qs('#submit');
     if (b) b.addEventListener('click', function () { BMApi.post('/samples/' + id + '/submit').then(function () { toast('Подано'); sample(id, 'result'); }).catch(fail); });
     ['approve', 'reject'].forEach(function (k) {
