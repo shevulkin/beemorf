@@ -254,3 +254,7 @@ dialog .dlg-foot { display: flex; gap: .5rem; justify-content: flex-end; padding
 .coordtbl td, .coordtbl th { padding: .35rem .5rem; font-size: .8rem; }
 details.card > summary { cursor: pointer; }
 #q-out > .tbl-wrap { margin: .5rem 0 1rem; }
+.q-prog { display: flex; flex-wrap: wrap; align-items: center; gap: .8rem 1.2rem; }
+.q-prog > div:first-child { flex: 1 1 14rem; }
+.q-bar { flex: 2 1 12rem; height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; }
+.q-bar i { display: block; height: 100%; background: var(--accent); border-radius: 4px; transition: width .3s; }

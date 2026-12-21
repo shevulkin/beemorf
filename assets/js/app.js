@@ -258,7 +258,7 @@
     var sd = a.length > 1 ? Math.sqrt(a.reduce(function (s, v) { return s + (v - m) * (v - m); }, 0) / (a.length - 1)) : null;
     return { n: a.length, mean: m, sd: sd };
   }
-  var AUTO_ST = { wait: ['у черзі', ''], run: ['аналіз…', ''], ok: ['готово', 'ok'], check: ['низька впевненість', 'warn'],
+  var AUTO_ST = { wait: ['у черзі', ''], stop: ['зупинено', ''], run: ['аналіз…', ''], ok: ['готово', 'ok'], check: ['перевірити точки', 'warn'],
                   fixed: ['відредаговано', 'p'], need: ['не розпізнано', 'bad'] };
 
   // ───────────────────────────── розрахунок (без входу, як DeepWings) ───
@@ -274,11 +274,13 @@
       '<p class="muted">Завантажте одне чи кілька фото правого переднього крила. Точки ставляться автоматично, ' +
       'результат зʼявляється одразу. Фото не залишають ваш пристрій.</p>' +
       (autoAvailable() ? '' : '<div class="callout">Модуль розпізнавання крила не завантажився. Оновіть сторінку.</div>') +
-      '<div class="drop" id="q-drop"><p><b>Перетягніть фото сюди</b><br><span class="small muted">JPG або PNG, основою крила праворуч, можна багато одразу</span></p>' +
+      '<div class="drop" id="q-drop"><p><b>Перетягніть фото сюди</b><br><span class="small muted">JPG або PNG, можна багато фото або цілу папку</span></p>' +
       '<div class="btns" style="justify-content:center">' +
       '<label class="btn primary">Обрати фото<input type="file" accept="image/*" multiple id="q-file" hidden></label>' +
+      '<label class="btn">Вибрати папку<input type="file" webkitdirectory directory multiple id="q-dir" hidden></label>' +
       '<label class="btn">Зняти камерою<input type="file" accept="image/*" capture="environment" id="q-cam" hidden></label>' +
-      '<button class="btn" id="q-demo">Приклад</button></div>' +
+      '<button class="btn" id="q-demo">Приклад</button>' +
+      '</div>' +
       '<details class="small" style="text-align:left;margin-top:.6rem"><summary>Масштаб і код проби (необовʼязково)</summary><div class="form cols" style="margin-top:.5rem">' +
       '<div class="field"><label>Масштаб, пікселів на мм</label><input type="number" step="any" min="0" id="q-ppm" value="' + esc(Q.ppm) + '">' +
       '<div class="help">1200 dpi = 47,244; 2400 dpi = 94,488. Дає довжини в мм і SCALE у TPS; індекси від масштабу не залежать.</div></div>' +
@@ -286,19 +288,41 @@
       '<div id="q-out"></div><div id="q-edit"></div>');
     function add(files) {
       Array.prototype.slice.call(files || []).forEach(function (f) {
-        if (!/^image\//.test(f.type)) return;
+        if (!/^image\//.test(f.type) && !/\.(jpe?g|png|tiff?|bmp|webp)$/i.test(f.name)) return;
         Q.items.push({ id: ++Q.seq, file: f.name, src: URL.createObjectURL(f), st: 'wait' });
       });
       render(); run();
     }
     qs('#q-file').addEventListener('change', function () { add(this.files); this.value = ''; });
+    qs('#q-dir').addEventListener('change', function () {
+      var fs = Array.prototype.slice.call(this.files || []).sort(function (a, b) { return (a.webkitRelativePath || a.name).localeCompare(b.webkitRelativePath || b.name); });
+      add(fs); this.value = '';
+    });
     qs('#q-cam').addEventListener('change', function () { add(this.files); this.value = ''; });
     qs('#q-ppm').addEventListener('input', function () { Q.ppm = this.value; Q.items.forEach(calc); render(); });
     qs('#q-sample').addEventListener('input', function () { Q.sample = this.value.trim(); });
     var drop = qs('#q-drop');
     ['dragenter', 'dragover'].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add('over'); }); });
     ['dragleave', 'drop'].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.remove('over'); }); });
-    drop.addEventListener('drop', function (e) { add(e.dataTransfer.files); });
+    // Перетягнута папка: обходимо її (з підпапками) через FileSystemEntry.
+    function walk(entry, out) {
+      if (!entry) return Promise.resolve();
+      if (entry.isFile) return new Promise(function (res) { entry.file(function (f) { out.push(f); res(); }, function () { res(); }); });
+      if (!entry.isDirectory) return Promise.resolve();
+      var rd = entry.createReader(), all = [];
+      return new Promise(function (res) {
+        (function more() { rd.readEntries(function (es) { if (!es.length) return res(); all = all.concat(es); more(); }, function () { res(); }); })();
+      }).then(function () { return Promise.all(all.map(function (e) { return walk(e, out); })); });
+    }
+    drop.addEventListener('drop', function (e) {
+      var items = e.dataTransfer.items, ents = [];
+      if (items) for (var i = 0; i < items.length; i++) { var en = items[i].webkitGetAsEntry && items[i].webkitGetAsEntry(); if (en) ents.push(en); }
+      if (!ents.some(function (en) { return en.isDirectory; })) return add(e.dataTransfer.files);
+      var out = [];
+      Promise.all(ents.map(function (en) { return walk(en, out); })).then(function () {
+        add(out.sort(function (a, b) { return a.name.localeCompare(b.name); }));
+      });
+    });
     qs('#q-demo').addEventListener('click', function () {
       var D = BMWing.DEMO;
       if (!Q.ppm) Q.ppm = String(D.pxPerMm);
@@ -313,6 +337,17 @@
   function calc(it) {
     it.r = it.landmarks ? BMWing.compute(it.landmarks, parseFloat(Q.ppm) || null) : null;
     it.cls = it.landmarks ? classifyLm([it.landmarks]) : null;
+    it.ind = null;
+    if (it.landmarks && autoAvailable() && window.BMAuto.indices) { try { it.ind = window.BMAuto.indices(it.landmarks); } catch (e) { it.ind = null; } }
+  }
+  /* КІ з 90 % межами, що враховують похибку автоматичних точок: «2,73 (2,42–3,07)». */
+  function ciTxt(it) {
+    var v = fmt(it.r.ci_goetze, 2), d = it.ind;
+    return d && d.ci_lo != null && d.ci_hi != null && it.st !== 'fixed' ? v + ' <span class="muted">(' + fmt(d.ci_lo, 2) + '–' + fmt(d.ci_hi, 2) + ')</span>' : v;
+  }
+  function stTxt(it) {
+    return it.st === 'fixed' ? '<span class="ok-t">✓ виправлено</span>' : it.st === 'ok' ? '<span class="ok-t">✓ авто</span>' + (it.warn ? ' <span class="warn-t">' + esc(it.warn) + '</span>' : '')
+      : '<span class="warn-t">⚠ перевірити точки' + (it.warn ? ': ' + esc(it.warn) : '') + '</span>';
   }
   var running = false;
   function run() {
@@ -346,19 +381,19 @@
   }
   function resTable(done) {
     var head = '<tr><th>Файл</th><th>Лінія</th><th>%</th><th>Підвид 1</th><th>%</th><th>Підвид 2</th><th>%</th><th>Підвид 3</th><th>%</th>' +
-      '<th>КІ a/b</th><th>Алпатов, %</th><th>ДЗ, °</th><th>Статус</th></tr>';
+      '<th>КІ a/b (90 % межі)</th><th>Алпатов, %</th><th>ДЗ, °</th><th>Статус</th></tr>';
     var dsv = function (a) { return a == null ? '' : (a > 0.05 ? '+' : a < -0.05 ? '−' : '') + fmt(Math.abs(a), 1); };
     var rows = Q.items.map(function (it) {
       var r = it.r;
       if (!r) return '<tr><th>' + esc(it.file) + '</th><td colspan="11"></td><td class="' + (it.st === 'need' || it.bad ? 'bad-t' : 'muted') + '">' +
-        (it.bad ? 'не вдалося відкрити фото' : it.st === 'need' ? '✗ ' + esc(it.reason || NOWING) : 'аналіз…') + '</td></tr>';
-      return '<tr><th>' + esc(it.file) + '</th>' + clsCells(it.cls) + '<td class="num">' + fmt(r.ci_goetze, 3) + '</td><td class="num">' + fmt(r.ci_alpatov, 1) +
-        '</td><td class="num">' + dsv(r.ds_angle) + '</td><td>' + (it.st === 'ok' ? '<span class="ok-t">✓</span>' : '<span class="warn-t">✓ ' + esc(it.warn || 'низька впевненість') + '</span>') + '</td></tr>';
+        (it.bad ? 'не вдалося відкрити фото' : it.st === 'need' ? '✗ ' + esc(it.reason || NOWING) : it.st === 'stop' ? 'зупинено' : it.st === 'wait' ? 'у черзі' : 'аналіз…') + '</td></tr>';
+      return '<tr><th>' + esc(it.file) + '</th>' + clsCells(it.cls) + '<td class="num">' + ciTxt(it) + '</td><td class="num">' + fmt(r.ci_alpatov, 1) +
+        '</td><td class="num">' + dsv(r.ds_angle) + '</td><td>' + stTxt(it) + '</td></tr>';
     }).join('');
-    if (done.length) {
+    if (done.length > 1) {
       var mean = function (k) { return stats(done.map(function (x) { return x.r[k]; })).mean; };
       rows += '<tr class="avg"><th>СЕРЕДНЄ (' + done.length + ')</th>' + clsCells(classifyLm(done.map(function (x) { return x.landmarks; }))) +
-        '<td class="num">' + fmt(mean('ci_goetze'), 3) + '</td><td class="num">' + fmt(mean('ci_alpatov'), 1) + '</td><td class="num">' + dsv(mean('ds_angle')) + '</td><td></td></tr>';
+        '<td class="num">' + fmt(mean('ci_goetze'), 2) + '</td><td class="num">' + fmt(mean('ci_alpatov'), 1) + '</td><td class="num">' + dsv(mean('ds_angle')) + '</td><td></td></tr>';
     }
     return '<div class="tbl-wrap"><table class="tbl restbl"><thead>' + head + '</thead><tbody>' + rows + '</tbody></table></div>';
   }
@@ -374,6 +409,16 @@
           it.landmarks.map(function (p) { return '<td class="num">' + Math.round(p[0]) + '</td><td class="num">' + Math.round(it.h - p[1]) + '</td>'; }).join('') + '</tr>';
       }).join('') + '</tbody></table></div></details>';
   }
+  /* Прогрес для великої папки: «Аналіз: 12 з 40» і «Зупинити»; зупинені фото можна дорахувати. */
+  function progress() {
+    var n = Q.items.length, busy = Q.items.filter(function (x) { return x.st === 'wait' || x.st === 'run'; }).length;
+    var stopped = Q.items.filter(function (x) { return x.st === 'stop'; }).length;
+    if (busy) return '<div class="card q-prog"><div><b>Аналіз: ' + (n - busy - stopped + 1) + ' з ' + (n - stopped) + '</b> <span class="small muted">фото рахуються самі, по одному</span></div>' +
+      '<div class="q-bar"><i style="width:' + Math.round(100 * (n - busy - stopped) / Math.max(1, n - stopped)) + '%"></i></div>' +
+      '<button class="btn" id="q-stop">Зупинити</button></div>';
+    if (stopped) return '<div class="card q-prog"><div><b>Зупинено.</b> Не пораховано ' + stopped + ' з ' + n + ' фото.</div><button class="btn primary" id="q-go">Продовжити</button></div>';
+    return '';
+  }
   function render() {
     var host = qs('#q-out');
     if (!host) return;
@@ -388,7 +433,7 @@
     var unitAB = parseFloat(Q.ppm) ? ' мм' : ' пікс';
     var ab = function (st) { return parseFloat(Q.ppm) ? { mean: mm(st.mean), sd: st.sd != null ? mm(st.sd) : null } : st; };
     host.innerHTML =
-      '<h2>Результат' + (busy ? ' <span class="small muted">· обробляю ' + busy + '…</span>' : '') + '</h2>' +
+      '<h2>Результат</h2>' + progress() +
       resTable(done) + coordTable(done) +
       (done.length ? '<div class="grid">' +
         kpi(done.length + (nEx ? '<span class="small muted"> + ' + nEx + ' брак</span>' : ''), 'Крил у розрахунку') +
@@ -413,7 +458,7 @@
         return '<div class="qwing' + (it.excl ? ' excl' : '') + '"><canvas class="q-fig" data-t="' + it.id + '" title="Збільшити"></canvas>' +
           '<div class="qw-body"><div class="title">' + esc(it.file) + ' ' + badge(AUTO_ST, it.st) + '</div><div class="small">' +
           (r ? 'a ' + fmt(parseFloat(Q.ppm) ? mm(r.ci_a) : r.ci_a, parseFloat(Q.ppm) ? 3 : 1) + ' · b ' + fmt(parseFloat(Q.ppm) ? mm(r.ci_b) : r.ci_b, parseFloat(Q.ppm) ? 3 : 1) + unitAB +
-               ' · КІ ' + fmt(r.ci_goetze, 2) + ' · ' + fmt(r.ci_alpatov, 1) + ' % · ДЗ ' + dsTxt(r) + ' ' + fmt(Math.abs(r.ds_angle), 1) + '°' +
+               ' · КІ ' + ciTxt(it) + ' · ' + fmt(r.ci_alpatov, 1) + ' % · ДЗ ' + dsTxt(r) + ' ' + fmt(Math.abs(r.ds_angle), 1) + '°' +
                (it.cls ? '<br><span class="muted">' + esc(clsShort(it.cls)) + '</span>' : '') +
                (it.warn ? '<br><span class="warn-t">' + esc(it.warn) + '</span>' : '')
              : '<span class="muted">' + (it.bad ? 'не вдалося відкрити фото' : it.st === 'need' ? esc(it.reason || NOWING) : it.st === 'run' ? 'Аналіз… (на великому фото до 10 с)' : '&nbsp;') + '</span>') +
@@ -440,6 +485,8 @@
       download(base() + '.tps', 'text/plain', BMWing.toTps(qUsed().map(function (x) { return { landmarks: x.landmarks, height: x.h, file: x.file, pxPerMm: parseFloat(Q.ppm) || null }; })));
     });
     b('q-csv', function () { download(base() + '-raw-coordinates.csv', 'text/csv', BMWing.toCsv(qUsed().map(function (x) { return { landmarks: x.landmarks, height: x.h, file: x.file }; }))); });
+    b('q-stop', function () { Q.items.forEach(function (x) { if (x.st === 'wait') x.st = 'stop'; }); render(); });
+    b('q-go', function () { Q.items.forEach(function (x) { if (x.st === 'stop') x.st = 'wait'; }); render(); run(); });
     b('q-clear', function () {
       if (!window.confirm('Прибрати всі крила зі сторінки?')) return;
       Q.items.forEach(function (x) { if (!x.demo) URL.revokeObjectURL(x.src); });
@@ -530,7 +577,7 @@
     var body = all.map(function (x, i) {
       return { sample: smp, bee: i + 1, instrument: '', scale: ppm ? ppm + ' пікс/мм' : '', wing_file: x.file, wing_side: 'R',
         ci_a: x.r.ci_a, ci_b: x.r.ci_b, ci_goetze: x.r.ci_goetze, ci_alpatov: x.r.ci_alpatov, ds_sign: sgn(x.r), ds_angle: x.r.ds_angle,
-        excluded: x.excl ? 'yes' : 'no', notes: (x.excl ? 'брак: ' + REJECT[x.excl] + '; ' : '') + 'точки: BeeMorf автоматично' + (x.st === 'fixed' ? ', відредаговано' : x.st === 'check' ? ', низька впевненість' : '') };
+        excluded: x.excl ? 'yes' : 'no', notes: (x.excl ? 'брак: ' + REJECT[x.excl] + '; ' : '') + 'точки: BeeMorf автоматично' + (x.st === 'fixed' ? ', відредаговано' : x.st === 'check' ? ', перевірити точки' : '') };
     });
     var wdata = used.map(function (x) { return { file: x.file, sample: smp, resolution: ppm ? Math.round(ppm * 1000) : '', notes: '' }; });
     var coords = used.map(function (x) {
@@ -554,6 +601,12 @@
       k.lineage.slice().sort(function (p, q) { return p.name < q.name ? -1 : 1; }).forEach(function (l) { o['p_' + l.name] = l.p; });
       o.lineage = k.lineage[0].name;
       for (var i = 0; i < 3; i++) { o['subspecies_' + (i + 1)] = sspName(k.subspecies[i].name); o['p_subspecies_' + (i + 1)] = k.subspecies[i].p; }
+      o.ci_goetze = x ? x.r.ci_goetze : col('ci_goetze');
+      o.ci_lo = x && x.ind && x.st !== 'fixed' ? x.ind.ci_lo : '';
+      o.ci_hi = x && x.ind && x.st !== 'fixed' ? x.ind.ci_hi : '';
+      o.point_sd_px = x && x.ind && x.st !== 'fixed' ? x.ind.point_sd_px : '';
+      o.status = x ? (x.st === 'fixed' ? 'виправлено вручну' : x.st === 'ok' ? 'авто' : 'перевірити точки') : '';
+      o.method = k.method || 'LDA';
       cls.push(o);
     });
     var out = [sheetRows('body', body), sheetRows('wings_data', wdata), sheetRows('wings_coords', coords), sheetRows('conclusion', concl)];
@@ -915,7 +968,7 @@
       (d.wings.length ? '<div class="wings" style="margin-top:1rem">' + d.wings.map(function (w) {
         return '<a class="wing" href="#/wing/' + w.id + '"><img loading="lazy" src="' + BMApi.url('/wings/' + w.id + '/image') + '" alt="">' +
           '<div class="meta"><b>Бджола ' + w.bee_no + '</b> · ' + (w.side === 'R' ? 'праве' : 'ліве') + '<br>' +
-          (+w.excluded ? '<span class="badge bad">виключено</span>' : (w.status === 'marked' && w.lm_source === 'check' ? '<span class="badge warn">низька впевненість</span>'
+          (+w.excluded ? '<span class="badge bad">виключено</span>' : (w.status === 'marked' && w.lm_source === 'check' ? '<span class="badge warn">перевірити точки</span>'
             : w.status === 'marked' && w.lm_source === 'auto' ? '<span class="badge ok">розпізнано</span>' : badge(WSTATUS, w.status))) +
           (w.ci_goetze ? '<br><span class="small">КІ ' + fmt(w.ci_goetze, 2) + ' · ДЗ ' + (w.ds_sign > 0 ? '+' : w.ds_sign < 0 ? '−' : '0') + '</span>' : '') + '</div></a>';
       }).join('') + '</div>' : '<div class="empty" style="margin-top:1rem">Ще немає фото крил.</div>');

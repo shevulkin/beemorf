@@ -518,12 +518,27 @@
 
   /* ---------- індекси ---------- */
   function dist(p, q) { return Math.hypot(p[0] - q[0], p[1] - q[1]); }
+  // Похибка розстановки точок: медіана 0,154 % розміру центроїда (тест 120 крил) => sd ≈ 0,13 % CS на координату;
+  // на дрібних фото не менше 0,5 пікс. (піксельна сітка, JPEG) — це припущення.
+  function pointSd(L) {
+    var mx = 0, my = 0, i; for (i = 0; i < 19; i++) { mx += L[i][0] / 19; my += L[i][1] / 19; }
+    var cs = 0; for (i = 0; i < 19; i++) cs += (L[i][0] - mx) * (L[i][0] - mx) + (L[i][1] - my) * (L[i][1] - my);
+    return Math.max(0.5, 0.0013 * Math.sqrt(cs));
+  }
+  function rng(seed) { var a = seed >>> 0; return function () { a = (a + 0x6D2B79F5) >>> 0; var t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  function gauss(r) { var u = 0; while (!u) u = r(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * r()); }
+  function jitter(L, sd, r) { return L.map(function (p) { return [p[0] + sd * gauss(r), p[1] + sd * gauss(r)]; }); }
+  var NDRAW = 300;
   function indices(L) {
     // нумерація з 1: a = 2–4, b = 1–2 (нижній край 3-ї кубітальної комірки)
     var a = dist(L[1], L[3]), b = dist(L[0], L[1]);
-    return { ci: a / b, ci_a_px: a, ci_b_px: b,
+    var sd = pointSd(L), r = rng(12345), cis = [];
+    for (var t = 0; t < NDRAW; t++) { var J = jitter(L, sd, r); cis.push(dist(J[1], J[3]) / dist(J[0], J[1])); }
+    cis.sort(function (x, y) { return x - y; });
+    return { ci: a / b, ci_a_px: a, ci_b_px: b, ci_lo: cis[Math.floor(0.05 * NDRAW)], ci_hi: cis[Math.floor(0.95 * NDRAW)], point_sd_px: sd,
       hantel: dist(L[0], L[3]) / dist(L[2], L[5]), // (1–4)/(3–6), попередня формула
-      note: 'CI = a/b з точок 2–4 і 1–2; гантельний = (1–4)/(3–6) — формула попередня, звіряється з першоджерелом' };
+      note: 'CI = a/b з точок 2–4 і 1–2; ci_lo–ci_hi — 90 % межі з урахуванням похибки точок; гантельний = (1–4)/(3–6) — формула попередня' };
   }
 
   /* ---------- лінія / підвид (LDA на еталоні Nawrocka et al. 2018) ---------- */
@@ -537,13 +552,31 @@
     var mn = Math.min.apply(null, d2), ps = d2.map(function (d) { return Math.exp(-0.5 * (d - mn)); }), sum = ps.reduce(function (a, b) { return a + b; }, 0);
     return m.classes.map(function (name, i) { return { name: name, p: ps[i] / sum, d2: d2[i] }; }).sort(function (a, b) { return b.p - a.p; });
   }
-  function classify(Ls) {
+  function meanFeat(Ls) {
+    var x = new Float64Array(38);
+    Ls.forEach(function (L) { var f = feats(L); for (var i = 0; i < 38; i++) x[i] += f[i] / Ls.length; });
+    return x;
+  }
+  // Імовірності з урахуванням похибки точок: середнє апостеріорних імовірностей по NDRAW зсувах точок.
+  // opts.exact = true — без урахування похибки (як було до 21.12.2026).
+  function classify(Ls, opts) {
     if (!MODEL) throw new Error('BMAuto: спершу ready()');
     if (typeof Ls[0][0] === 'number') Ls = [Ls];
-    var F = Ls.map(feats), x = new Float64Array(38);
-    F.forEach(function (f) { for (var i = 0; i < 38; i++) x[i] += f[i] / F.length; });
-    return { lineage: post(MODEL.classifier.lineage, x), subspecies: post(MODEL.classifier.subspecies, x), n: Ls.length,
-      source: MODEL.classifier.source };
+    var C = MODEL.classifier, x = meanFeat(Ls);
+    var lin = post(C.lineage, x), sub = post(C.subspecies, x);
+    if (!(opts && opts.exact)) {
+      var sds = Ls.map(pointSd), r = rng(777), accL = {}, accS = {}, t;
+      for (t = 0; t < NDRAW; t++) {
+        var xj = meanFeat(Ls.map(function (L, k) { return jitter(L, sds[k], r); }));
+        post(C.lineage, xj).forEach(function (o) { accL[o.name] = (accL[o.name] || 0) + o.p / NDRAW; });
+        post(C.subspecies, xj).forEach(function (o) { accS[o.name] = (accS[o.name] || 0) + o.p / NDRAW; });
+      }
+      var fix = function (arr, acc) { return arr.map(function (o) { return { name: o.name, p: acc[o.name], d2: o.d2, p_exact: o.p }; })
+        .sort(function (a, b) { return b.p - a.p; }); };
+      lin = fix(lin, accL); sub = fix(sub, accS);
+    }
+    return { lineage: lin, subspecies: sub, n: Ls.length, source: C.source,
+      method: opts && opts.exact ? 'LDA' : 'LDA з урахуванням похибки точок (' + NDRAW + ' зсувів)' };
   }
   function analyze(imageData) {
     return detect(imageData).then(function (r) {
