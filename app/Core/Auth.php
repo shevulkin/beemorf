@@ -15,6 +15,33 @@ class Auth
     public const ROLE_NAMES = ['amateur' => 'Аматор', 'pro' => 'Професіонал', 'expert' => 'Експерт', 'admin' => 'Адміністратор'];
     private static ?array $user = null;
     private static bool $loaded = false;
+    /** Сесію щойно закрито за строком: фронтенд покаже пояснення замість мовчазного виходу */
+    public static bool $expiredNow = false;
+
+    /*
+     * Строк сесії, як у Медоїжці. Дві межі про різне: перерва (idle) закриває забутий
+     * відкритий кабінет, загальний строк (absolute) обмежує вкрадену куку, навіть якщо
+     * нею користуються постійно. Експерт і адмін бачать чужі дані й змінюють налаштування,
+     * тому їм строки коротші. Роль береться з бази на кожному запиті, тож зниження ролі
+     * чи блокування діють одразу, а не після перезаходу.
+     */
+    private const IDLE = 8 * 3600;
+    private const ABSOLUTE = 30 * 86400;
+    private const STAFF_IDLE = 3600;
+    private const STAFF_ABSOLUTE = 12 * 3600;
+
+    private static function expired(array $u): bool
+    {
+        $now = time();
+        $started = (int)($_SESSION['auth_started'] ?? 0);
+        $seen = (int)($_SESSION['auth_seen'] ?? 0);
+        if ($started === 0) { $_SESSION['auth_started'] = $_SESSION['auth_seen'] = $now; return false; }
+        $staff = in_array($u['role'], ['expert', 'admin'], true);
+        if ($now - $seen > ($staff ? self::STAFF_IDLE : self::IDLE)) return true;
+        if ($now - $started > ($staff ? self::STAFF_ABSOLUTE : self::ABSOLUTE)) return true;
+        $_SESSION['auth_seen'] = $now;
+        return false;
+    }
 
     public static function user(): ?array
     {
@@ -26,13 +53,16 @@ class Auth
             self::$user = DB::row('SELECT id, email, name, picture, role, ui_mode, created_at FROM users
                                    WHERE id = ? AND blocked = 0', [$id]);
             if (!self::$user) unset($_SESSION['uid']);
+            elseif (self::expired(self::$user)) { self::logout(); self::$expiredNow = true; }
         }
         return self::$user;
     }
 
     public static function require(): array
     {
-        return self::user() ?? api_error('Потрібно увійти.', 401);
+        return self::user() ?? api_error(self::$expiredNow
+            ? 'Сесію закрито через перерву в роботі або закінчення строку входу. Увійдіть ще раз.'
+            : 'Потрібно увійти.', 401);
     }
 
     public static function is(string ...$roles): bool
@@ -49,6 +79,7 @@ class Auth
         Security::session();
         session_regenerate_id(true);
         $_SESSION['uid'] = $userId;
+        $_SESSION['auth_started'] = $_SESSION['auth_seen'] = time();
         unset($_SESSION['csrf']);
         DB::update('users', ['last_login_at' => now()], 'id = ?', [$userId]);
         self::$loaded = false;
@@ -108,5 +139,6 @@ class Auth
         $_SESSION = [];
         session_regenerate_id(true);
         self::$user = null;
+        self::$loaded = true;
     }
 }

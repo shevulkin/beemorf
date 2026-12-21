@@ -82,6 +82,7 @@ class Api
         $u = Auth::user();
         if ($u) $u['role_name'] = Auth::ROLE_NAMES[$u['role']];
         json_response(['ok' => true, 'user' => $u, 'csrf' => Security::token(),
+            'expired' => Auth::$expiredNow,
             'google' => GoogleAuth::configured(),
             'notice' => Settings::get('notice'),
             'ua_norms' => Settings::uaNorms(),

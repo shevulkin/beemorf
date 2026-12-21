@@ -38,7 +38,7 @@
     clearTimeout(toast._t); toast._t = setTimeout(function () { t.className = ''; }, err ? 5000 : 2500);
   }
   function fail(e) {
-    if (e && e.status === 401) { S.me = null; nav(); location.hash = '#/login'; return; }
+    if (e && e.status === 401) { S.me = null; nav(); location.hash = '#/login'; if (e.message) toast(e.message, true); return; }
     toast(e && e.message ? e.message : 'Помилка', true);
   }
   function set(html) { $view.innerHTML = html; window.scrollTo(0, 0); }
@@ -86,6 +86,7 @@
     [/^\/review$/, needUser(review)],
     [/^\/docs(?:\/(\w+))?$/, needUser(docs)],
     [/^\/profile$/, needUser(profile)],
+    [/^\/logout$/, logout],
     [/^\/admin(?:\/(\w+))?$/, needUser(admin)]
   ];
   function needUser(fn) {
@@ -120,6 +121,7 @@
       if (isAdmin()) items.push(['#/admin', window.innerWidth < 700 ? 'Адмін' : 'Адміністрування']);
       if (window.innerWidth >= 700) items.push(['#/help', 'Довідка']);
       items.push(['#/profile', S.me.picture ? '<img class="avatar" src="' + esc(S.me.picture) + '" alt="Профіль" referrerpolicy="no-referrer">' : 'Профіль']);
+      if (window.innerWidth >= 700) items.push(['#/logout', 'Вийти']); // на телефоні вихід у Профілі, нижня панель тісна
     } else {
       items.push(['#/help', L('Довідка', 'Help')]);
       items.push(['#/login', L('Увійти', 'Sign in')]);
@@ -871,13 +873,18 @@
     var it = Q.items.filter(function (x) { return x.id === id; })[0];
     if (!it || !it.landmarks) return;
     var host = qs('#q-edit');
-    host.innerHTML = '<h2>Виправлення: ' + esc(it.file) + '</h2><div id="q-ed"></div><div class="btns"><button class="btn primary" id="q-ed-done">Готово</button></div>';
+    var orig = { landmarks: it.landmarks.slice(), st: it.st };
+    host.innerHTML = '<h2>Виправлення: ' + esc(it.file) + '</h2><div id="q-ed"></div><div class="btns"><button class="btn primary" id="q-ed-done">Готово</button><button class="btn" id="q-ed-cancel">Скасувати</button></div>';
     editorUi(qs('#q-ed', host), { src: it.src, file: it.file, points: it.landmarks ? it.landmarks.slice() : [], pxPerMm: parseFloat(Q.ppm) || null, local: true, fixOnly: true,
       onPoints: function (pts, changed) {
         if (!changed) return;
         if (pts.length === BMWing.N) { it.landmarks = pts.slice(); it.st = 'fixed'; }
         calc(it); render();
       } });
+    qs('#q-ed-cancel', host).addEventListener('click', function () {
+      it.landmarks = orig.landmarks; it.st = orig.st; calc(it); render();
+      host.innerHTML = ''; if (S.editor) { S.editor.destroy(); S.editor = null; } qs('#q-out').scrollIntoView({ behavior: 'smooth' });
+    });
     qs('#q-ed-done', host).addEventListener('click', function () { host.innerHTML = ''; if (S.editor) { S.editor.destroy(); S.editor = null; } qs('#q-out').scrollIntoView({ behavior: 'smooth' }); });
     host.scrollIntoView({ behavior: 'smooth' });
   }
@@ -900,7 +907,7 @@
       '<button class="btn" id="ed-zin" aria-label="Збільшити">＋</button><button class="btn" id="ed-zout" aria-label="Зменшити">－</button>' +
       '<button class="btn" id="ed-fit">Вписати</button>' +
       (editable ? '<button class="btn" id="ed-cal">Масштаб</button><button class="btn danger" id="ed-clear">Очистити</button>' : '') +
-      (opts.local ? '' : (editable ? '<button class="btn primary" id="ed-save">Зберегти</button>' : '')) +
+      (opts.local ? '' : (editable ? '<button class="btn primary" id="ed-save">Зберегти</button><button class="btn" id="ed-cancel" title="Вийти з редагування без збереження">Скасувати</button>' : '')) +
       '</div></div>' +
       '<div class="results" id="ed-res"></div></div>' +
       '<div class="pad no-print"' + (opts.fixOnly ? ' hidden' : '') + '><div class="field" style="max-width:22rem"><label>Масштаб <span class="unit">пікселів на мм</span></label>' +
@@ -931,10 +938,12 @@
     });
     S.editor = ed;
     var dirty = false, first = true;
+    S.editorDirty = false;
 
     function update(pts) {
       if (!first) dirty = true;
       first = false;
+      S.editorDirty = dirty && !opts.local;
       var n = pts.length;
       qs('#ed-hint', host).innerHTML = n < BMWing.N
         ? 'Поставте точку <b>' + (n + 1) + '</b> з 19 <span class="muted small">(червона на зразку)</span>'
@@ -974,8 +983,13 @@
       if (pts.length && pts.length !== 19) return toast('Поставте всі 19 точок або очистіть розмітку.', true);
       var btn = qs('#ed-save', host); btn.disabled = true;
       BMApi.post('/wings/' + opts.wing.id, { landmarks: pts.length ? pts : null, px_per_mm: ppmInput.value || null })
-        .then(function () { dirty = false; toast('Збережено'); if (opts.onSave) opts.onSave(); })
+        .then(function () { dirty = false; S.editorDirty = false; toast('Збережено'); if (opts.onSave) opts.onSave(); })
         .catch(fail).then(function () { btn.disabled = false; });
+    });
+    b('ed-cancel', function () {
+      if (dirty && !window.confirm('Скасувати всі зміни точок і вийти з редагування?')) return;
+      dirty = false; S.editorDirty = false; window.onbeforeunload = null;
+      if (opts.onCancel) opts.onCancel(); else history.back();
     });
     window.onbeforeunload = function () { return dirty && !opts.local ? 'Є незбережені зміни' : undefined; };
     return ed;
@@ -1520,7 +1534,7 @@
         }).catch(fail);
       } else
       editorUi(qs('#ed'), { src: BMApi.url('/wings/' + id + '/image'), file: w.file_name, points: w.landmarks || [], pxPerMm: w.px_per_mm,
-        wing: w, canEdit: d.can_edit, onSave: function () { BMApi.get('/samples/' + w.sample_id).then(function (s) {
+        wing: w, canEdit: d.can_edit, onCancel: function () { location.hash = '#/sample/' + w.sample_id; }, onSave: function () { BMApi.get('/samples/' + w.sample_id).then(function (s) {
           var next = s.wings.filter(function (x) { return !x.landmarks && !+x.excluded; })[0];
           if (next && window.confirm('Збережено. Перейти до наступного нерозміченого крила (бджола ' + next.bee_no + ')?')) location.hash = '#/wing/' + next.id;
         }); } });
@@ -1559,9 +1573,14 @@
       var mode = (qs('[name=ui_mode]:checked') || {}).value;
       BMApi.post('/me', { name: qs('#f-name').value, ui_mode: mode }).then(loadMe).then(function () { toast('Збережено'); profile(); }).catch(fail);
     });
-    qs('#out').addEventListener('click', function () {
-      BMApi.post('/auth/logout').then(function () { S.me = null; location.hash = '#/'; nav(); }).catch(fail);
-    });
+    qs('#out').addEventListener('click', logout);
+  }
+
+  function logout() {
+    if (S.editor && S.editorDirty && !window.confirm('Є незбережені зміни точок. Все одно вийти?')) { history.back(); return; }
+    window.onbeforeunload = null;
+    BMApi.post('/auth/logout').then(function () { S.me = null; S.norms = null; location.hash = '#/'; nav(); toast('Ви вийшли'); })
+      .catch(function (e) { if (e && e.status === 401) { S.me = null; location.hash = '#/'; nav(); } else fail(e); });
   }
 
   // ───────────────────────────────────── адміністрування ───
@@ -1928,6 +1947,7 @@
   // ───────────────────────────────────────────── запуск ───
   function loadMe() {
     return BMApi.get('/me').then(function (d) {
+      if (d.expired) toast('Сесію закрито через перерву в роботі або закінчення строку входу. Увійдіть ще раз.', true);
       S.me = d.user; S.google = d.google; S.limits = d.limits || {}; S.notice = d.notice; S.norms = d.ua_norms || null;
       var n = document.getElementById('notice');
       if (S.notice) {

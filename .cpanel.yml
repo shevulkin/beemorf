@@ -9,7 +9,7 @@ deployment:
   tasks:
     - export DEPLOYPATH=$HOME/public_html/beemorf
     - /bin/mkdir -p $DEPLOYPATH
-    - /usr/bin/rsync -a --exclude=.git --exclude=.gitignore --exclude=.cpanel.yml --exclude=README.md --exclude=config.local.php --exclude=storage/wings --exclude=storage/sessions --exclude=storage/logs ./ $DEPLOYPATH/
+    - /usr/bin/rsync -a --exclude=.git --exclude=.gitignore --exclude=.cpanel.yml --exclude=README.md --exclude=CLAUDE.md --exclude=.githooks --exclude=config.local.php --exclude=storage/wings --exclude=storage/sessions --exclude=storage/logs ./ $DEPLOYPATH/
     - /bin/chmod 755 $DEPLOYPATH
     - /bin/mkdir -p $DEPLOYPATH/storage/wings $DEPLOYPATH/storage/sessions $DEPLOYPATH/storage/logs
     - /bin/chmod 755 $DEPLOYPATH/storage $DEPLOYPATH/storage/wings $DEPLOYPATH/storage/sessions $DEPLOYPATH/storage/logs

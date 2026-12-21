@@ -1,0 +1,2 @@
+#!/bin/sh
+sh bin/check-secrets.sh || { echo "Пуш зупинено: приберіть секрети з git (див. вище)." >&2; exit 1; }

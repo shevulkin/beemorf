@@ -77,7 +77,8 @@ Client ID і secret вписати в застосунку: Адміністру
 4. У `~/public_html/beemorf/` створити `config.local.php` за зразком (доступи до бази, `admin_emails`).
 5. **Manage → Pull or Deploy → Deploy HEAD Commit**. `.cpanel.yml` копіює код у `public_html/beemorf`
    і виконує `php bin/cli.php migrate`.
-6. Далі кожна зміна: коміт і push у GitHub → cPanel → Update from Remote → Deploy HEAD Commit.
+6. Перед пушем: `sh bin/check-secrets.sh` (хук `.githooks/pre-push` запускає її сам; увімкнути: `git config core.hooksPath .githooks`).
+7. Далі кожна зміна: коміт і push у GitHub → cPanel → Update from Remote → Deploy HEAD Commit.
 
 Фото крил лежать у `storage/wings/` на сервері (у git не потрапляють); резервну копію робити разом із базою.
 PHP: `upload_max_filesize` і `post_max_size` не менше 16M (cPanel → Select PHP Version → Options).
