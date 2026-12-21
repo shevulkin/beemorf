@@ -27,6 +27,82 @@ class Settings
         'o_min_wings'          => ['type' => 'number', 'group' => 'Методика', 'label' => 'Ознайомче (O): крил для оцінки, не менше', 'default' => '10'],
     ];
 
+    /**
+     * Норми українських рас для підказки на сторінці «Розрахунок» (методика 09, таблиця 2.4).
+     * Адміністратор редагує їх у «Адміністрування → Норми рас»; тут - початкові значення.
+     * scale: alp - КІ за Алпатовим 100·b/a у %, goe - за Гетце a/b. ДЗ - частка крил з позитивним / негативним зміщенням, %.
+     * near - підвиди міжнародної класифікації, з якими методика 09 (1.5.2) повʼязує расу; підказка зʼявляється, коли проба до них близька.
+     */
+    public const UA_NORMS_DEFAULT = [
+        'races' => [
+            ['id' => 'steppe', 'name' => 'українська степова', 'near' => ['macedonica']],
+            ['id' => 'carp',   'name' => 'карпатська',         'near' => ['carnica']],
+            ['id' => 'polis',  'name' => 'поліська',           'near' => ['mellifera']],
+        ],
+        'sources' => [
+            ['name' => 'наказ № 234/2015', 'enabled' => true, 'scale' => 'alp', 'ranges' => [
+                'steppe' => ['ci_min' => 55, 'ci_max' => 60, 'pos_min' => 80],
+                'carp'   => ['ci_min' => 45, 'ci_max' => 50, 'pos_min' => 80],
+                'polis'  => ['ci_min' => 60, 'ci_max' => 65, 'neg_min' => 100]]],
+            ['name' => 'монографія 2021', 'enabled' => true, 'scale' => 'alp', 'ranges' => [
+                'steppe' => ['ci_min' => 40, 'ci_max' => 45, 'pos_min' => 80, 'neg_max' => 10],
+                'carp'   => ['ci_min' => 37, 'ci_max' => 43, 'pos_min' => 80, 'neg_max' => 5],
+                'polis'  => ['ci_min' => 54, 'ci_max' => 67, 'pos_max' => 0, 'neg_min' => 100]]],
+            ['name' => 'чинна методика', 'enabled' => true, 'scale' => 'goe', 'ranges' => [
+                'steppe' => ['ci_min' => 2.2, 'ci_max' => 2.5, 'pos_min' => 70, 'pos_max' => 90],
+                'carp'   => ['ci_min' => 2.4, 'ci_max' => 2.6, 'pos_min' => 80],
+                'polis'  => ['ci_min' => 1.4, 'ci_max' => 1.9, 'neg_min' => 85]]],
+        ],
+    ];
+    public const UA_NORM_FIELDS = ['ci_min', 'ci_max', 'pos_min', 'pos_max', 'neg_min', 'neg_max'];
+
+    public static function uaNorms(): array
+    {
+        $raw = self::all()['ua_norms'] ?? '';
+        $j = $raw !== '' ? json_decode($raw, true) : null;
+        return is_array($j) && isset($j['races'], $j['sources']) ? $j : self::UA_NORMS_DEFAULT;
+    }
+
+    /** Перевіряє й очищує норми з адмінки; кидає InvalidArgumentException з поясненням. */
+    public static function cleanUaNorms($in): array
+    {
+        if (!is_array($in) || !isset($in['races'], $in['sources']) || !is_array($in['races']) || !is_array($in['sources']))
+            throw new InvalidArgumentException('Норми: потрібні раси й джерела.');
+        $races = []; $ids = [];
+        foreach ($in['races'] as $r) {
+            $id = preg_replace('/[^a-z0-9_]/', '', strtolower((string)($r['id'] ?? '')));
+            $name = trim((string)($r['name'] ?? ''));
+            if ($name === '') continue;
+            if ($id === '' || isset($ids[$id])) $id = 'r' . (count($ids) + 1);
+            $near = array_values(array_filter(array_map(fn($x) => preg_replace('/[^a-z]/', '', strtolower(trim((string)$x))), (array)($r['near'] ?? []))));
+            $races[] = ['id' => $id, 'name' => mb_substr($name, 0, 80), 'near' => $near];
+            $ids[$id] = true;
+        }
+        if (!$races) throw new InvalidArgumentException('Норми: потрібна хоча б одна раса.');
+        $sources = [];
+        foreach ($in['sources'] as $s) {
+            $name = trim((string)($s['name'] ?? ''));
+            if ($name === '') continue;
+            $scale = ($s['scale'] ?? '') === 'goe' ? 'goe' : 'alp';
+            $ranges = [];
+            foreach ($ids as $id => $_) {
+                $r = $s['ranges'][$id] ?? [];
+                $o = [];
+                foreach (self::UA_NORM_FIELDS as $f) {
+                    $v = $r[$f] ?? '';
+                    if ($v === '' || $v === null) continue;
+                    if (!is_numeric($v)) throw new InvalidArgumentException('«' . $name . '»: ' . $f . ' має бути числом.');
+                    $o[$f] = (float)$v;
+                }
+                if (isset($o['ci_min'], $o['ci_max']) && $o['ci_min'] > $o['ci_max'])
+                    throw new InvalidArgumentException('«' . $name . '»: нижня межа КІ більша за верхню.');
+                if ($o) $ranges[$id] = $o;
+            }
+            $sources[] = ['name' => mb_substr($name, 0, 120), 'enabled' => !empty($s['enabled']), 'scale' => $scale, 'ranges' => $ranges];
+        }
+        return ['races' => $races, 'sources' => $sources];
+    }
+
     private static ?array $cache = null;
 
     public static function all(): array

@@ -285,3 +285,4 @@ details.card > summary { cursor: pointer; }
 .q-ua .tbl td, .q-ua .tbl th { padding: .4rem .7rem; }
 .q-ua p { margin: .3rem 0; }
 .q-types { margin: .1rem 0 .4rem; padding-left: 1.2rem; } .q-types li { margin: .1rem 0; }
+.tbl.nrm input { min-width: 5rem; width: 100%; } .tbl.nrm td:first-child input { min-width: 12rem; } .q-ua .tbl td { white-space: normal; min-width: 11rem; }

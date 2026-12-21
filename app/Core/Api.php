@@ -54,6 +54,8 @@ class Api
         ['GET',  '/admin/overview',             'adminOverview'],
         ['GET',  '/admin/settings',             'adminSettings'],
         ['POST', '/admin/settings',             'adminSettingsSave'],
+        ['GET',  '/admin/norms',                'adminNorms'],
+        ['POST', '/admin/norms',                'adminNormsSave'],
         ['GET',  '/admin/users',                'adminUsers'],
         ['POST', '/admin/users',                'adminUserAdd'],
         ['POST', '/admin/users/(\d+)',          'adminUserSave'],
@@ -82,6 +84,7 @@ class Api
         json_response(['ok' => true, 'user' => $u, 'csrf' => Security::token(),
             'google' => GoogleAuth::configured(),
             'notice' => Settings::get('notice'),
+            'ua_norms' => Settings::uaNorms(),
             'limits' => ['max_upload_mb' => (int)Settings::get('max_upload_mb'),
                          'p_min_bees' => (int)Settings::get('p_min_bees'),
                          'p_min_wings' => (int)Settings::get('p_min_wings'),
@@ -714,6 +717,26 @@ class Api
     {
         self::admin();
         json_response(['ok' => true, 'items' => Settings::forAdmin()]);
+    }
+
+    /** Норми українських рас для підказки (методика 09, таблиця 2.4): читання, збереження, скидання. */
+    private static function adminNorms(): void
+    {
+        self::admin();
+        json_response(['ok' => true, 'norms' => Settings::uaNorms(), 'defaults' => Settings::UA_NORMS_DEFAULT]);
+    }
+
+    private static function adminNormsSave(): void
+    {
+        $u = self::admin();
+        $in = input();
+        if (!empty($in['reset'])) { Settings::set('ua_norms', '', (int)$u['id']); self::audit('settings', null, 'ua_norms: скинуто до методики 09'); }
+        else {
+            $n = Settings::cleanUaNorms($in['norms'] ?? null);
+            Settings::set('ua_norms', json_encode($n, JSON_UNESCAPED_UNICODE), (int)$u['id']);
+            self::audit('settings', null, 'ua_norms');
+        }
+        json_response(['ok' => true, 'norms' => Settings::uaNorms()]);
     }
 
     private static function adminSettingsSave(): void
