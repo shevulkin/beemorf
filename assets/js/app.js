@@ -272,7 +272,7 @@
     if (!autoAvailable()) return Promise.resolve(null);
     var c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
     var x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0);
-    /* Модуль може пройти фото двічі (другий прохід - для фото живої бджоли) і тоді знову повідомляє
+    /* Модуль може пройти фото двічі (другий прохід - для фото крила на тілі бджоли) і тоді знову повідомляє
        search/landmarks від 0. Другий прохід показуємо окремим етапом «Повторний пошук», щоб смужка йшла лише вперед. */
     var seenLm = false, pass2 = false, lastS = 0;
     var prog = onProg && function (stage, f) {
@@ -348,7 +348,7 @@
       '<li>' + L('Крила не мають накладатися одне на одне, без складок; тіло бджоли в кадр не потрібне.', 'Wings must not overlap or fold; the bee body is not needed in the frame.') + '</li>' +
       '<li>' + L('Знімайте строго зверху, паралельно крилу, при рівному світлі без тіней і відблисків.', 'Shoot straight from above, parallel to the wing, in even light without shadows or glare.') + '</li>' +
       '<li>' + L('Крило має бути різким і великим: заповнює кадр або хоча б третину його ширини. Не використовуйте цифровий зум, краще підійдіть ближче або візьміть макролінзу.', 'The wing must be sharp and large: filling the frame or at least a third of its width. Avoid digital zoom; move closer or use a macro lens.') + '</li>' +
-      '<li>' + L('Найточніше - сканер 1200–2400 dpi або камера мікроскопа. Фото живої бджоли розпізнається гірше і частіше потребує перевірки.', 'Most accurate: a 1200–2400 dpi scanner or a microscope camera. Photos of a live bee are recognised worse and more often need checking.') + '</li>' +
+      '<li>' + L('Найточніше - сканер 1200–2400 dpi або камера мікроскопа. Фото крила на тілі бджоли розпізнається гірше і частіше потребує перевірки.', 'Most accurate: a 1200–2400 dpi scanner or a microscope camera. Photos of a wing still on the bee are recognised worse and more often need checking.') + '</li>' +
       '</ul></details></div>' +
       '<details class="small q-opts" id="q-opts"><summary>' + L('Масштаб і код проби (необовʼязково)', 'Scale and sample code (optional)') + '</summary><div class="form cols" style="margin-top:.5rem">' +
       '<div class="field"><label>' + L('Масштаб, пікселів на мм', 'Scale, pixels per mm') + '</label><input type="number" step="any" min="0" id="q-ppm" value="' + esc(Q.ppm) + '">' +
@@ -428,8 +428,8 @@
      (пошук крила, точки, перевірка) приходять від модуля BMAuto через onProgress, якщо він їх повідомляє;
      інакше шкала рухається за оцінкою часу (≈1,3 с на мегапіксель) і перескакує, коли етап справді завершено. */
   var STAGES = { load: ['Завантаження фото', 0, 8], prep: ['Підготовка зображення', 8, 14], search: ['Пошук крила', 14, 40],
-    landmarks: ['Розстановка точок', 40, 58], retry: ['Повторний пошук (фото живої бджоли)', 58, 74],
-    check: ['Перевірка крила', 74, 78], nn: ['Нейромережа (фото живої бджоли)', 78, 92], classify: ['Класифікація', 92, 100] };
+    landmarks: ['Розстановка точок', 40, 58], retry: ['Повторний пошук крила', 58, 74],
+    check: ['Перевірка крила', 74, 78], nn: ['Пошук нейромережею', 78, 92], classify: ['Класифікація', 92, 100] };
   function setStage(it, st, f) {
     var g = STAGES[st] || STAGES.search;
     it.stage = st; it.pct = Math.max(it.pct || 0, g[1] + (g[2] - g[1]) * Math.min(1, Math.max(0, f || 0)));
