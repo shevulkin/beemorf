@@ -724,7 +724,7 @@
       var body = rows.map(function (r) {
         var a = r.g.ci_min != null ? X(r.g.ci_min) : 0, b = r.g.ci_max != null ? X(r.g.ci_max) : 100;
         var res = r.ciOk ? '<span class="ok-t">✓ так</span>' : '<span class="muted">✗ ні</span>';
-        return '<div class="sc-row' + (r.ciOk && !r.off ? ' on' : '') + '"><span class="sc-lab">' + esc(raceUk(r.rc)) + '<small>' + esc(r.src.name) + (r.off ? ' · інша шкала, у висновок не входить' : '') + '</small></span>' +
+        return '<div class="sc-row' + (r.ciOk && !r.off ? ' on' : '') + '"><span class="sc-lab">' + esc(raceUk(r.rc)) + '<small>' + esc(r.src.name) + (r.off ? ' · у висновок не входить' + (/steppe|carp/.test(r.rc.id) ? ': норма наказу не підтверджується сучасними вимірами' : '') : '') + '</small></span>' +
           '<span class="sc-track"><i class="sc-bar' + (r.g.ci_min == null ? ' open-l' : '') + (r.g.ci_max == null ? ' open-r' : '') + '" style="left:' + a.toFixed(2) + '%;width:' + Math.max(0.8, b - a).toFixed(2) + '%"></i>' + line + '</span>' +
           '<span class="sc-res">' + res + '</span></div>';
       }).join('');
@@ -752,7 +752,7 @@
     var src = {}; E.rows.forEach(function (r) { src[r.src.name] = r.src; });
     return '<p class="small">Кожен рядок - норма однієї раси за одним джерелом (смуга), червона лінія - ваше крило. Зелена смуга - ваше значення в межах норми.</p>' +
       block('goe') + block('alp') + dsBlock +
-      '<p class="small muted">Кубітальний індекс подано у двох шкалах: «a/b» (за Гетце) і у відсотках (за Алпатовим). Джерела дають норми в різних шкалах, а прямо перераховувати одну в одну не можна, тому кожна шкала окремо.</p>' +
+      '<p class="small muted">Кубітальний індекс подано двічі: як відношення a/b (за Гетце) і в відсотках (за Алпатовим, b/a × 100 %). Це той самий індекс. Норми наказу № 234/2015 у висновок не входять: для степової й карпатської вони не підтверджуються сучасними вимірами (Galatyuk et al. 2023 та еталонні крила).</p>' +
       '<details class="small"><summary>Точні норми і джерела</summary><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Раса</th><th>Джерело</th><th>Норма</th><th>Кубітальний індекс</th><th>Зміщення</th></tr></thead><tbody>' +
       E.rows.map(function (r) { return '<tr><td>' + esc(raceUk(r.rc)) + '</td><td>' + esc(r.src.name) + '</td><td>' + esc(normTxt(r.g, r.scale, true)) + '</td><td>' + (r.hasCi ? (r.ciOk ? '✓' : '✗') : 'норми немає') + '</td><td>' + (r.hasDs ? (r.dsOk ? '✓' : '✗') : 'норми немає') + '</td></tr>'; }).join('') +
       '</tbody></table></div><ul>' + Object.keys(src).map(function (k) { return '<li><b>' + esc(k) + '</b>: ' + esc(src[k].cite || '') + '</li>'; }).join('') +

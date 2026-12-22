@@ -47,7 +47,7 @@ class Security
         header('X-Frame-Options: SAMEORIGIN');
         // Камера потрібна: фото крила можна зняти телефоном просто з застосунку.
         header('Permissions-Policy: camera=(self), microphone=(), geolocation=(self), payment=()');
-        header("Content-Security-Policy: default-src 'self'; img-src 'self' data: blob:; "
+        header("Content-Security-Policy: default-src 'self'; img-src 'self' data: blob: https://lh3.googleusercontent.com; "
              . "style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self'; "
              . "frame-ancestors 'self'; base-uri 'self'; form-action 'self'");
         if (cfg('hsts') && !empty($_SERVER['HTTPS'])) {

@@ -197,6 +197,7 @@ class Schema
         self::addIndex('wings', 'ix_wings_user_sha', '(user_id, sha256)');
         // v5: анонімна статистика вимірів сторінки «Крило» (окремо від експертної бази).
         Stats::createTable();
+        Stats::createDaily();
         self::addColumn('stats_runs', 'who', "ENUM('guest','user') NOT NULL DEFAULT 'guest' AFTER device");
         self::addColumn('stats_runs', 'country', "CHAR(2) NULL AFTER day");
         self::addIndex('stats_runs', 'ix_stats_country', '(country, day)');

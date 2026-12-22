@@ -75,6 +75,9 @@ class Settings
                 'carnica' => ['ci_min' => 2.5]]],
             ['name' => 'Стандарт карніки, Словенія 2005 (09, Е.2)', 'cite' => 'Rejski program za kranjsko čebelo (Apis mellifera carnica). Čebelarska zveza Slovenije, Kmetijski inštitut Slovenije, 2005. https://czs.si/wp-content/uploads/2025/11/REJSKI20PROGRAM.pdf', 'enabled' => true, 'scale' => 'goe', 'ranges' => [
                 'carnica' => ['ci_min' => 2.4, 'ci_max' => 3.0, 'prob_min' => 6.4, 'prob_max' => 6.8, 'hair_min' => 0.25, 'hair_max' => 0.35]]],
+            // Українська степова: сучасні виміри еталонних кластерів (той самий спосіб, що на сайті). Наукові дані, не стандарт.
+            ['name' => 'Galatyuk et al. 2023, наукові дані (не стандарт)', 'cite' => 'Galatyuk O. et al. Морфометрична характеристика бджіл української степової породи. Вісник БНАУ, 2023, 178(1), 74–87. https://doi.org/10.33245/2310-9289-2023-178-1-74-87', 'enabled' => true, 'scale' => 'goe', 'ranges' => [
+                'steppe' => ['ci_min' => 2.16, 'ci_max' => 2.47]]],
             // Племінний стандарт темної лісової бджоли, Швейцарія: КІ за Гетце в середньому нижче 2, дискоїдальне зміщення відʼємне
             // (у середньому по сімʼї; тут - більшість бджіл з відʼємним ДЗ).
             ['name' => 'Стандарт темної лісової, apisuisse 2013', 'cite' => 'apisuisse. Herdebuchreglement für die Dunkle Biene (Apis mellifera mellifera), 14.03.2013, п. 2.3. https://apis-mellifera-mellifera.de/downloads/herdebuchreglement_2013d1.pdf', 'enabled' => true, 'scale' => 'goe', 'ranges' => [
@@ -89,7 +92,7 @@ class Settings
     /** Відтінок опушення (паспорт, owner_hair_shade): ті самі значення, що в бланку. */
     public const COLOURS = ['сірий', 'світло-сірий', 'темно-сірий'];
     /** Версія набору ознак у нормах: збережені адміном норми старішої версії доповнюються новими ознаками з типових. */
-    public const NORMS_REV = 3;
+    public const NORMS_REV = 4;
 
     public static function uaNorms(): array
     {
@@ -109,7 +112,7 @@ class Settings
                 }
             }
             unset($src);
-            // Rev 3: нові джерела з типових норм, яких у збережених ще немає (за назвою).
+            // Rev 3+: нові джерела з типових норм, яких у збережених ще немає (за назвою).
             $have = array_column($j['sources'], 'name');
             foreach (self::UA_NORMS_DEFAULT['sources'] as $d) if (!in_array($d['name'], $have, true)) $j['sources'][] = $d;
             $j['rev'] = self::NORMS_REV;

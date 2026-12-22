@@ -85,6 +85,9 @@ class Stats
         // Той самий набір фото вже записано іншим виміром: не додаємо (повторне сканування).
         $dup = DB::val('SELECT COUNT(*) FROM stats_runs WHERE set_hash = ? AND run_key <> ?', [$set, $run]);
         if ($dup) return;
+        // Вимір, записаний у попередній день, змінився: підсумок того дня перераховується при наступному відкритті панелі.
+        $old = DB::val('SELECT day FROM stats_runs WHERE run_key = ?', [$run]);
+        if ($old && $old < date('Y-m-d')) DB::query('DELETE FROM stats_daily WHERE day = ?', [$old]);
         DB::query('INSERT INTO stats_runs (run_key, set_hash, day, country, region, device, who, n_photos, n_ok, n_check, n_fail, fails, ci_mean, alp_mean, races, site_ver)
                    VALUES (?, ?, CURDATE(), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                    ON DUPLICATE KEY UPDATE set_hash = VALUES(set_hash), country = VALUES(country), region = VALUES(region), n_photos = VALUES(n_photos), n_ok = VALUES(n_ok),
@@ -160,44 +163,110 @@ class Stats
         return [implode(' AND ', $w), $p];
     }
 
-    /** Зведення для панелі адміністратора. */
+    /** Денні підсумки: панель читає їх, а не сирі рядки, тож швидкість не залежить від кількості вимірів.
+     *  Минулі дні рахуються раз (і наново, якщо вимір того дня змінився), сьогодні перераховується при кожному відкритті. */
+    public static function createDaily(): void
+    {
+        DB::query("CREATE TABLE IF NOT EXISTS stats_daily (
+            day DATE NOT NULL,
+            country CHAR(2) NOT NULL DEFAULT '',
+            region VARCHAR(8) NOT NULL DEFAULT '',
+            device ENUM('mobile','tablet','desktop') NOT NULL,
+            who ENUM('guest','user') NOT NULL,
+            runs INT UNSIGNED NOT NULL, photos INT UNSIGNED NOT NULL, ok INT UNSIGNED NOT NULL, chk INT UNSIGNED NOT NULL, fail INT UNSIGNED NOT NULL,
+            ci_sum DOUBLE NOT NULL DEFAULT 0, ci_n INT UNSIGNED NOT NULL DEFAULT 0,
+            sizes JSON NULL, ci_bins JSON NULL, fails JSON NULL, races JSON NULL,
+            PRIMARY KEY (day, country, region, device, who)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+    }
+
+    private static function sizeBin(int $n): string
+    {
+        return $n === 1 ? '1' : ($n < 5 ? '2–4' : ($n < 10 ? '5–9' : ($n < 20 ? '10–19' : ($n < 30 ? '20–29' : '30+'))));
+    }
+
+    /** Перерахувати підсумки одного дня. */
+    private static function rollDay(string $day): void
+    {
+        $g = [];
+        $st = DB::query('SELECT country, region, device, who, n_photos, n_ok, n_check, n_fail, fails, ci_mean, races FROM stats_runs WHERE day = ?', [$day]);
+        while ($r = $st->fetch()) {
+            $k = ($r['country'] ?? '') . '|' . ($r['region'] ?? '') . '|' . $r['device'] . '|' . $r['who'];
+            $o = &$g[$k];
+            if ($o === null) $o = ['country' => (string)($r['country'] ?? ''), 'region' => (string)($r['region'] ?? ''), 'device' => $r['device'], 'who' => $r['who'],
+                                   'runs' => 0, 'photos' => 0, 'ok' => 0, 'chk' => 0, 'fail' => 0, 'ci_sum' => 0.0, 'ci_n' => 0, 'sizes' => [], 'ci_bins' => [], 'fails' => [], 'races' => []];
+            $o['runs']++; $o['photos'] += (int)$r['n_photos']; $o['ok'] += (int)$r['n_ok']; $o['chk'] += (int)$r['n_check']; $o['fail'] += (int)$r['n_fail'];
+            $sb = self::sizeBin((int)$r['n_photos']); $o['sizes'][$sb] = ($o['sizes'][$sb] ?? 0) + 1;
+            if ($r['ci_mean'] !== null) {
+                $o['ci_sum'] += (float)$r['ci_mean']; $o['ci_n']++;
+                $cb = number_format(floor((float)$r['ci_mean'] * 10) / 10, 1, '.', ''); $o['ci_bins'][$cb] = ($o['ci_bins'][$cb] ?? 0) + 1;
+            }
+            foreach ((array)json_decode((string)$r['fails'], true) as $fk => $fv) $o['fails'][$fk] = ($o['fails'][$fk] ?? 0) + (int)$fv;
+            foreach ((array)json_decode((string)$r['races'], true) as $rk) $o['races'][$rk] = ($o['races'][$rk] ?? 0) + 1;
+            unset($o);
+        }
+        DB::query('DELETE FROM stats_daily WHERE day = ?', [$day]);
+        foreach ($g as $o) {
+            DB::query('INSERT INTO stats_daily (day, country, region, device, who, runs, photos, ok, chk, fail, ci_sum, ci_n, sizes, ci_bins, fails, races)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                [$day, $o['country'], $o['region'], $o['device'], $o['who'], $o['runs'], $o['photos'], $o['ok'], $o['chk'], $o['fail'], $o['ci_sum'], $o['ci_n'],
+                 json_encode($o['sizes']), json_encode($o['ci_bins']), json_encode($o['fails']), json_encode($o['races'])]);
+        }
+    }
+
+    /** Дорахувати дні, яких ще немає в підсумках, і сьогоднішній день. */
+    private static function ensureDaily(): void
+    {
+        $todo = DB::all("SELECT r.day FROM (SELECT DISTINCT day FROM stats_runs WHERE day < CURDATE()) r
+                         LEFT JOIN (SELECT DISTINCT day FROM stats_daily) d ON d.day = r.day WHERE d.day IS NULL");
+        foreach ($todo as $t) self::rollDay((string)$t['day']);
+        self::rollDay(date('Y-m-d'));
+    }
+
+    /** Зведення для панелі адміністратора (з денних підсумків). */
     public static function summary(array $q): array
     {
-        [$w, $p] = self::where($q);
-        $tot = DB::row("SELECT COUNT(*) runs, COALESCE(SUM(n_photos),0) photos, COALESCE(SUM(n_ok),0) ok, COALESCE(SUM(n_check),0) chk,
-                        COALESCE(SUM(n_fail),0) fail, AVG(ci_mean) ci FROM stats_runs WHERE $w", $p);
-        $days = DB::all("SELECT day, COUNT(*) runs, SUM(n_photos) photos, SUM(n_fail) fail FROM stats_runs WHERE $w GROUP BY day ORDER BY day", $p);
-        $countries = DB::all("SELECT country, COUNT(*) runs, AVG(ci_mean) ci FROM stats_runs WHERE $w GROUP BY country ORDER BY runs DESC", $p);
-        // Області: лише від зареєстрованих. Область, де пасіки мають менше ніж 3 користувачі, не показуємо окремо (щоб не виказати людину).
+        self::ensureDaily();
+        $q2 = $q; if (($q2['region'] ?? '') === 'none') $q2['region'] = '';
+        [$w, $p] = self::where($q2);
+        if (($q['region'] ?? '') === 'none') $w .= " AND region = ''";
         $safe = self::safeRegions();
-        $regions = [];
-        foreach (DB::all("SELECT region, COUNT(*) runs, SUM(n_photos) photos, AVG(ci_mean) ci FROM stats_runs WHERE $w AND region IS NOT NULL GROUP BY region", $p) as $r) {
-            $k = isset($safe[$r['region']]) ? $r['region'] : 'other';
-            $o = $regions[$k] ?? ['region' => $k, 'runs' => 0, 'photos' => 0, 'ci_sum' => 0.0, 'ci_n' => 0];
-            $o['runs'] += (int)$r['runs']; $o['photos'] += (int)$r['photos'];
-            if ($r['ci'] !== null) { $o['ci_sum'] += (float)$r['ci'] * (int)$r['runs']; $o['ci_n'] += (int)$r['runs']; }
-            $regions[$k] = $o;
+        $tot = ['runs' => 0, 'photos' => 0, 'ok' => 0, 'chk' => 0, 'fail' => 0, 'ci' => null];
+        $days = []; $countries = []; $regions = []; $devices = []; $who = []; $sizes = []; $ci = []; $fails = []; $races = []; $ciS = 0.0; $ciN = 0;
+        $add = function (array &$m, string $k, array $o) {
+            $m[$k] = $m[$k] ?? ['runs' => 0, 'photos' => 0, 'fail' => 0, 'ci_sum' => 0.0, 'ci_n' => 0];
+            $m[$k]['runs'] += (int)$o['runs']; $m[$k]['photos'] += (int)$o['photos']; $m[$k]['fail'] += (int)$o['fail'];
+            $m[$k]['ci_sum'] += (float)$o['ci_sum']; $m[$k]['ci_n'] += (int)$o['ci_n'];
+        };
+        $st = DB::query("SELECT * FROM stats_daily WHERE $w", $p);
+        while ($o = $st->fetch()) {
+            foreach (['runs', 'photos', 'ok', 'chk', 'fail'] as $k) $tot[$k] += (int)$o[$k];
+            $ciS += (float)$o['ci_sum']; $ciN += (int)$o['ci_n'];
+            $add($days, (string)$o['day'], $o); $add($countries, (string)$o['country'], $o);
+            if ($o['region'] !== '') $add($regions, isset($safe[$o['region']]) ? $o['region'] : 'other', $o);
+            $devices[$o['device']] = ($devices[$o['device']] ?? 0) + (int)$o['runs'];
+            $who[$o['who']] = ($who[$o['who']] ?? 0) + (int)$o['runs'];
+            foreach ((array)json_decode((string)$o['sizes'], true) as $k => $v) $sizes[$k] = ($sizes[$k] ?? 0) + $v;
+            foreach ((array)json_decode((string)$o['ci_bins'], true) as $k => $v) $ci[$k] = ($ci[$k] ?? 0) + $v;
+            foreach ((array)json_decode((string)$o['fails'], true) as $k => $v) $fails[$k] = ($fails[$k] ?? 0) + $v;
+            foreach ((array)json_decode((string)$o['races'], true) as $k => $v) $races[$k] = ($races[$k] ?? 0) + $v;
         }
-        $regions = array_values(array_map(fn($o) => ['region' => $o['region'], 'runs' => $o['runs'], 'photos' => $o['photos'], 'ci' => $o['ci_n'] ? $o['ci_sum'] / $o['ci_n'] : null], $regions));
-        usort($regions, fn($a, $b) => $b['runs'] <=> $a['runs']);
-        $devices = DB::all("SELECT device, COUNT(*) runs FROM stats_runs WHERE $w GROUP BY device", $p);
-        $who = DB::all("SELECT who, COUNT(*) runs FROM stats_runs WHERE $w GROUP BY who", $p);
-        $sizes = DB::all("SELECT CASE WHEN n_photos = 1 THEN '1' WHEN n_photos < 5 THEN '2–4' WHEN n_photos < 10 THEN '5–9'
-                          WHEN n_photos < 20 THEN '10–19' WHEN n_photos < 30 THEN '20–29' ELSE '30+' END b, COUNT(*) runs
-                          FROM stats_runs WHERE $w GROUP BY b", $p);
-        $ci = DB::all("SELECT ROUND(FLOOR(ci_mean * 10) / 10, 1) b, COUNT(*) runs FROM stats_runs WHERE $w AND ci_mean IS NOT NULL GROUP BY b ORDER BY b", $p);
-        $fails = []; $races = []; $raceReg = [];
-        foreach (DB::all("SELECT region, fails, races FROM stats_runs WHERE $w AND (fails IS NOT NULL OR races IS NOT NULL)", $p) as $r) {
-            foreach ((array)json_decode((string)$r['fails'], true) as $k => $v) $fails[$k] = ($fails[$k] ?? 0) + (int)$v;
-            foreach ((array)json_decode((string)$r['races'], true) as $k) {
-                $races[$k] = ($races[$k] ?? 0) + 1;
-                $rg = $r['region'] === null ? 'none' : (isset($safe[$r['region']]) ? $r['region'] : 'other');
-                $raceReg[$rg][$k] = ($raceReg[$rg][$k] ?? 0) + 1;
-            }
-        }
-        arsort($fails); arsort($races);
-        return ['totals' => $tot, 'days' => $days, 'regions' => $regions, 'countries' => $countries, 'devices' => $devices, 'who' => $who, 'sizes' => $sizes, 'ci' => $ci,
-                'fails' => $fails, 'races' => $races, 'race_regions' => $raceReg, 'region_names' => self::REGIONS];
+        $tot['ci'] = $ciN ? $ciS / $ciN : null;
+        $list = function (array $m, string $key) {
+            $out = [];
+            foreach ($m as $k => $o) $out[] = [$key => $k === '' ? null : (string)$k, 'runs' => $o['runs'], 'photos' => $o['photos'], 'fail' => $o['fail'], 'ci' => $o['ci_n'] ? $o['ci_sum'] / $o['ci_n'] : null];
+            return $out;
+        };
+        ksort($days); ksort($ci, SORT_NUMERIC); arsort($fails); arsort($races);
+        $byRuns = fn($a, $b) => $b['runs'] <=> $a['runs'];
+        $c = $list($countries, 'country'); usort($c, $byRuns);
+        $r = $list($regions, 'region'); usort($r, $byRuns);
+        return ['totals' => $tot, 'days' => $list($days, 'day'), 'regions' => $r, 'countries' => $c,
+                'devices' => array_map(fn($k, $v) => ['device' => $k, 'runs' => $v], array_keys($devices), $devices),
+                'who' => array_map(fn($k, $v) => ['who' => $k, 'runs' => $v], array_keys($who), $who),
+                'sizes' => array_map(fn($k, $v) => ['b' => (string)$k, 'runs' => $v], array_keys($sizes), $sizes),
+                'ci' => array_map(fn($k, $v) => ['b' => (string)$k, 'runs' => $v], array_keys($ci), $ci),
+                'fails' => $fails, 'races' => $races, 'region_names' => self::REGIONS];
     }
 
     /** Області, де пасіки мають щонайменше 3 різних користувачі. */

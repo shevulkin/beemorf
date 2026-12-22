@@ -826,6 +826,7 @@ class Api
         if ((string)(input()['confirm'] ?? '') !== 'yes') api_error('Потрібне підтвердження.', 422);
         $n = (int)DB::val('SELECT COUNT(*) FROM stats_runs');
         DB::query('TRUNCATE TABLE stats_runs');
+        DB::query('TRUNCATE TABLE stats_daily');
         self::audit('stats.clear', null, 'рядків: ' . $n);
         json_response(['ok' => true, 'deleted' => $n]);
     }
