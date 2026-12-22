@@ -346,7 +346,7 @@
     set('<h1>' + L('Морфометрія крила', 'Wing morphometry') + '</h1><div id="q-start">' +
       '<p class="muted">' + L('Завантажте одне чи кілька фото правого переднього крила. Точки ставляться автоматично, ' +
       'результат зʼявляється одразу. Фото не залишають ваш пристрій.', 'Upload one or more photos of the right forewing. The 19 landmarks are placed automatically and results appear at once. Photos never leave your device.') + '</p>' +
-      (verText() ? '<p class="small muted q-ver" title="Перша цифра змінюється, коли змінюються результати; тоді старі виміри варто перерахувати.">' + esc(verText()) + '</p>' : '') +
+      verTag() +
       (autoAvailable() ? '' : '<div class="callout">' + L('Модуль розпізнавання крила не завантажився. Оновіть сторінку.', 'The wing recognition module did not load. Reload the page.') + '</div>') +
       '<div class="drop" id="q-drop"><p><b>' + L('Перетягніть фото сюди', 'Drop photos here') + '</b><br><span class="small muted">' + L('JPG або PNG, можна багато фото або цілу папку', 'JPG or PNG, many photos or a whole folder') + '</span></p>' +
       '<div class="btns" style="justify-content:center">' +
@@ -604,14 +604,19 @@
     var v = [S.algoVer && 'розпізнавання ' + verShort(S.algoVer), V.formulas && 'формули ' + V.formulas, S.normsVer && 'норми ' + S.normsVer].filter(Boolean).join(', ');
     return v ? ' · BeeMorf ' + (V.site || '') + ' (' + v + ')' : '';
   }
-  function verText() { var t = verLine(); return t ? 'Аналізуємо версією ' + t.slice(3) : ''; }
+  /* Маленька позначка «v1.0.0»; складові версії відкриваються натисканням. */
+  function verTag(extra) {
+    var V = S.versions || {}; if (!V.site) return '';
+    var v = [S.algoVer && 'розпізнавання ' + verShort(S.algoVer), V.formulas && 'формули ' + V.formulas, S.normsVer && 'норми ' + S.normsVer].filter(Boolean).join(', ');
+    return '<details class="ver-tag"><summary>v' + esc(V.site) + '</summary>' + (extra ? esc(extra) + '. ' : '') + 'Версії: ' + esc(v) + '. Перша цифра змінюється, коли змінюються результати.</details>';
+  }
   function verShort(v) { return String(v || '').split('+')[0]; }
   function qWhen(done) {
     if (!done.length) return '';
     if (!Q.at) Q.at = new Date();
     var V = S.versions || {};
     var v = [S.algoVer && 'розпізнавання ' + verShort(S.algoVer), V.formulas && 'формули ' + V.formulas, S.normsVer && 'норми ' + S.normsVer].filter(Boolean).join(', ');
-    return '<p class="q-when small muted">Аналіз: ' + esc(fmtWhen(Q.at)) + (v ? ' · <span title="' + esc((S.algoVer || '') + ' · ' + (V.rule || '')) + '">версії: ' + esc(v) + '</span>' : '') + '</p>';
+    return '<div class="q-when small muted">Аналіз: ' + esc(fmtWhen(Q.at)) + ' ' + verTag() + '</div>';
   }
   function statsBox() {
     var raw = S.rawOn === false ? '' : S.me ? 'Координати 19 точок кожного крила, розмір і назва файлу зберігаються у вашому кабінеті: за методикою сирі дані мають бути завжди, щоб результат можна було перерахувати. Саме фото не надсилається. '
@@ -1733,7 +1738,7 @@
     if (last) parts.push('аналіз: <b>' + esc(fmtWhen(last)) + '</b>');
     var a = Object.keys(algos);
     var ver = (a.length ? 'розпізнавання ' + a.join(', ') : '') + (d.morph && d.morph.norms_ver ? (a.length ? '; ' : '') + 'норми ' + d.morph.norms_ver : '');
-    return '<p class="small muted s-dates">' + parts.join(' · ') + (ver ? '<br><span title="Версії, з якими пораховано. Якщо сайт оновить розпізнавання чи норми, буде видно, що змінились бджоли, а не сайт.">Версії: ' + esc(ver) + '</span>' : '') + '</p>';
+    return '<div class="small muted s-dates">' + parts.join(' · ') + (ver ? ' <details class="ver-tag"><summary>версії</summary>' + esc(ver) + '. Якщо сайт оновить розпізнавання чи норми, буде видно, що змінились бджоли, а не сайт.</details>' : '') + '</div>';
   }
 
   function sample(id, tab) {

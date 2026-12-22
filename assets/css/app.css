@@ -423,3 +423,8 @@ canvas.thumb-pts { max-width: 100%; height: auto; border-radius: 8px; background
 .fam-chart circle { fill: currentColor; }
 .fam-chart text { font-size: 10px; fill: var(--muted); }
 @media (max-width: 600px) { .fam-races { columns: 1; } }
+/* Позначка версії: дрібно, складові за натисканням */
+.ver-tag { display: inline; font-size: 11px; color: var(--muted); }
+.ver-tag summary { display: inline; margin-right: .4em; cursor: pointer; list-style: none; opacity: .7; }
+.ver-tag summary::-webkit-details-marker { display: none; }
+.ver-tag[open] { display: block; margin-top: .2rem; }
