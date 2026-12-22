@@ -291,8 +291,12 @@ details.card > summary { cursor: pointer; }
 .q-del { padding: .15rem .55rem; margin-right: .35rem; }
 .q-failin { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; position: sticky; left: 0; max-width: 70vw; }
 .q-fail td, .q-fail th { background: color-mix(in srgb, var(--danger, #d33) 5%, transparent); }
-.q-sum .q-verdict { display: flex; align-items: center; gap: .9rem; font-size: 1.15rem; }
-.q-lin { display: inline-grid; place-items: center; width: 2.6rem; height: 2.6rem; border-radius: 12px; color: #fff; font-weight: 700; font-size: 1.3rem; }
+.q-verdict h3 { margin: .45rem 0 .3rem; font-size: 1.35rem; line-height: 1.25; }
+.q-verdict p { margin: .25rem 0; }
+.q-badge { display: inline-block; padding: .2rem .7rem; border-radius: 99px; font-size: .8rem; font-weight: 600; color: #fff; }
+.q-verdict.ok .q-badge { background: #15803d; } .q-verdict.mid .q-badge { background: #a16207; } .q-verdict.low .q-badge { background: #b91c1c; }
+.q-pro { margin-top: .6rem; } .q-pro summary { cursor: pointer; }
+.q-sum { margin-bottom: 1rem; }
 .q-tabs { width: fit-content; max-width: 100%; }
 .q-tabs a { cursor: pointer; }
 .q-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; }
@@ -311,3 +315,5 @@ details.card > summary { cursor: pointer; }
 .lead-v { font-size: 1.05rem; margin: .25rem 0 .75rem; }
 canvas.thumb-pts { max-width: 100%; height: auto; border-radius: 8px; background: #111; }
 .q-tips { margin: .75rem 0; } .q-tips ul { margin: .5rem 0 0; padding-left: 1.2rem; } .q-tips summary { cursor: pointer; }
+@media (max-width: 600px) { .restbl.compact th, .restbl.compact td { padding: .45rem .4rem; } .restbl.compact .q-mini { width: 56px; } .restbl.compact tbody th { max-width: 5.5rem; overflow: hidden; text-overflow: ellipsis; } .restbl.compact td:nth-child(3) { white-space: normal; } }
+.sw-upd { position: fixed; left: 50%; bottom: calc(1rem + var(--safe-b)); transform: translateX(-50%); z-index: 60; display: flex; gap: .75rem; align-items: center; max-width: calc(100% - 2rem); padding: .6rem .9rem; border-radius: 14px; background: var(--glass); box-shadow: 0 6px 24px rgba(0,0,0,.18); font-size: .9rem; }

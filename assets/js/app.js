@@ -32,6 +32,7 @@
     if (isNaN(x)) return esc(v);
     return x.toLocaleString(LANG === 'en' ? 'en-GB' : 'uk-UA', { useGrouping: false, minimumFractionDigits: n || 0, maximumFractionDigits: n == null ? 3 : n });
   }
+  var SW_PENDING = false, DIRTY = false;
   function toast(msg, err) {
     var t = document.getElementById('toast');
     t.textContent = msg; t.className = 'show' + (err ? ' err' : '');
@@ -124,6 +125,9 @@
   });
   window.addEventListener('popstate', route);
   function route() {
+    // Нова версія сайту чекала, поки користувач закінчить: перехід на іншу сторінку - зручний момент оновитись.
+    if (SW_PENDING && !(Q.items.length || S.editor)) { location.reload(); return; }
+    DIRTY = false;
     if (S.editor) { S.editor.destroy(); S.editor = null; }
     var h = curPath();
     var pub = h.split('?')[0].replace(/^\//, '');
@@ -571,7 +575,7 @@
   /* Розгорнутий рядок: малюнок з точками й відрізками, довжини a і b, координати 19 точок (y від низу, як у CSV/TPS). */
   function detailRow(it) {
     var r = it.r, k = parseFloat(Q.ppm), u = k ? L(' мм', ' mm') : L(' пікс', ' px'), Ln = function (v) { return fmt(k ? v / k : v, k ? 3 : 1); };
-    return '<tr class="q-det"><td colspan="14"><div class="q-det-in"><canvas class="q-fig" data-t="' + it.id + '" title="' + L('Збільшити', 'Enlarge') + '"></canvas><div>' +
+    return '<tr class="q-det"><td colspan="' + (Q.full ? 14 : 7) + '"><div class="q-det-in"><canvas class="q-fig" data-t="' + it.id + '" title="' + L('Збільшити', 'Enlarge') + '"></canvas><div>' +
       '<p class="small" style="margin-top:0">' + L('Жилка a (2–4) ', 'Vein a (2–4) ') + Ln(r.ci_a) + u + L(' · жилка b (1–2) ', ' · vein b (1–2) ') + Ln(r.ci_b) + u +
       (r.centroid_mm ? L(' · розмір центроїда ', ' · centroid size ') + fmt(r.centroid_mm, 3) + L(' мм', ' mm') : '') + '</p>' +
       '<div class="q-coords">' + it.landmarks.map(function (p, i) { return '<span><b>' + (i + 1) + '</b> ' + (+p[0]).toFixed(2) + '; ' + (it.h - p[1]).toFixed(2) + '</span>'; }).join('') + '</div>' +
@@ -579,30 +583,37 @@
       '<div class="btns"><button class="btn sm" data-z="' + it.id + '">' + L('Збільшити і зберегти PNG', 'Enlarge and save PNG') + '</button><button class="btn sm" data-q="' + it.id + '">' + L('Виправити точки', 'Correct points') + '</button></div>' +
       '</div></div></td></tr>';
   }
+  function plainCells(c) {
+    if (!c) return '<td></td><td></td>';
+    var t = c.subspecies[0], low = sure(t.p).k === 'low' || c.lineage[0].name !== SSP_LIN[t.name];
+    return '<td>' + esc(ukName(t.name)) + (low ? ' <span class="warn-t" title="Низька впевненість">?</span>' : '') + '</td><td class="num">' + fmt(t.p * 100, 0) + '</td>';
+  }
   function resTable(done) {
-    var head = '<tr><th></th><th>' + L('Файл', 'File') + '</th><th>' + L('Лінія', 'Lineage') + '</th><th>%</th><th>' + L('Підвид', 'Subspecies') + ' 1</th><th>%</th><th>' + L('Підвид', 'Subspecies') + ' 2</th><th>%</th><th>' + L('Підвид', 'Subspecies') + ' 3</th><th>%</th>' +
+    var full = !!Q.full, nc = full ? 12 : 5, cells = full ? clsCells : plainCells;
+    var head = !full ? '<tr><th></th><th>Файл</th><th>Схоже на</th><th>Збіг, %</th><th>КІ a/b</th><th>' + L('ДЗ, °', 'DS, °') + '</th><th>' + L('Статус', 'Status') + '</th></tr>' : '<tr><th></th><th>' + L('Файл', 'File') + '</th><th>' + L('Лінія', 'Lineage') + '</th><th>%</th><th>' + L('Підвид', 'Subspecies') + ' 1</th><th>%</th><th>' + L('Підвид', 'Subspecies') + ' 2</th><th>%</th><th>' + L('Підвид', 'Subspecies') + ' 3</th><th>%</th>' +
       '<th>' + L('КІ a/b (90 % межі)', 'CI a/b (90 % range)') + '</th><th>' + L('Алпатов, %', 'Alpatov, %') + '</th><th>' + L('ДЗ, °', 'DS, °') + '</th><th>' + L('Статус', 'Status') + '</th></tr>';
     var dsv = function (a) { return a == null ? '' : (a > 0.05 ? '+' : a < -0.05 ? '−' : '') + fmt(Math.abs(a), 1); };
     var rows = Q.items.map(function (it) {
       var r = it.r;
-      if (it.st === 'run') return '<tr><td><canvas class="q-mini" data-t="' + it.id + '"></canvas></td><th>' + esc(it.file) + '</th><td colspan="12">' +
+      if (it.st === 'run') return '<tr><td><canvas class="q-mini" data-t="' + it.id + '"></canvas></td><th>' + esc(it.file) + '</th><td colspan="' + nc + '">' +
         '<div class="q-bar sm"><i id="pb-' + it.id + '" style="width:' + Math.round(it.pct || 0) + '%"></i></div><span class="small" id="ps-' + it.id + '">' + (STAGES[it.stage] ? STAGES[it.stage][0] : '') + '</span></td></tr>';
-      if (it.bad || it.st === 'need') return '<tr class="q-fail"><td><canvas class="q-mini" data-t="' + it.id + '"></canvas></td><th>' + esc(it.file) + '</th><td colspan="12"><div class="q-failin">' +
+      if (it.bad || it.st === 'need') return '<tr class="q-fail"><td><canvas class="q-mini" data-t="' + it.id + '"></canvas></td><th>' + esc(it.file) + '</th><td colspan="' + nc + '"><div class="q-failin">' +
         '<span class="bad-t">✗ ' + (it.bad ? 'не вдалося відкрити фото' : esc(reasonTxt(it.reason) || NOWING)) + ' <span class="muted">Не входить у результат.</span></span>' +
         '<button type="button" class="btn sm q-del" data-del="' + it.id + '">✕ Видалити</button></div></td></tr>';
-      if (!r) return '<tr><td><canvas class="q-mini" data-t="' + it.id + '"></canvas></td><th>' + esc(it.file) + '</th><td colspan="11"></td><td class="' + (it.st === 'need' || it.bad ? 'bad-t' : 'muted') + '">' +
+      if (!r) return '<tr><td><canvas class="q-mini" data-t="' + it.id + '"></canvas></td><th>' + esc(it.file) + '</th><td colspan="' + (nc - 1) + '"></td><td class="' + (it.st === 'need' || it.bad ? 'bad-t' : 'muted') + '">' +
         (it.bad ? L('не вдалося відкрити фото', 'could not open the photo') : it.st === 'need' ? '✗ ' + esc(reasonTxt(it.reason) || NOWING) :
           it.st === 'run' ? '<div class="q-bar sm"><i id="pb-' + it.id + '" style="width:' + Math.round(it.pct || 0) + '%"></i></div><span class="small" id="ps-' + it.id + '">' + (STAGES[it.stage] ? STAGES[it.stage][0] : '') + '</span>' :
           AUTO_ST[it.st] ? AUTO_ST[it.st][0] : '') + '</td></tr>';
-      return '<tr class="q-row' + (Q.open[it.id] ? ' open' : '') + '" data-row="' + it.id + '" title="' + L('Натисніть, щоб побачити точки й виміри', 'Click to see landmarks and measurements') + '"><td><canvas class="q-mini" data-t="' + it.id + '" title="' + L('Збільшити', 'Enlarge') + '"></canvas></td><th>' + esc(it.file) + '</th>' + clsCells(it.cls) + '<td class="num">' + ciTxt(it) + '</td><td class="num">' + fmt(r.ci_alpatov, 1) +
+      return '<tr class="q-row' + (Q.open[it.id] ? ' open' : '') + '" data-row="' + it.id + '" title="' + L('Натисніть, щоб побачити точки й виміри', 'Click to see landmarks and measurements') + '"><td><canvas class="q-mini" data-t="' + it.id + '" title="' + L('Збільшити', 'Enlarge') + '"></canvas></td><th>' + esc(it.file) + '</th>' + cells(it.cls) + '<td class="num">' + (full ? ciTxt(it) + '</td><td class="num">' + fmt(r.ci_alpatov, 1) : fmt(r.ci_goetze, 2)) +
         '</td><td class="num">' + dsv(r.ds_angle) + '</td><td>' + stTxt(it) + '</td></tr>' + (Q.open[it.id] ? detailRow(it) : '');
     }).join('');
     if (done.length > 1) {
       var mean = function (k) { return stats(done.map(function (x) { return x.r[k]; })).mean; };
-      rows += '<tr class="avg"><td></td><th>' + L('СЕРЕДНЄ', 'AVERAGE') + ' (' + done.length + ')</th>' + clsCells(classifyLm(done.map(function (x) { return x.landmarks; }))) +
-        '<td class="num">' + fmt(mean('ci_goetze'), 2) + '</td><td class="num">' + fmt(mean('ci_alpatov'), 1) + '</td><td class="num">' + dsv(mean('ds_angle')) + '</td><td></td></tr>';
+      rows += '<tr class="avg"><td></td><th>' + L('СЕРЕДНЄ', 'AVERAGE') + ' (' + done.length + ')</th>' + cells(classifyLm(done.map(function (x) { return x.landmarks; }))) +
+        '<td class="num">' + fmt(mean('ci_goetze'), 2) + '</td>' + (full ? '<td class="num">' + fmt(mean('ci_alpatov'), 1) + '</td>' : '') + '<td class="num">' + dsv(mean('ds_angle')) + '</td><td></td></tr>';
     }
-    return '<div class="tbl-wrap"><table class="tbl restbl"><thead>' + head + '</thead><tbody>' + rows + '</tbody></table></div>';
+    return '<div class="tbl-wrap"><table class="tbl restbl' + (full ? '' : ' compact') + '"><thead>' + head + '</thead><tbody>' + rows + '</tbody></table></div>' +
+      '<button type="button" class="btn sm" id="q-full">' + (full ? 'Сховати зайві стовпці' : 'Усі стовпці (для фахівців)') + '</button>';
   }
   /* Таблиця координат 19 точок (y від низу, як у CSV/TPS) з мініатюрою крила. */
   function coordTable(done) {
@@ -625,28 +636,56 @@
     iberiensis: 'M', intermissa: 'A', jemenitica: 'A', lamarckii: 'A', ligustica: 'C', litorea: 'A', macedonica: 'C', major: 'A', meda: 'O', mellifera: 'M',
     monticola: 'A', ruttneri: 'A', sahariensis: 'A', scutellata: 'A', syriaca: 'O', unicolor: 'A' }; // лінія підвиду: найближча за класифікатором ліній моделі
   var LIN_COL = { A: '#d97706', C: '#2563eb', M: '#16a34a', O: '#9333ea' };
+  /* Зрозумілі назви для пасічника; латинська назва лишається поруч і в експортах. */
+  var SSP_UK = { carnica: 'карніка', ligustica: 'італійська (лігустика)', macedonica: 'македонська', mellifera: 'темна лісова', caucasia: 'сіра гірська кавказька',
+    iberiensis: 'іберійська', cecropia: 'грецька', anatoliaca: 'анатолійська', armeniaca: 'вірменська', meda: 'перська', adami: 'критська', cypria: 'кіпрська',
+    syriaca: 'сирійська', intermissa: 'північноафриканська (телліанська)', sahariensis: 'сахарська', lamarckii: 'єгипетська', jemenitica: 'єменська',
+    scutellata: 'африканська савана', adansonii: 'західноафриканська', capensis: 'капська (Південна Африка)', monticola: 'африканська гірська',
+    litorea: 'африканська прибережна', major: 'марокканська гірська', ruttneri: 'мальтійська', unicolor: 'мадагаскарська' };
+  var LIN_UK = { A: 'африканські', C: 'південно-східноєвропейські', M: 'темні європейські', O: 'кавказькі й близькосхідні' };
+  function ukName(n) { var u = SSP_UK[n]; return u ? u.charAt(0).toUpperCase() + u.slice(1) : sspName(n); }
+  /* Словесна оцінка: відсоток - це схожість форми крила з еталоном, а не «частка крові». */
+  function sure(p) { return p >= 0.9 ? { k: 'ok', t: 'Висока впевненість' } : p >= 0.7 ? { k: 'mid', t: 'Середня впевненість' } : { k: 'low', t: 'Низька впевненість' }; }
   var TABS = [['prob', 'Ймовірності'], ['cv', 'Діаграма CV'], ['ci', 'Кубітальний індекс'], ['xy', 'Координати'], ['norms', 'Норми']];
   function summary(done) {
     if (!done.length) return '';
     var c = classifyLm(done.map(function (x) { return x.landmarks; }));
     var tab = Q.tab || 'prob', n = done.length;
-    var head = c ? '<div class="q-verdict"><span class="q-lin" style="background:' + (LIN_COL[c.lineage[0].name] || '#888') + '">' + c.lineage[0].name + '</span>' +
-      '<div><b>' + sspName(c.subspecies[0].name) + ' ' + fmt(c.subspecies[0].p * 100, 0) + ' %</b><br><span class="small muted">лінія ' + esc(LINEAGE[c.lineage[0].name] || c.lineage[0].name) + ' ' + fmt(c.lineage[0].p * 100, 0) + ' % · ' +
-      (n > 1 ? 'за середньою формою ' + n + ' крил' : 'за одним крилом') + '</span></div></div>' : '';
+    var head = c ? verdict(c, done) : '';
     var body = tab === 'cv' ? cvPlot(done, c) : tab === 'ci' ? ciHist(done) : tab === 'xy' ? coordTable(done) : tab === 'norms' ? (uaHint(done) || '<p class="muted">Немає ввімкнених норм.</p>') : probBars(c);
     return '<div class="card q-sum">' + head +
       '<nav class="tabs q-tabs">' + TABS.map(function (t) { return '<a role="button" tabindex="0" data-tab="' + t[0] + '"' + (t[0] === tab ? ' class="on"' : '') + '>' + t[1] + '</a>'; }).join('') + '</nav>' +
       '<div class="q-panel">' + body + '</div></div>';
+  }
+  function verdict(c, done) {
+    var n = done.length, t = c.subspecies[0], t2 = c.subspecies[1], s = sure(t.p), check = done.some(function (x) { return x.st === 'check'; });
+    // Два розрахунки (за групою і за підвидом) не збігаються - це теж ознака невпевненості.
+    var clash = c.lineage[0].name !== SSP_LIN[t.name];
+    if (clash || check) s = sure(0);
+    var pct = function (p) { return fmt(p * 100, 0) + ' %'; };
+    var title = s.k === 'low' ? 'Точно визначити не вдалося' : (s.k === 'ok' ? 'Це ' : 'Найімовірніше це ') + ukName(t.name).toLowerCase() + ' бджола';
+    if (t.name === 'carnica' || t.name === 'ligustica') title = s.k === 'low' ? title : (s.k === 'ok' ? 'Це ' : 'Найімовірніше це ') + (t.name === 'carnica' ? 'карніка' : 'італійська бджола');
+    var text = s.k === 'low' ? 'Найбільше крило схоже на: <b>' + esc(ukName(t.name).toLowerCase()) + '</b> (' + pct(t.p) + ')' + (t2 && t2.p >= 0.05 ? ', далі ' + esc(ukName(t2.name).toLowerCase()) + ' (' + pct(t2.p) + ')' : '') + '.'
+      : 'Форма крила на ' + pct(t.p) + ' збігається з еталоном <i>' + sspName(t.name) + '</i>.';
+    var advice = check ? 'Спершу перевірте точки на фото: натисніть на рядок у таблиці.'
+      : n < 20 ? (n === 1 ? 'Це лише одна бджола.' : 'Пораховано крил: ' + n + '.') + ' Щоб зробити висновок про сімʼю, додайте фото 20–30 крил бджіл з одного вулика.'
+      : 'Результат за середньою формою ' + n + ' крил.';
+    return '<div class="q-verdict ' + s.k + '"><span class="q-badge">' + s.t + '</span><h3>' + esc(title) + '</h3><p>' + text + '</p><p class="small muted">' + advice + '</p></div>';
   }
   function probBars(c) {
     if (!c) return '<p class="muted">Класифікація недоступна.</p>';
     var bar = function (name, p, col) {
       return '<div class="pbar"><span>' + esc(name) + '</span><i><b style="width:' + Math.max(0.5, p * 100).toFixed(1) + '%;background:' + col + '"></b></i><em>' + fmt(p * 100, 1) + ' %</em></div>';
     };
-    return '<div class="q-cols"><div><h4>Еволюційна лінія</h4>' + c.lineage.map(function (x) { return bar(LINEAGE[x.name] || x.name, x.p, LIN_COL[x.name]); }).join('') + '</div>' +
-      '<div><h4>Найближчі підвиди</h4>' + c.subspecies.slice(0, 5).map(function (x) { return bar(sspName(x.name), x.p, LIN_COL[SSP_LIN[x.name]] || '#888'); }).join('') + '</div></div>' +
+    var rest = c.subspecies.slice(3).reduce(function (a, x) { return a + x.p; }, 0);
+    return '<h4>На кого схоже крило</h4>' + c.subspecies.slice(0, 3).map(function (x) { return bar(ukName(x.name), x.p, LIN_COL[SSP_LIN[x.name]] || '#888'); }).join('') +
+      (rest >= 0.005 ? bar('Усі інші разом', rest, '#9ca3af') : '') +
+      '<p class="small muted">Відсоток показує, наскільки форма крила схожа на еталонні крила. Це не «частка крові» і не чистопородність.</p>' +
+      '<details class="q-pro"><summary class="small">Для фахівців: еволюційні лінії та метод</summary>' +
+      c.lineage.map(function (x) { return bar(x.name + ' - ' + LIN_UK[x.name], x.p, LIN_COL[x.name]); }).join('') +
       '<p class="small muted">Форма крила за 19 точками, лінійний дискримінантний аналіз на еталоні Nawrocka et al. 2018 (1832 крила, 187 сімей, 25 підвидів), з урахуванням похибки точок. ' +
-      'Карпатської, степової й поліської бджіл в еталоні немає, тому для них це найближчі підвиди, а не висновок. <a href="' + PUB('criteria') + '">Параметри і джерела</a></p>';
+      'Лінії рахуються окремо від підвидів, тому за низької впевненості вони можуть не збігатися. ' +
+      'Карпатської, степової й поліської бджіл в еталоні немає, тому для них це найближчі підвиди, а не висновок. <a href="' + PUB('criteria') + '">Параметри і джерела</a></p></details>';
   }
   /* Канонічні змінні: у просторі класифікатора (ознаки після PCA) відбілюємо внутрішньогрупову мінливість
      (Wi = R·Rᵀ, Холецький) і беремо дві головні осі міжгрупової мінливості середніх 25 підвидів. У цих осях
@@ -757,7 +796,7 @@
       '<div class="q-head"><h2>' + L('Результат', 'Results') + '</h2><div class="q-add">' +
       '<label for="q-file" class="btn sm primary">' + L('+ Додати фото', '+ Add photos') + '</label><label for="q-dir" class="btn sm">' + L('+ Папка', '+ Folder') + '</label>' +
       '<button class="btn sm" id="q-opts-t">' + L('Масштаб і код', 'Scale and code') + '</button><button class="btn sm danger" id="q-clear">' + L('Очистити', 'Clear') + '</button></div></div>' +
-      progress() + resTable(done) + summary(done) +
+      progress() + summary(done) + resTable(done) +
       (done.length ? '<div class="card q-exp"><b>' + L('Вивантажити:', 'Download:') + '</b> ' +
         '<button class="btn sm primary" id="q-xlsx">' + L('Excel за методикою', 'Excel (methodology template)') + '</button>' +
         '<button class="btn sm" id="q-csv">' + L('Координати CSV', 'Coordinates CSV') + '</button><button class="btn sm" id="q-tps">' + L('Координати TPS', 'Coordinates TPS') + '</button>' +
@@ -781,6 +820,7 @@
     qsa('[data-tab]', host).forEach(function (t) { t.addEventListener('click', function (e) { e.preventDefault(); Q.tab = t.getAttribute('data-tab'); render(); }); });
     function b0(id, fn) { var el = qs('#' + id, host); if (el) el.addEventListener('click', fn); }
     function b(id, fn) { var el = qs('#' + id, host); if (el) el.addEventListener('click', fn); }
+    b('q-full', function () { Q.full = !Q.full; render(); });
     b('q-opts-t', function () { Q.optsShown = !Q.optsShown; var o = qs('#q-opts'); if (o) { o.hidden = !Q.optsShown; o.open = Q.optsShown; } });
     var base = function () { return (Q.sample || 'beemorf').replace(/[^\w.-]+/g, '_'); };
     b('q-xlsx', function () { download(base() + '.xlsx', '', BMXlsx.build(methodSheets())); });
@@ -2210,9 +2250,22 @@
   });
 
   if ('serviceWorker' in navigator) {
-    // Нова версія службового процесу забрала сторінку: перезавантажуємо раз, щоб не лишатися на старому коді.
+    /* Нова версія службового процесу забрала сторінку. Перезавантажуємо, лише коли користувач нічого не робить:
+       інакше зникли б фото в обробці, відкритий редактор точок чи незбережена форма. Якщо зайнятий -
+       показуємо плашку «Оновити» і оновлюємось при наступному переході між сторінками. */
     var hadCtrl = !!navigator.serviceWorker.controller, reloaded = false;
-    navigator.serviceWorker.addEventListener('controllerchange', function () { if (hadCtrl && !reloaded) { reloaded = true; location.reload(); } });
+    document.addEventListener('input', function (e) { if (e.target.closest && e.target.closest('main')) DIRTY = true; }, true);
+    document.addEventListener('change', function (e) { if (e.target.closest && e.target.closest('main')) DIRTY = true; }, true);
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (!hadCtrl || reloaded) return;
+      if (!(Q.items.length || S.editor || DIRTY)) { reloaded = true; location.reload(); return; }
+      SW_PENDING = true;
+      if (document.getElementById('sw-upd')) return;
+      var b = document.createElement('div'); b.id = 'sw-upd'; b.className = 'sw-upd';
+      b.innerHTML = '<span>Вийшла нова версія сайту. Ваші дані на сторінці збережуться, доки ви не оновите.</span> <button class="btn primary sm" type="button">Оновити</button>';
+      b.querySelector('button').addEventListener('click', function () { location.reload(); });
+      document.body.appendChild(b);
+    });
     window.addEventListener('load', function () { navigator.serviceWorker.register(BMApi.base + 'sw.js').catch(function () {}); });
   }
 })();
