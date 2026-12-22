@@ -1666,7 +1666,7 @@
     {
      "key": "conclusion",
      "label": "Висновок",
-     "unit": "breed / admixture / hybrid",
+     "unit": "",
      "example": "",
      "note": "≥0,8 / 0,6–0,8 / <0,6",
      "type": "enum",
