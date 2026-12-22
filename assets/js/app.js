@@ -467,9 +467,9 @@
     var wk = ((it.info || {}).weakPts || []).filter(function (k) { return out.pts.indexOf(k - 1) < 0; });
     if (it.st === 'check' && wk.length) {
       wk.forEach(function (k) { out.pts.push(k - 1); });
-      out.msgs.push((wk.length === 1 ? 'Точку ' + wk[0] : 'Точки ' + wk.join(', ')) + ' розпізнано погано (червоне коло на фото): жилка там нечітка. Натисніть на рядок і перетягніть ' + (wk.length === 1 ? 'її' : 'їх') + ' на перетин жилок.');
+      out.msgs.push((wk.length === 1 ? 'Точку ' + wk[0] : 'Точки ' + wk.join(', ')) + ' розпізнано погано (червоне коло на фото): жилка там нечітка. Натисніть «Виправити точки» і перетягніть ' + (wk.length === 1 ? 'її' : 'їх') + ' на перетин жилок.');
     } else if (it.st === 'check' && !out.msgs.length) {
-      out.msgs.push('Жилки на фото нечіткі (розмите, дрібне або старе фото), тож частина точок може бути зсунута. Натисніть на рядок і перевірте, чи кожна точка стоїть на перетині жилок; неточну перетягніть. Або зніміть крило різкіше.');
+      out.msgs.push('Жилки на фото нечіткі (розмите, дрібне або старе фото), тож частина точок може бути зсунута. Натисніть «Виправити точки» і перевірте, чи кожна точка стоїть на перетині жилок; неточну перетягніть. Або зніміть крило різкіше.');
     }
     return out;
   }
@@ -932,7 +932,7 @@
           it.st === 'run' ? '<div class="q-bar sm"><i id="pb-' + it.id + '" style="width:' + Math.round(it.pct || 0) + '%"></i></div><span class="small" id="ps-' + it.id + '">' + (STAGES[it.stage] ? STAGES[it.stage][0] : '') + '</span>' :
           AUTO_ST[it.st] ? AUTO_ST[it.st][0] : '') + '</td></tr>';
       return '<tr class="q-row' + (Q.open[it.id] ? ' open' : '') + '" data-row="' + it.id + '" title="' + L('Натисніть, щоб побачити точки й виміри', 'Click to see landmarks and measurements') + '"><td><canvas class="q-mini" data-t="' + it.id + '" title="' + L('Збільшити', 'Enlarge') + '"></canvas></td><th>' + esc(it.file) + '</th>' + cells(it.cls, it) + '<td class="num">' + (full ? ciTxt(it) + '</td><td class="num">' + fmt(r.ci_alpatov, 1) : fmt(r.ci_goetze, 2)) +
-        '</td><td class="num">' + dsv(r.ds_angle) + '</td><td>' + stTxt(it) + '</td></tr>' +
+        '</td><td class="num">' + dsv(r.ds_angle) + '</td><td>' + stTxt(it) + (it.demo ? '' : ' <button type="button" class="btn xs q-fixb" data-q="' + it.id + '" title="Пересунути точки вручну, якщо котрась стоїть не на перетині жилок">✎ Виправити точки</button>') + '</td></tr>' +
         (stMsgs(it).length ? msgRow('bad', '<span class="bad-t">⚠ Результат орієнтовний.</span> ' + msgList(stMsgs(it)), nc + 2) : '') + (Q.open[it.id] ? detailRow(it) : '');
     }).join('');
     if (done.length > 1) {

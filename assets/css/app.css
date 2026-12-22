@@ -431,3 +431,5 @@ canvas.thumb-pts { max-width: 100%; height: auto; border-radius: 8px; background
 .ver-tag[open] { display: block; margin-top: .2rem; }
 .q-msgl { margin: .3rem 0 0; padding-left: 1.1rem; }
 .q-msgl li { margin: .2rem 0; }
+.btn.xs { min-height: 28px; padding: .15rem .6rem; font-size: .8rem; margin-left: .3rem; }
+.q-fixb { white-space: nowrap; }
