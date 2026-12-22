@@ -428,8 +428,8 @@
      (пошук крила, точки, перевірка) приходять від модуля BMAuto через onProgress, якщо він їх повідомляє;
      інакше шкала рухається за оцінкою часу (≈1,3 с на мегапіксель) і перескакує, коли етап справді завершено. */
   var STAGES = { load: ['Завантаження фото', 0, 8], prep: ['Підготовка зображення', 8, 14], search: ['Пошук крила', 14, 40],
-    landmarks: ['Розстановка точок', 40, 62], retry: ['Повторний пошук (фото живої бджоли)', 62, 86],
-    check: ['Перевірка крила', 86, 92], classify: ['Класифікація', 92, 100] };
+    landmarks: ['Розстановка точок', 40, 58], retry: ['Повторний пошук (фото живої бджоли)', 58, 74],
+    check: ['Перевірка крила', 74, 78], nn: ['Нейромережа (фото живої бджоли)', 78, 92], classify: ['Класифікація', 92, 100] };
   function setStage(it, st, f) {
     var g = STAGES[st] || STAGES.search;
     it.stage = st; it.pct = Math.max(it.pct || 0, g[1] + (g[2] - g[1]) * Math.min(1, Math.max(0, f || 0)));
@@ -460,7 +460,7 @@
         if (real) return;
         var f = 1 - Math.exp(-(Date.now() - t0) / est * 1.6); // плавно; довше за оцінку - повільніше, але не стоїть
         var p = 14 + 74 * f;
-        setStage(it, p < 40 ? 'search' : p < 62 ? 'landmarks' : 'check', p < 40 ? (p - 14) / 26 : p < 62 ? (p - 40) / 22 : (p - 86) / 6);
+        setStage(it, p < 40 ? 'search' : p < 58 ? 'landmarks' : 'check', p < 40 ? (p - 14) / 26 : p < 58 ? (p - 40) / 18 : (p - 74) / 4);
       }, 200);
       return tick().then(function () { setStage(it, 'search', 0); return autoDetect(img, function (stage, f) { real = true; setStage(it, stage, f); }); })
         .then(function (r) { clearInterval(timer); setStage(it, 'classify', 0); return autoAvailable() && window.BMAuto.ready ? window.BMAuto.ready().then(function () { return r; }, function () { return r; }) : r; });

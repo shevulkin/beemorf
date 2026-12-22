@@ -545,35 +545,207 @@
       ok.sort(function (a, b) { return (b.mirrored - a.mirrored) || (b.nccMean - a.nccMean); });
       var info = { ms: 0, version: MODEL.version, candidatesChecked: wings.length, wingsFound: ok.length,
         wings: wings.map(function (w) { return { valid: w.valid, mirrored: w.mirrored, ncc2: w.ncc2, nccMean: w.nccMean, veinMin: w.veinMin, shapeDist: w.shapeDist, wingLengthPx: w.wingLengthPx }; }) };
-      info.ms = Date.now() - t0;
-      if (!ok.length) {
-        // Проміжний рівень: шаблони точок загалом збігаються (у інших комах на 1051 фото nccMean не вище 0,42),
-        // але одна-дві точки непевні. Повертаємо точки з позначкою «перевірити», а не відмову.
-        var unc = wings.filter(function (w) { return w.nccMean >= UNCERTAIN.nccm && w.ncc2 >= UNCERTAIN.ncc2 && w.shapeDist <= UNCERTAIN.sd; });
-        if (unc.length) {
-          unc.sort(function (a, b) { return (b.mirrored - a.mirrored) || (b.nccMean - a.nccMean); });
-          var u = unc[0];
-          info.side = u.mirrored ? 'праве (якщо фото зверху)' : 'ліве (якщо фото зверху) або розправлене крило';
-          info.mirrored = u.mirrored; info.rotationDeg = u.rotationDeg; info.ncc2 = u.ncc2; info.shapeDist = u.shapeDist; info.wingLengthPx = u.wingLengthPx;
-          info.uncertain = true; info.wingsFound = 1;
-          info.warning = 'Крило знайдено, але частина точок непевна (нечітке або старе фото). Перевірте точки й за потреби перетягніть.';
-          prog('check', 1);
-          return { landmarks: u.landmarks, reliable: false, info: info };
-        }
+      var sideOf = function (m) { return m ? 'праве (якщо фото зверху)' : 'ліве (якщо фото зверху) або розправлене крило'; };
+      var done = function (res) { info.ms = Date.now() - t0; prog('check', 1); return res; };
+      if (ok.length) {
+        var w = ok[0];
+        info.side = sideOf(w.mirrored);
+        info.mirrored = w.mirrored; info.rotationDeg = w.rotationDeg; info.ncc2 = w.ncc2; info.shapeDist = w.shapeDist; info.wingLengthPx = w.wingLengthPx;
+        if (w.wingLengthPx < 250) info.warning = 'Крило дрібне на фото (' + Math.round(w.wingLengthPx) + ' пікс.), індекси орієнтовні. Краще сфотографувати ближче.';
+        return done({ landmarks: w.landmarks, reliable: w.reliable && w.wingLengthPx >= 250, info: info });
+      }
+      // Проміжний рівень: шаблони точок загалом збігаються (у інших комах на 1051 фото nccMean не вище 0,42),
+      // але одна-дві точки непевні. Повертаємо точки з позначкою «перевірити», а не відмову.
+      var unc = wings.filter(function (w) { return w.nccMean >= UNCERTAIN.nccm && w.ncc2 >= UNCERTAIN.ncc2 && w.shapeDist <= UNCERTAIN.sd; });
+      if (unc.length) {
+        unc.sort(function (a, b) { return (b.mirrored - a.mirrored) || (b.nccMean - a.nccMean); });
+        var u = unc[0];
+        info.side = sideOf(u.mirrored);
+        info.mirrored = u.mirrored; info.rotationDeg = u.rotationDeg; info.ncc2 = u.ncc2; info.shapeDist = u.shapeDist; info.wingLengthPx = u.wingLengthPx;
+        info.uncertain = true; info.wingsFound = 1;
+        info.warning = 'Крило знайдено, але частина точок непевна (нечітке або старе фото). Перевірте точки й за потреби перетягніть.';
+        return done({ landmarks: u.landmarks, reliable: false, info: info });
+      }
+      var reject = function () {
         var bestW = wings.slice().sort(function (a, b) { return b.nccMean - a.nccMean; })[0];
         info.reason = !wings.length ? 'На фото не знайдено жилкування крила. Завантажте фото крила медоносної бджоли.' :
           (bestW.nccMean >= 0.45 && bestW.shapeDist <= 12 ? 'Знайдено щось схоже на крило, але воно не проходить перевірку крила медоносної бджоли (можлива інша комаха, заднє крило, розмите чи дрібне фото).' :
           'На фото не знайдено переднього крила медоносної бджоли.');
-        prog('check', 1);
-        return { landmarks: null, reliable: false, info: info };
-      }
-      var w = ok[0];
-      info.side = w.mirrored ? 'праве (якщо фото зверху)' : 'ліве (якщо фото зверху) або розправлене крило';
-      info.mirrored = w.mirrored; info.rotationDeg = w.rotationDeg; info.ncc2 = w.ncc2; info.shapeDist = w.shapeDist; info.wingLengthPx = w.wingLengthPx;
-      if (w.wingLengthPx < 250) info.warning = 'Крило дрібне на фото (' + Math.round(w.wingLengthPx) + ' пікс.), індекси орієнтовні. Краще сфотографувати ближче.';
-      prog('check', 1);
-      return { landmarks: w.landmarks, reliable: w.reliable && w.wingLengthPx >= 250, info: info };
+        return done({ landmarks: null, reliable: false, info: info });
+      };
+      if (opts.nn === false) return reject();
+      // Запасний шлях: нейромережа для розмитих малих фото з телефона (якщо файл мережі доступний).
+      prog('nn', 0);
+      return nnReady().then(function () {
+        var r = nnDetect(g0), acc = r.peakMean >= NNACC.peakMean && r.spanPx >= NNACC.spanPx && (r.sd <= NNACC.sd || r.sdFix <= NNACC.sdFix);
+        info.nn = { peakMean: r.peakMean, shapeDist: r.sd, shapeDistFixed: r.sdFix, spanPx: r.spanPx, accepted: acc, replaced: r.replaced };
+        prog('nn', 1);
+        if (!acc) return reject();
+        var mir = isMirrored(r.pts);
+        info.method = 'нейромережа'; info.uncertain = true; info.wingsFound = 1; info.mirrored = mir; info.side = sideOf(mir);
+        info.shapeDist = r.sd; info.wingLengthPx = r.spanPx;
+        var Qm = MODEL.mean, aP = Math.atan2(r.pts[16][1] - r.pts[18][1], r.pts[16][0] - r.pts[18][0]), aQ = Math.atan2(Qm[16][1] - Qm[18][1], Qm[16][0] - Qm[18][0]);
+        info.rotationDeg = (((aP - aQ) * 180 / Math.PI) % 360 + 540) % 360 - 180;
+        info.warning = 'Крило знайдено на нечіткому фото (нейромережа). Перевірте точки й за потреби перетягніть.';
+        return done({ landmarks: r.pts, reliable: false, info: info });
+      }, function () { return reject(); });
     });
+  }
+  // Пороги прийняття результату нейромережі (підібрано на відкладених крилах і фото інших комах)
+  // Прийняття: форма сирих точок мережі близька до крила (sd ≤ 80) або після заміни до 4 хибних точок (sdFix ≤ 25).
+  // Перевірено 22.12.2026: 150 «фото з телефона» з тестових сімей — прийнято 57 % (медіана макс. похибки 4,1 % розмаху),
+  // 133 не бачені при навчанні фото інших комах, крил джмелів і випадкових картинок — 0 прийнято (найближче sdFix = 35).
+  var NNACC = { peakMean: 0.5, sd: 80, sdFix: 25, spanPx: 40 };
+  // Чи крило дзеркальне до еталонної орієнтації (тоді на фото зверху це праве крило): знак визначника лінійної підгонки
+  function isMirrored(P) {
+    var Q = MODEL.mean, n = 19, mp = [0, 0], mq = [0, 0], i;
+    for (i = 0; i < n; i++) { mp[0] += P[i][0] / n; mp[1] += P[i][1] / n; mq[0] += Q[i][0] / n; mq[1] += Q[i][1] / n; }
+    var a = 0, b = 0, c = 0, d = 0;
+    for (i = 0; i < n; i++) { var qx = Q[i][0] - mq[0], qy = Q[i][1] - mq[1], px = P[i][0] - mp[0], py = P[i][1] - mp[1]; a += qx * px; b += qy * px; c += qx * py; d += qy * py; }
+    return a * d - b * c < 0;
+  }
+
+  /* ---------- нейромережа: запасний шлях для розмитих фото з телефона ---------- */
+  // Мала згорткова мережа (лише 3×3 згортки + ReLU, без WASM): 192×192 сіре → 19 теплових карт 48×48.
+  var NN = null, nnLoading = null;
+  function nnUrl() {
+    if (global.BMAuto && global.BMAuto.nnUrl) return global.BMAuto.nnUrl;
+    return modelUrl().replace(/wing_model\.json(\?.*)?$/, 'wing_nn.json');
+  }
+  function b64f(str) { var bin = atob(str), n = bin.length, u = new Uint8Array(n); for (var i = 0; i < n; i++) u[i] = bin.charCodeAt(i); return new Float32Array(u.buffer); }
+  function nnPrep(j) {
+    j.layers.forEach(function (L) { L.W = b64f(L.w); L.B = b64f(L.b); delete L.w; delete L.b; });
+    j.head.W = b64f(j.head.w); j.head.B = b64f(j.head.b); delete j.head.w; delete j.head.b;
+    return j;
+  }
+  function nnReady() {
+    if (NN) return Promise.resolve(NN);
+    if (global.BMAuto && global.BMAuto.nnData) { NN = nnPrep(global.BMAuto.nnData); return Promise.resolve(NN); }
+    if (!nnLoading) nnLoading = fetch(nnUrl(), { credentials: 'same-origin' })
+      .then(function (r) { if (!r.ok) throw new Error('wing_nn.json: HTTP ' + r.status); return r.json(); })
+      .then(function (j) { NN = nnPrep(j); return NN; });
+    return nnLoading;
+  }
+  function conv3(x, C, H, W, L) { // x: C×H×W, padding = dilation, як у PyTorch
+    var s = L.s, d = L.d, Ho = Math.floor((H - 1) / s) + 1, Wo = Math.floor((W - 1) / s) + 1, O = L.cout, out = new Float32Array(O * Ho * Wo);
+    for (var o = 0; o < O; o++) {
+      var ob = o * Ho * Wo, bias = L.B[o];
+      for (var q = 0; q < Ho * Wo; q++) out[ob + q] = bias;
+      for (var c = 0; c < C; c++) {
+        var xb = c * H * W;
+        for (var ky = 0; ky < 3; ky++) for (var kx = 0; kx < 3; kx++) {
+          var wv = L.W[((o * C + c) * 3 + ky) * 3 + kx]; if (wv === 0) continue;
+          var dy = ky * d - d, dx = kx * d - d;
+          for (var oy = 0; oy < Ho; oy++) {
+            var iy = oy * s + dy; if (iy < 0 || iy >= H) continue;
+            var row = xb + iy * W, orow = ob + oy * Wo;
+            var ox0 = Math.max(0, Math.ceil(-dx / s)), ox1 = Math.min(Wo - 1, Math.floor((W - 1 - dx) / s));
+            for (var ox = ox0; ox <= ox1; ox++) out[orow + ox] += wv * x[row + ox * s + dx];
+          }
+        }
+      }
+      for (q = 0; q < Ho * Wo; q++) if (out[ob + q] < 0) out[ob + q] = 0;
+    }
+    return { x: out, C: O, H: Ho, W: Wo };
+  }
+  function nnForward(inp) { // inp: Float32Array 192×192, значення 0..1
+    var t = { x: inp, C: 1, H: NN.input, W: NN.input }, stem = null;
+    NN.layers.forEach(function (L) { t = conv3(t.x, t.C, t.H, t.W, L); if (L.grp === 'stem') stem = t; });
+    var hd = NN.head, n = t.H * t.W, Cin = hd.cin, out = new Float32Array(hd.cout * n);
+    for (var o = 0; o < hd.cout; o++) {
+      var b = hd.B[o];
+      for (var q = 0; q < n; q++) out[o * n + q] = b;
+      for (var c = 0; c < Cin; c++) {
+        var wv = hd.W[o * Cin + c], src = c < stem.C ? stem.x : t.x, cc = c < stem.C ? c : c - stem.C;
+        for (q = 0; q < n; q++) out[o * n + q] += wv * src[cc * n + q];
+      }
+    }
+    return { hm: out, G: t.H };
+  }
+  // Вікно зображення (центр cx,cy; бік side пікселів оригіналу) → 192×192, порожнє доповнюємо середнім
+  function nnWindow(g0, cx, cy, side) {
+    var S = NN.input, f = S / side, lv = g0;
+    while (f * (g0.w / lv.w) < 0.5 && Math.max(lv.w, lv.h) > 64) lv = resize(lv, 0.5); // зменшення без «сходинок»
+    var k = g0.w / lv.w, out = new Float32Array(S * S), mean = 0, i;
+    for (i = 0; i < lv.d.length; i += 7) mean += lv.d[i]; mean /= Math.ceil(lv.d.length / 7);
+    for (var y = 0; y < S; y++) for (var x = 0; x < S; x++) {
+      var ox = cx + (x + 0.5 - S / 2) / f, oy = cy + (y + 0.5 - S / 2) / f, lx = (ox + 0.5) / k - 0.5, ly = (oy + 0.5) / k - 0.5;
+      out[y * S + x] = (lx < 0 || ly < 0 || lx > lv.w - 1 || ly > lv.h - 1 ? mean : bilin(lv, lx, ly)) / 255;
+    }
+    return { inp: out, f: f };
+  }
+  function nnPeaks(r, cx, cy, f) {
+    var G = r.G, S = NN.input, st = NN.stride, pts = [], pk = [];
+    for (var k = 0; k < 19; k++) {
+      var b = k * G * G, bi = 0, i; for (i = 1; i < G * G; i++) if (r.hm[b + i] > r.hm[b + bi]) bi = i;
+      var gy = (bi / G) | 0, gx = bi % G, sx = 0, sy = 0, A, B, C, dd, v = r.hm;
+      if (gx > 0 && gx < G - 1) { A = v[b + bi - 1]; B = v[b + bi]; C = v[b + bi + 1]; dd = A - 2 * B + C; sx = dd < 0 ? 0.5 * (A - C) / dd : 0; }
+      if (gy > 0 && gy < G - 1) { A = v[b + bi - G]; B = v[b + bi]; C = v[b + bi + G]; dd = A - 2 * B + C; sy = dd < 0 ? 0.5 * (A - C) / dd : 0; }
+      var px = (gx + sx + 0.5) * st - 0.5, py = (gy + sy + 0.5) * st - 0.5;
+      pts.push([cx + (px + 0.5 - S / 2) / f, cy + (py + 0.5 - S / 2) / f]); pk.push(r.hm[b + bi]);
+    }
+    return { pts: pts, peaks: pk };
+  }
+  // Подібність (поворот, масштаб, зсув; дзеркало дозволене) A→B за найменшими квадратами, 2D
+  function simFit2(A, B) {
+    var n = A.length, ma = [0, 0], mb = [0, 0], i;
+    for (i = 0; i < n; i++) { ma[0] += A[i][0] / n; ma[1] += A[i][1] / n; mb[0] += B[i][0] / n; mb[1] += B[i][1] / n; }
+    var sxx = 0, sxy = 0, syx = 0, syy = 0, aa = 0;
+    for (i = 0; i < n; i++) { var ax = A[i][0] - ma[0], ay = A[i][1] - ma[1], bx = B[i][0] - mb[0], by = B[i][1] - mb[1];
+      sxx += ax * bx; sxy += ax * by; syx += ay * bx; syy += ay * by; aa += ax * ax + ay * ay; }
+    // без дзеркала: c=(sxx+syy), s=(sxy-syx); з дзеркалом: c=(sxx-syy), s=(sxy+syx)
+    var c1 = sxx + syy, s1 = sxy - syx, c2 = sxx - syy, s2 = sxy + syx, r1 = Math.hypot(c1, s1), r2 = Math.hypot(c2, s2), refl = r2 > r1;
+    var c = (refl ? c2 : c1) / aa, s = (refl ? s2 : s1) / aa;
+    return function (P) { return P.map(function (p) { var x = p[0] - ma[0], y = p[1] - ma[1];
+      return refl ? [c * x + s * y + mb[0], s * x - c * y + mb[1]] : [c * x - s * y + mb[0], s * x + c * y + mb[1]]; }); };
+  }
+  function solveLin(A, b) { // Гаусс з вибором головного елемента
+    var n = b.length, M = A.map(function (r, i) { return r.slice().concat([b[i]]); }), i, j, k;
+    for (i = 0; i < n; i++) { var p = i; for (j = i + 1; j < n; j++) if (Math.abs(M[j][i]) > Math.abs(M[p][i])) p = j;
+      var t = M[i]; M[i] = M[p]; M[p] = t;
+      for (j = i + 1; j < n; j++) { var f = M[j][i] / M[i][i]; for (k = i; k <= n; k++) M[j][k] -= f * M[i][k]; } }
+    var x = new Array(n); for (i = n - 1; i >= 0; i--) { var sm = M[i][n]; for (j = i + 1; j < n; j++) sm -= M[i][j] * x[j]; x[i] = sm / M[i][i]; }
+    return x;
+  }
+  // Стійка підгонка моделі форми крила: до 4 точок, що далі ніж 4 % розмаху від моделі, замінюються реконструкцією
+  function shapeFix(pts) {
+    var sm = MODEL.shape, K = sm.P.length, mu = [], i, k, it, span = Math.hypot(pts[18][0] - pts[16][0], pts[18][1] - pts[16][1]);
+    for (i = 0; i < 19; i++) mu.push([sm.mu[2 * i], sm.mu[2 * i + 1]]);
+    var vm = sm.var.reduce(function (a, b) { return a + b; }, 0) / K, inl = pts.map(function () { return true; }), rec = pts, r = [];
+    for (it = 0; it < 5; it++) {
+      var shp = mu, bvec = new Array(K).fill(0), I = []; for (i = 0; i < 19; i++) if (inl[i]) I.push(i);
+      for (var rep = 0; rep < 3; rep++) {
+        var toM = simFit2(I.map(function (q) { return pts[q]; }), I.map(function (q) { return shp[q]; })), X = toM(pts);
+        var AtA = [], Atb = new Array(K).fill(0);
+        for (k = 0; k < K; k++) { AtA.push(new Array(K).fill(0)); AtA[k][k] = 1e-4 / sm.var[k]; }
+        I.forEach(function (q) { for (var d = 0; d < 2; d++) { var y = X[q][d] - mu[q][d];
+          for (var a = 0; a < K; a++) { var pa = sm.P[a][2 * q + d]; Atb[a] += pa * y; for (var b2 = 0; b2 < K; b2++) AtA[a][b2] += pa * sm.P[b2][2 * q + d]; } } });
+        bvec = solveLin(AtA, Atb).map(function (v, a) { var lim = 3 * Math.sqrt(sm.var[a]); return Math.max(-lim, Math.min(lim, v)); });
+        shp = mu.map(function (m, q) { var x = m[0], y = m[1]; for (var a = 0; a < K; a++) { x += sm.P[a][2 * q] * bvec[a]; y += sm.P[a][2 * q + 1] * bvec[a]; } return [x, y]; });
+      }
+      rec = simFit2(I.map(function (q) { return shp[q]; }), I.map(function (q) { return pts[q]; }))(shp);
+      r = pts.map(function (p, q) { return Math.hypot(p[0] - rec[q][0], p[1] - rec[q][1]) / span; });
+      var ord = r.map(function (v, q) { return q; }).sort(function (a, b) { return r[b] - r[a]; }), nw = pts.map(function () { return true; }), same = true;
+      for (k = 0; k < 4; k++) if (r[ord[k]] > 0.04) nw[ord[k]] = false;
+      for (i = 0; i < 19; i++) if (nw[i] !== inl[i]) same = false;
+      if (same) break; inl = nw;
+    }
+    var fixed = pts.map(function (p, q) { return inl[q] ? p.slice() : rec[q].slice(); });
+    return { pts: fixed, replaced: inl.map(function (v, q) { return v ? -1 : q + 1; }).filter(function (v) { return v > 0; }) };
+  }
+  // Два проходи: усе фото → грубе положення крила; вікно навколо крила (розмах точок ≈ 100 із 192) → точні точки
+  function nnDetect(g0) {
+    var side = Math.max(g0.w, g0.h), a = nnWindow(g0, g0.w / 2, g0.h / 2, side), ra = nnPeaks(nnForward(a.inp), g0.w / 2, g0.h / 2, a.f);
+    var P = ra.pts, mx = 0, my = 0; P.forEach(function (p) { mx += p[0] / 19; my += p[1] / 19; });
+    var span = Math.hypot(P[18][0] - P[16][0], P[18][1] - P[16][1]), res = ra, pass = 1;
+    if (span > 8) {
+      var b = nnWindow(g0, mx, my, span * 1.92), rb = nnPeaks(nnForward(b.inp), mx, my, b.f);
+      if (rb.peaks.reduce(function (s, v) { return s + v; }, 0) >= ra.peaks.reduce(function (s, v) { return s + v; }, 0) * 0.8) { res = rb; pass = 2; }
+    }
+    var srt = res.peaks.slice().sort(function (u, v) { return u - v; });
+    var fx = shapeFix(res.pts), sdFix = shapeDist(fx.pts);
+    return { raw: res.pts, pts: fx.pts, replaced: fx.replaced, peaks: res.peaks, peakMean: res.peaks.reduce(function (s, v) { return s + v; }, 0) / 19, peak2: srt[1],
+      sd: shapeDist(res.pts), sdFix: sdFix, pass: pass, spanPx: Math.hypot(res.pts[18][0] - res.pts[16][0], res.pts[18][1] - res.pts[16][1]) };
   }
 
   /* ---------- індекси ---------- */
@@ -646,6 +818,7 @@
   }
 
   var api = global.BMAuto || {};
+  api._nn = { sd: function (p) { return shapeDist(p); }, fix: function (p) { return shapeFix(p); }, ready: nnReady, detect: function (imageData) { return ready().then(nnReady).then(function () { return nnDetect(toGray(imageData)); }); } };
   api.ready = ready; api.detect = detect; api.indices = indices; api.classify = classify; api.analyze = analyze;
   // для діаграми канонічних змінних на сайті
   api.features = function (Ls) { if (typeof Ls[0][0] === 'number') Ls = [Ls]; return Ls.map(function (L) { return Array.prototype.slice.call(feats(L)); }); };
