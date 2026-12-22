@@ -390,3 +390,22 @@ canvas.thumb-pts { max-width: 100%; height: auto; border-radius: 8px; background
   .restbl.compact .q-mini { width: 64px; }
   .restbl.compact tr.avg { background: var(--card-2); }
 }
+.q-stat { margin: .8rem 0; line-height: 1.6; }
+.q-stat select { font: inherit; padding: .3rem .4rem; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--ink); max-width: 100%; }
+.q-stat .linkbtn { font-size: inherit; padding: 0 .2rem; }
+/* Аналітика адміністратора */
+.an-filt { display: flex; flex-wrap: wrap; gap: .5rem .8rem; align-items: end; margin: .6rem 0 1rem; }
+.an-filt label { display: flex; flex-direction: column; font-size: .8rem; color: var(--muted); gap: .2rem; }
+.an-filt input, .an-filt select { font: inherit; font-size: .9rem; padding: .35rem .45rem; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); }
+.an-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1rem; }
+.an-card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: .8rem 1rem; min-width: 0; }
+.an-card h3 { margin: 0 0 .6rem; font-size: 1rem; }
+.hb { display: grid; grid-template-columns: minmax(6rem, 38%) 1fr auto; gap: .5rem; align-items: center; font-size: .85rem; margin: .25rem 0; }
+.hb i { display: block; height: .7rem; background: var(--line); border-radius: 99px; overflow: hidden; }
+.hb i b { display: block; height: 100%; background: #b45309; border-radius: 99px; }
+.hb.red i b { background: #dc2626; }
+.hb em { font-style: normal; color: var(--muted); font-variant-numeric: tabular-nums; }
+.vb { display: flex; align-items: flex-end; gap: 2px; height: 140px; border-bottom: 1px solid var(--line); }
+.vb span { flex: 1 1 0; background: #b45309; border-radius: 3px 3px 0 0; min-height: 1px; position: relative; }
+.vb-ax { display: flex; justify-content: space-between; font-size: .75rem; color: var(--muted); margin-top: .2rem; }
+.an-note { background: #fef3c7; color: #78350f; border-radius: 10px; padding: .6rem .8rem; font-size: .85rem; margin-bottom: .8rem; }

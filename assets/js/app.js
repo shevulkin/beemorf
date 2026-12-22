@@ -529,6 +529,54 @@
   }
   // Точки з нечіткого фото без ручного виправлення: у результат і середні не входять.
   function rough(x) { return !!x.noRace && x.st !== 'fixed'; }
+  /* Анонімна статистика вимірів: один рядок на вимір, коли всі фото оброблено. Без фото, назв файлів, точок і IP.
+     Ключ виміру випадковий (оновлення того самого виміру не множить рядки), хеш набору фото не дає повторному
+     скануванню тих самих фото додати рядок. Вимикається на сторінці; помилки запису на аналіз не впливають. */
+  var STAT_VER = 'v40';
+  function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function lsSet(k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} }
+  function statOff() { return lsGet('bm-nostats') === '1'; }
+  function hex(n) { var a = new Uint8Array(n / 2); crypto.getRandomValues(a); return Array.prototype.map.call(a, function (b) { return ('0' + b.toString(16)).slice(-2); }).join(''); }
+  function deviceKind() {
+    var w = Math.min(screen.width || innerWidth, innerWidth), touch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+    return touch && w < 768 ? 'mobile' : touch && w < 1200 ? 'tablet' : 'desktop';
+  }
+  function statsKick() {
+    clearTimeout(Q.statT);
+    if (statOff() || S.statsOn === false || !window.crypto || !crypto.subtle) return;
+    if (Q.items.some(function (x) { return x.st === 'run' || x.st === 'wait'; })) return;
+    Q.statT = setTimeout(statsSend, 4000);
+  }
+  function statsSend() {
+    try {
+      var real = Q.items.filter(function (x) { return !x.demo && x.hash && x.st !== 'stop'; });
+      if (!real.length) return;
+      var done = real.filter(function (x) { return x.r && !rough(x) && !x.excl; }), fails = {};
+      real.forEach(function (x) {
+        if (done.indexOf(x) >= 0) return;
+        var k = x.bad ? 'bad_file' : x.st === 'need' ? failWhy(x).k : rough(x) ? 'rough' : 'unknown';
+        fails[k] = (fails[k] || 0) + 1;
+      });
+      var E = done.length ? normEval(done) : null, mean = function (k) { return done.length ? stats(done.map(function (x) { return x.r[k]; })).mean : null; };
+      var body = { n_photos: real.length, n_ok: done.length, n_check: done.filter(function (x) { return x.st === 'check'; }).length,
+        n_fail: real.length - done.length, fails: fails, ci: mean('ci_goetze'), alp: mean('ci_alpatov'),
+        races: E ? E.hits.map(function (o) { return o.rc.id; }) : [], tz: (function () { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { return ''; } })(), device: deviceKind(), ver: STAT_VER };
+      var sig = JSON.stringify(body) + real.map(function (x) { return x.hash; }).sort().join();
+      if (sig === Q.statSig) return;
+      var hs = real.map(function (x) { return x.hash; }).sort().join('|');
+      crypto.subtle.digest('SHA-256', new TextEncoder().encode(hs)).then(function (h) {
+        body.set = Array.prototype.map.call(new Uint8Array(h), function (b) { return ('0' + b.toString(16)).slice(-2); }).join('').slice(0, 32);
+        body.run = Q.run || (Q.run = hex(32));
+        Q.statSig = sig;
+        return BMApi.post('/stats', body);
+      }).catch(function () {});
+    } catch (e) {}
+  }
+  function statsBox() {
+    if (S.statsOn === false) return '';
+    return '<div class="q-stat small muted">' + (statOff() ? 'Анонімну статистику вимкнено. <button type="button" class="linkbtn" id="q-nostat">Увімкнути</button>'
+      : 'Збираємо анонімну статистику: дата, країна (за часовим поясом пристрою), кількість фото, результат. Без фото, назв файлів, пошти й IP. <button type="button" class="linkbtn" id="q-nostat">Вимкнути</button>') + '</div>';
+  }
   function qDone() { return Q.items.filter(function (x) { return x.r && !rough(x); }); }
   function qUsed() { return qDone().filter(function (x) { return !x.excl; }); }
   var REJECT = { wrong: 'неправильно визначені точки', damaged: 'пошкоджене крило', photo: 'погане фото', left: 'ліве крило', other: 'інша причина' };
@@ -607,7 +655,7 @@
         var v = src.scale === 'goe' ? goe.mean : alp.mean, e = 1e-9;
         var ciOk = !hasCi || ((g.ci_min == null || v >= g.ci_min - e) && (g.ci_max == null || v <= g.ci_max + e));
         var dsOk = !hasDs || dsOkN(g, pos, neg);
-        var row = { rc: rc, src: src, g: g, scale: src.scale, hasCi: hasCi, hasDs: hasDs, ciOk: ciOk, dsOk: dsOk, ok: ciOk && dsOk };
+        var row = { rc: rc, src: src, g: g, scale: src.scale, off: /234\/2015/.test(src.name || ''), hasCi: hasCi, hasDs: hasDs, ciOk: ciOk, dsOk: dsOk, ok: ciOk && dsOk };
         rows.push(row);
         (byRace[rc.id] = byRace[rc.id] || { rc: rc, rows: [] }).rows.push(row);
       });
@@ -617,10 +665,11 @@
        (методика 09, п. 8.3.6), тож його показуємо лише в «Детальніше» з позначкою «попередньо». */
     var races = Object.keys(byRace).map(function (k) {
       var o = byRace[k], c = 0, t = 0;
-      o.rows.forEach(function (r) { if (r.hasCi) { t++; if (r.ciOk) c++; } });
-      o.met = c; o.total = t; o.ok = t > 0 && c === t;
+      // Норми наказу № 234/2015 у висновок не входять: КІ там в іншій шкалі й не збігається з сучасними вимірами (Galatyuk 2023).
+      o.rows.forEach(function (r) { if (r.hasCi && !r.off) { t++; if (r.ciOk) c++; } });
+      o.met = c; o.total = t; o.ok = t > 0 && c === t; o.noIntl = t === 0;
       return o;
-    }).filter(function (o) { return o.total > 0; }).sort(function (a, b) { return (b.met / b.total) - (a.met / a.total) || ((a.rc.group || 'ua') === 'ua' ? -1 : 1) - ((b.rc.group || 'ua') === 'ua' ? -1 : 1) || b.total - a.total; });
+    }).sort(function (a, b) { return (a.noIntl - b.noIntl) || (b.met / (b.total || 1)) - (a.met / (a.total || 1)) || ((a.rc.group || 'ua') === 'ua' ? -1 : 1) - ((b.rc.group || 'ua') === 'ua' ? -1 : 1) || b.total - a.total; });
     return { n: n, goe: goe, alp: alp, dsa: dsa, pos: pos, neg: neg, rows: rows, races: races,
       hits: races.filter(function (o) { return o.ok; }), check: done.some(function (x) { return x.st === 'check'; }) };
   }
@@ -644,6 +693,7 @@
       : 'Для повного висновку за нормами потрібні ще довжина хоботка, ширина тергітів і опушення: їх за фото крила не виміряти.';
     var dots = function (o) { var s = ''; for (var i = 0; i < o.total; i++) s += i < o.met ? '●' : '○'; return s; };
     var list = E.races.map(function (o) {
+      if (o.noIntl) return '<li><span class="rl-n">' + esc(raceUk(o.rc)) + '</span><span class="rl-d"></span><span class="rl-t muted">міжнародної норми немає</span></li>';
       return '<li class="' + (o.ok ? 'on' : o.met ? 'half' : '') + '"><span class="rl-n">' + esc(raceUk(o.rc)) + '</span><span class="rl-d" aria-hidden="true">' + dots(o) + '</span>' +
         '<span class="rl-t">' + (o.ok ? '✓ ' + (o.total === 1 ? 'збігається' : 'збігаються всі ' + o.total) : o.met + ' з ' + o.total) + '</span></li>';
     }).join('');
@@ -674,7 +724,7 @@
       var body = rows.map(function (r) {
         var a = r.g.ci_min != null ? X(r.g.ci_min) : 0, b = r.g.ci_max != null ? X(r.g.ci_max) : 100;
         var res = r.ciOk ? '<span class="ok-t">✓ так</span>' : '<span class="muted">✗ ні</span>';
-        return '<div class="sc-row' + (r.ciOk ? ' on' : '') + '"><span class="sc-lab">' + esc(raceUk(r.rc)) + '<small>' + esc(r.src.name) + '</small></span>' +
+        return '<div class="sc-row' + (r.ciOk && !r.off ? ' on' : '') + '"><span class="sc-lab">' + esc(raceUk(r.rc)) + '<small>' + esc(r.src.name) + (r.off ? ' · інша шкала, у висновок не входить' : '') + '</small></span>' +
           '<span class="sc-track"><i class="sc-bar' + (r.g.ci_min == null ? ' open-l' : '') + (r.g.ci_max == null ? ' open-r' : '') + '" style="left:' + a.toFixed(2) + '%;width:' + Math.max(0.8, b - a).toFixed(2) + '%"></i>' + line + '</span>' +
           '<span class="sc-res">' + res + '</span></div>';
       }).join('');
@@ -1043,7 +1093,7 @@
       '<div class="q-head"><h2>' + L('Результат', 'Results') + '</h2><div class="q-add">' +
       '<label for="q-file" class="btn sm primary">' + L('+ Додати фото', '+ Add photos') + '</label><label for="q-dir" class="btn sm">' + L('+ Папка', '+ Folder') + '</label>' +
       '<button class="btn sm" id="q-opts-t">' + L('Масштаб і код', 'Scale and code') + '</button><button class="btn sm danger" id="q-clear">' + L('Очистити', 'Clear') + '</button></div></div>' +
-      progress() + summary(done) + resTable(done) +
+      progress() + summary(done) + resTable(done) + statsBox() +
       (done.length ? '<div class="card q-exp"><b>' + L('Вивантажити:', 'Download:') + '</b> ' +
         '<button class="btn sm primary" id="q-xlsx">' + L('Excel за методикою', 'Excel (methodology template)') + '</button>' +
         '<button class="btn sm" id="q-csv">' + L('Координати CSV', 'Coordinates CSV') + '</button><button class="btn sm" id="q-tps">' + L('Координати TPS', 'Coordinates TPS') + '</button>' +
@@ -1068,6 +1118,8 @@
     function b0(id, fn) { var el = qs('#' + id, host); if (el) el.addEventListener('click', fn); }
     function b(id, fn) { var el = qs('#' + id, host); if (el) el.addEventListener('click', fn); }
     b('q-full', function () { Q.full = !Q.full; render(); });
+    b('q-nostat', function () { lsSet('bm-nostats', statOff() ? null : '1'); Q.statSig = null; render(); });
+    statsKick();
     b('q-opts-t', function () { Q.optsShown = !Q.optsShown; var o = qs('#q-opts'); if (o) { o.hidden = !Q.optsShown; o.open = Q.optsShown; } });
     var base = function () { return (Q.sample || 'beemorf').replace(/[^\w.-]+/g, '_'); };
     b('q-xlsx', function () { download(base() + '.xlsx', '', BMXlsx.build(methodSheets())); });
@@ -1086,7 +1138,7 @@
     b('q-clear', function () {
       if (!window.confirm(L('Прибрати всі крила зі сторінки?', 'Remove all wings from the page?'))) return;
       Q.items.forEach(function (x) { if (!x.demo) URL.revokeObjectURL(x.src); });
-      Q.items = []; qs('#q-edit').innerHTML = ''; render();
+      Q.items = []; Q.run = null; Q.statSig = null; qs('#q-edit').innerHTML = ''; render();
     });
   }
 
@@ -2118,11 +2170,79 @@
   function admin(tab) {
     if (!isAdmin()) { set('<p>Лише для адміністраторів.</p>'); return; }
     tab = tab || 'overview';
-    var tabs = [['overview', 'Огляд'], ['settings', 'Налаштування'], ['norms', 'Норми рас'], ['users', 'Користувачі'], ['audit', 'Журнал']];
+    var tabs = [['overview', 'Огляд'], ['stats', 'Аналітика'], ['settings', 'Налаштування'], ['norms', 'Норми рас'], ['users', 'Користувачі'], ['audit', 'Журнал']];
     set('<h1>Адміністрування</h1><nav class="tabs">' + tabs.map(function (t) {
       return '<a href="#/admin/' + t[0] + '"' + (t[0] === tab ? ' class="on"' : '') + '>' + t[1] + '</a>'; }).join('') + '</nav><div id="tab"></div>');
     var host = qs('#tab');
-    ({ overview: adminOverview, settings: adminSettings, norms: adminNorms, users: adminUsers, audit: adminAudit }[tab] || adminOverview)(host);
+    ({ overview: adminOverview, stats: adminStats, settings: adminSettings, norms: adminNorms, users: adminUsers, audit: adminAudit }[tab] || adminOverview)(host);
+  }
+  /* Аналітика анонімної статистики сторінки «Крило». Це неперевірені дані сайту, не наукова база. */
+  var FAIL_UK = { cropped: 'крило обрізане краєм', blurry: 'розмите фото', small: 'крило замале', hind: 'заднє крило', overlap: 'крила накладаються',
+    glare: 'тінь чи відблиск', not_bee: 'не крило бджоли', no_wing: 'крила не знайдено', veins: 'не видно жилок', shape: 'не знайдено всіх точок',
+    none: 'не знайдено переднього крила', partial: 'крило не повністю', unknown: 'причина невідома', bad_file: 'файл не відкрився', rough: 'дуже розмите (без раси)', other: 'інше' };
+  var DEV_UK = { mobile: 'телефон', tablet: 'планшет', desktop: 'компʼютер' }, WHO_UK = { guest: 'гості', user: 'зареєстровані' };
+  var SF = { from: '', to: '', country: '', region: '', device: '', who: '' };
+  var countryName = (function () { var dn = null; try { dn = new Intl.DisplayNames(['uk'], { type: 'region' }); } catch (e) {} return function (c) { if (!c) return 'невідомо'; try { return dn ? dn.of(c) : c; } catch (e) { return c; } }; })();
+  function statQs() { return Object.keys(SF).filter(function (k) { return SF[k]; }).map(function (k) { return k + '=' + encodeURIComponent(SF[k]); }).join('&'); }
+  function hbars(list, red) {
+    var mx = Math.max.apply(null, list.map(function (x) { return x[1]; }).concat([1]));
+    return list.length ? list.map(function (x) { return '<div class="hb' + (red ? ' red' : '') + '"><span>' + esc(x[0]) + '</span><i><b style="width:' + (100 * x[1] / mx).toFixed(1) + '%"></b></i><em>' + x[1] + (x[2] != null ? ' · ' + x[2] : '') + '</em></div>'; }).join('')
+      : '<p class="muted small">Немає даних.</p>';
+  }
+  function adminStats(host) {
+    if (!SF.from) { var d = new Date(Date.now() - 29 * 864e5); SF.from = d.toISOString().slice(0, 10); }
+    var raceName = function (id) { var rc = (normsOf().races || []).filter(function (r) { return r.id === id; })[0]; return rc ? raceUk(rc) : id; };
+    BMApi.get('/admin/stats?' + statQs()).then(function (d) {
+      var t = d.totals || {}, RN = d.region_names || {}, rn = function (k) { return k === 'other' ? 'інші області (менше 3 користувачів)' : k ? (RN[k] || k) : 'не вказано'; };
+      var opt = function (v, l, cur) { return '<option value="' + v + '"' + (v === cur ? ' selected' : '') + '>' + esc(l) + '</option>'; };
+      var pct = function (a, b) { return b ? fmt(100 * a / b, 0) + ' %' : '–'; };
+      var days = d.days || [], mxd = Math.max.apply(null, days.map(function (x) { return +x.runs; }).concat([1]));
+      var sizeOrder = ['1', '2–4', '5–9', '10–19', '20–29', '30+'], sz = {}; (d.sizes || []).forEach(function (x) { sz[x.b] = +x.runs; });
+      var rr = d.race_regions || {};
+      host.innerHTML = '<div class="an-note">Це анонімна статистика сторінки «Крило», неперевірені дані сайту. Раси ніхто не підтверджував, тож для науки ці дані не придатні: наукова база окрема, перевірена експертом.</div>' +
+        '<form class="an-filt" id="sf"><label>Від<input type="date" name="from" value="' + esc(SF.from) + '"></label><label>До<input type="date" name="to" value="' + esc(SF.to) + '"></label>' +
+        '<label>Країна<select name="country">' + opt('', 'усі', SF.country) + (d.countries || []).filter(function (x) { return x.country; }).map(function (x) { return opt(x.country, countryName(x.country), SF.country); }).join('') + '</select></label>' +
+        '<label>Пристрій<select name="device">' + opt('', 'усі', SF.device) + Object.keys(DEV_UK).map(function (k) { return opt(k, DEV_UK[k], SF.device); }).join('') + '</select></label>' +
+        '<label>Хто<select name="who">' + opt('', 'усі', SF.who) + opt('guest', 'гості', SF.who) + opt('user', 'зареєстровані', SF.who) + '</select></label>' +
+        '<button class="btn sm primary">Показати</button><button type="button" class="btn sm" id="sx">Excel (XLSX)</button></form>' +
+        '<div class="grid">' + [[t.runs || 0, 'Вимірів'], [t.photos || 0, 'Фото'], [pct(+t.ok, +t.photos), 'Фото увійшли в результат'], [pct(+t.fail, +t.photos), 'Фото не розпізнано'],
+          [t.ci != null ? fmt(+t.ci, 2) : '–', 'Середній кубітальний індекс']].map(function (k) { return kpi(k[0], k[1]); }).join('') + '</div>' +
+        '<div class="an-grid">' +
+        '<div class="an-card"><h3>Виміри по днях</h3>' + (days.length ? '<div class="vb">' + days.map(function (x) { return '<span title="' + esc(x.day) + ': ' + x.runs + ' вимірів, ' + x.photos + ' фото" style="height:' + (100 * x.runs / mxd).toFixed(1) + '%"></span>'; }).join('') +
+          '</div><div class="vb-ax"><span>' + esc(days[0].day) + '</span><span>' + esc(days[days.length - 1].day) + '</span></div>' : '<p class="muted small">Немає даних.</p>') + '</div>' +
+        '<div class="an-card"><h3>Скільки фото в одному вимірі</h3>' + hbars(sizeOrder.map(function (k) { return [k + ' фото', sz[k] || 0]; })) +
+          '<p class="small muted">Для висновку за нормами потрібно 20–30 бджіл однієї сімʼї.</p></div>' +
+        '<div class="an-card"><h3>Країни</h3>' + hbars((d.countries || []).map(function (x) { return [countryName(x.country), +x.runs, x.ci != null ? 'КІ ' + fmt(+x.ci, 2) : null]; })) +
+          '<p class="small muted">Країна приблизна: за часовим поясом пристрою, IP не використовується.</p></div>' +
+        '<div class="an-card"><h3>Області України</h3>' + hbars((d.regions || []).map(function (x) { return [rn(x.region), +x.runs, x.ci != null ? 'КІ ' + fmt(+x.ci, 2) : null]; })) +
+          '<p class="small muted">Лише від зареєстрованих, з області пасіки в кабінеті. Області, де менше 3 користувачів, обʼєднано.</p></div>' +
+        '<div class="an-card"><h3>Чому фото не розпізнано</h3>' + hbars(Object.keys(d.fails || {}).map(function (k) { return [FAIL_UK[k] || k, d.fails[k]]; }), true) + '</div>' +
+        '<div class="an-card"><h3>Кубітальний індекс (середній по виміру)</h3>' + hbars((d.ci || []).map(function (x) { return [fmt(+x.b, 1) + '–' + fmt(+x.b + 0.1, 1), +x.runs]; })) + '</div>' +
+        '<div class="an-card"><h3>Відповідність нормам рас</h3>' + hbars(Object.keys(d.races || {}).map(function (k) { return [raceName(k), d.races[k]]; })) +
+          '<p class="small muted">Скільки вимірів відповідають усім нормам раси за крилом.</p></div>' +
+        '<div class="an-card"><h3>Пристрої і хто</h3>' + hbars((d.devices || []).map(function (x) { return [DEV_UK[x.device] || x.device, +x.runs]; })) + hbars((d.who || []).map(function (x) { return [WHO_UK[x.who] || x.who, +x.runs]; })) + '</div>' +
+        '</div>' +
+        '<p class="small" style="margin-top:1rem">Збір статистики ' + (S.statsOn === false ? '<b>вимкнено</b>' : 'увімкнено') + ' (вимикається в «Налаштуваннях»). ' +
+        '<button type="button" class="btn sm danger" id="sclr">Очистити всю статистику</button></p>';
+      qs('#sclr').addEventListener('click', function () {
+        if (!window.confirm('Видалити всю анонімну статистику? Відновити її буде неможливо.')) return;
+        BMApi.post('/admin/stats/clear', { confirm: 'yes' }).then(function (r) { toast('Видалено рядків: ' + r.deleted); adminStats(host); }).catch(fail);
+      });
+      qs('#sf').addEventListener('submit', function (e) { e.preventDefault(); var f = formData(this); Object.keys(SF).forEach(function (k) { SF[k] = f[k] || ''; }); adminStats(host); });
+      qs('#sx').addEventListener('click', function () {
+        BMApi.get('/admin/stats/rows?' + statQs()).then(function (r) {
+          var hd = ['Дата', 'Країна', 'Область', 'Пристрій', 'Хто', 'Фото', 'Увійшли в результат', 'З них орієнтовні', 'Не розпізнано', 'Причини', 'КІ (Гетце)', 'КІ (Алпатов), %', 'Відповідає нормам рас', 'Версія сайту'];
+          var rows = r.rows.map(function (x) {
+            var f = x.fails ? JSON.parse(x.fails) : {}, rc = x.races ? JSON.parse(x.races) : [];
+            return [x.day, x.country ? countryName(x.country) : '', x.region ? rn(x.region) : '', DEV_UK[x.device] || x.device, WHO_UK[x.who] || x.who, +x.n_photos, +x.n_ok, +x.n_check, +x.n_fail,
+              Object.keys(f).map(function (k) { return (FAIL_UK[k] || k) + ': ' + f[k]; }).join('; '), x.ci_mean != null ? +x.ci_mean : '', x.alp_mean != null ? +x.alp_mean : '',
+              rc.map(raceName).join(', '), x.site_ver || ''];
+          });
+          download('beemorf-statystyka-' + new Date().toISOString().slice(0, 10) + '.xlsx', '', BMXlsx.build([{ name: 'Виміри', rows: [hd].concat(rows) },
+            { name: 'Примітка', rows: [['Анонімна статистика сторінки «Крило» BeeMorf. Неперевірені дані сайту, не наукова база.'], ['Фільтри: ' + (statQs() || 'без фільтрів')]] }]));
+        }).catch(fail);
+      });
+    }).catch(fail);
   }
   function adminOverview(host) {
     BMApi.get('/admin/overview').then(function (d) {
@@ -2490,7 +2610,7 @@
   function loadMe() {
     return BMApi.get('/me').then(function (d) {
       if (d.expired) toast('Сесію закрито через перерву в роботі або закінчення строку входу. Увійдіть ще раз.', true);
-      S.me = d.user; S.google = d.google; S.limits = d.limits || {}; S.notice = d.notice; S.norms = d.ua_norms || null;
+      S.me = d.user; S.google = d.google; S.limits = d.limits || {}; S.notice = d.notice; S.norms = d.ua_norms || null; S.statsOn = d.stats_on !== false;
       var n = document.getElementById('notice');
       if (S.notice) {
         if (!n) { n = document.createElement('div'); n.id = 'notice'; n.className = 'notice'; document.body.insertBefore(n, document.querySelector('main')); }

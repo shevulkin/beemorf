@@ -62,6 +62,10 @@ class Api
         ['POST', '/admin/users',                'adminUserAdd'],
         ['POST', '/admin/users/(\d+)',          'adminUserSave'],
         ['GET',  '/admin/audit',                'adminAudit'],
+        ['GET',  '/admin/stats',                'adminStats'],
+        ['GET',  '/admin/stats/rows',           'adminStatsRows'],
+        ['POST', '/admin/stats/clear',          'adminStatsClear'],
+        ['POST', '/stats',                      'statsRecord'],
     ];
 
     public static function dispatch(string $method, string $path): void
@@ -87,6 +91,7 @@ class Api
             'expired' => Auth::$expiredNow,
             'google' => GoogleAuth::configured(),
             'notice' => Settings::get('notice'),
+            'stats_on' => Settings::get('stats_enabled') !== '0',
             'ua_norms' => Settings::uaNorms(),
             'limits' => ['max_upload_mb' => (int)Settings::get('max_upload_mb'),
                          'p_min_bees' => (int)Settings::get('p_min_bees'),
@@ -788,6 +793,41 @@ class Api
             'curl' => extension_loaded('curl'),
             'gd' => extension_loaded('gd'),
         ]]);
+    }
+
+    /** Анонімна статистика вимірів: приймання (без входу) і зведення для адміністратора. */
+    private static function statsRecord(): void
+    {
+        if (Settings::get('stats_enabled') === '0' || !Schema::ready() || !DB::val("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'stats_runs'")) json_response(['ok' => true]);
+        Stats::record(input());
+        json_response(['ok' => true]);
+    }
+
+    private static function statsQuery(): array
+    {
+        return ['from' => (string)($_GET['from'] ?? ''), 'to' => (string)($_GET['to'] ?? ''), 'region' => (string)($_GET['region'] ?? ''), 'device' => (string)($_GET['device'] ?? ''), 'who' => (string)($_GET['who'] ?? ''), 'country' => (string)($_GET['country'] ?? '')];
+    }
+
+    private static function adminStats(): void
+    {
+        self::admin();
+        json_response(['ok' => true] + Stats::summary(self::statsQuery()));
+    }
+
+    private static function adminStatsRows(): void
+    {
+        self::admin();
+        json_response(['ok' => true, 'rows' => Stats::rows(self::statsQuery()), 'region_names' => Stats::REGIONS]);
+    }
+
+    private static function adminStatsClear(): void
+    {
+        self::admin();
+        if ((string)(input()['confirm'] ?? '') !== 'yes') api_error('Потрібне підтвердження.', 422);
+        $n = (int)DB::val('SELECT COUNT(*) FROM stats_runs');
+        DB::query('TRUNCATE TABLE stats_runs');
+        self::audit('stats.clear', null, 'рядків: ' . $n);
+        json_response(['ok' => true, 'deleted' => $n]);
     }
 
     private static function adminSettings(): void
