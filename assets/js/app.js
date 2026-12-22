@@ -32,7 +32,7 @@
     if (isNaN(x)) return esc(v);
     return x.toLocaleString(LANG === 'en' ? 'en-GB' : 'uk-UA', { useGrouping: false, minimumFractionDigits: n || 0, maximumFractionDigits: n == null ? 3 : n });
   }
-  var SW_PENDING = false, DIRTY = false;
+  var SW_PENDING = false, DIRTY = false, PICKING = 0;
   function toast(msg, err) {
     var t = document.getElementById('toast');
     t.textContent = msg; t.className = 'show' + (err ? ' err' : '');
@@ -2291,10 +2291,16 @@
        показуємо плашку «Оновити» і оновлюємось при наступному переході між сторінками. */
     var hadCtrl = !!navigator.serviceWorker.controller, reloaded = false;
     document.addEventListener('input', function (e) { if (e.target.closest && e.target.closest('main')) DIRTY = true; }, true);
-    document.addEventListener('change', function (e) { if (e.target.closest && e.target.closest('main')) DIRTY = true; }, true);
+    document.addEventListener('change', function (e) { if (e.target.closest && e.target.closest('main')) DIRTY = true; if (e.target.type === 'file') PICKING = 0; }, true);
+    /* Поки відкрито вікно вибору фото, сторінка теж «зайнята»: інакше нова версія сайту перезавантажувала її
+       саме тоді, і вибране фото губилося (з другого разу додавалось). */
+    document.addEventListener('click', function (e) {
+      var t = e.target, l = t.closest && t.closest('label');
+      if ((t.tagName === 'INPUT' && t.type === 'file') || (l && l.control && l.control.type === 'file') || (l && l.querySelector && l.querySelector('input[type=file]'))) PICKING = Date.now();
+    }, true);
     navigator.serviceWorker.addEventListener('controllerchange', function () {
       if (!hadCtrl || reloaded) return;
-      if (!(Q.items.length || S.editor || DIRTY)) { reloaded = true; location.reload(); return; }
+      if (!(Q.items.length || S.editor || DIRTY || (PICKING && Date.now() - PICKING < 600000))) { reloaded = true; location.reload(); return; }
       SW_PENDING = true;
       if (document.getElementById('sw-upd')) return;
       var b = document.createElement('div'); b.id = 'sw-upd'; b.className = 'sw-upd';
