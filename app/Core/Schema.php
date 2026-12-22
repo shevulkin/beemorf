@@ -10,7 +10,7 @@ declare(strict_types=1);
  */
 class Schema
 {
-    public const VERSION = 8;
+    public const VERSION = 9;
 
     public static function createAll(): void
     {
@@ -225,6 +225,9 @@ class Schema
                               width, height, px_per_mm, landmarks, lm_source, algo_ver, IF(excluded = 1, 'excluded', NULL)
                        FROM wings WHERE landmarks IS NOT NULL");
         }
+        // v9: виправлення пропорцій кадру (auto.js 2.1): "x:1.333333"; сирі точки на зображенні, виміри - після виправлення.
+        self::addColumn('wings', 'aspect_fix', "VARCHAR(16) NULL AFTER landmarks");
+        self::addColumn('lm_log', 'aspect_fix', "VARCHAR(16) NULL AFTER landmarks");
         DB::query("REPLACE INTO meta (k, v) VALUES ('schema_version', ?)", [(string)self::VERSION]);
     }
 

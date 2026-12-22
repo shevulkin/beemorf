@@ -16,6 +16,21 @@
   function has(lm) { for (var i = 1; i < arguments.length; i++) if (!lm[arguments[i] - 1]) return false; return true; }
   function missing(lm) { var m = []; for (var i = 0; i < N; i++) if (!lm[i]) m.push(i + 1); return m; }
 
+  /* Виправлення пропорцій кадру (auto.js 2.1): {axis:'x'|'y', factor} або рядок "x:1.333333" з бази.
+     Сирі точки - на зображенні (для показу); для вимірів, раси й експорту - toMeasure(), як BMAuto.toMeasure. */
+  function asp(a) {
+    if (!a) return null;
+    if (typeof a === 'string') { var m = /^([xy]):([\d.]+)$/.exec(a); return m ? { axis: m[1], factor: +m[2] } : null; }
+    return (a.axis === 'x' || a.axis === 'y') && a.factor > 1 ? a : null;
+  }
+  function aspStr(a) { a = asp(a); return a ? a.axis + ':' + (+a.factor).toFixed(6).replace(/0+$/, '').replace(/\.$/, '') : null; }
+  function toMeasure(L, a) {
+    a = asp(a); if (!a || !L) return L;
+    var fx = a.axis === 'x' ? 1 / a.factor : 1, fy = a.axis === 'y' ? 1 / a.factor : 1;
+    return L.map(function (p) { return p ? [r((p[0] + 0.5) * fx - 0.5, 2), r((p[1] + 0.5) * fy - 0.5, 2)] : null; });
+  }
+  function measureH(h, a) { a = asp(a); return a && a.axis === 'y' ? r(h / a.factor, 2) : h; }
+
   function compute(lm, pxPerMm) {
     if (!lm || lm.length !== N) return null;
     var P = function (i) { return lm[i - 1]; };
@@ -112,5 +127,5 @@
                 [447,133],[452,176],[467,208],[482,30],[521,68],[601,104],[640,105],[648,134],[89,68]]
   };
 
-  root.BMWing = { N: N, compute: compute, missing: missing, toTps: toTps, toCsv: toCsv, DEMO: DEMO };
+  root.BMWing = { N: N, compute: compute, missing: missing, toMeasure: toMeasure, measureH: measureH, aspStr: aspStr, toTps: toTps, toCsv: toCsv, DEMO: DEMO };
 })(this);

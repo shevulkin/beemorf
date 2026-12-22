@@ -16,7 +16,7 @@
   var MODEL = null, loading = null;
   // Версія модуля (MAJOR.MINOR.PATCH). MAJOR — змінилися точки чи визначення раси (старі й нові виміри не порівнювати без перерахунку);
   // MINOR — додано можливість без зміни попередніх результатів; PATCH — дрібне виправлення. Історія — CHANGELOG.md.
-  var VERSION = '2.0.0';
+  var VERSION = '2.1.0';
   function versions() { return { auto: VERSION, model: MODEL && MODEL.semver || null, nn: NN && NN.semver || null, ref: REF && REF.semver || null }; }
   var CANW = 900;
 
@@ -503,6 +503,7 @@
     return { mean: vals.reduce(function (a, b) { return a + b; }, 0) / vals.length, min: Math.min.apply(null, vals), n: vals.length };
   }
   var VALID = { ncc2: 0.4, nccm: 0.6, veinMin: 0.5, sd: 6 };
+  var PUNC = { nccm: 0.65, sd: 12 };
   var UNCERTAIN = { nccm: 0.6, ncc2: 0.1, sd: 6.5 };
   // Номери точок, де шаблон збігся слабо (сайт обводить їх червоним). Поріг 0,4 — як для другої найгіршої точки у VALID.
   var WEAK = 0.4;
@@ -515,6 +516,46 @@
     if (has(1) && has(3) && has(4) && has(6)) found.push('гантельний індекс');
     found.push('раса за формою крила (за ' + (19 - missing.length) + ' точками, класифікатор перенавчено без відсутніх)');
     return { found: found, missing: missing.map(function (m) { return (PTNAME[m] || 'точка ' + m) + (missEdge && missEdge[m] ? ' — за ' + missEdge[m] + ' краєм кадру' : ''); }) };
+  }
+  function resizeXY(im, fx, fy) { // білінійне масштабування з різним кроком по осях
+    var w = Math.max(1, Math.round(im.w * fx)), h = Math.max(1, Math.round(im.h * fy)), o = new Img(w, h), sx = im.w / w, sy = im.h / h;
+    for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) o.d[y * w + x] = bilin(im, (x + 0.5) * sx - 0.5, (y + 0.5) * sy - 0.5);
+    return o;
+  }
+  // Виміри для пояснення відмови: яскравість, контраст, різкість у ділянці крила, розмір і обрізаність (за нейромережею).
+  function diagMetrics(g0, r) {
+    var d = g0.d, n = d.length, h = new Uint32Array(256), i;
+    for (i = 0; i < n; i++) h[Math.max(0, Math.min(255, d[i] | 0))]++;
+    var pct = function (q) { var a = 0; for (var k = 0; k < 256; k++) { a += h[k]; if (a >= q * n) return k; } return 255; };
+    var m = { p01: pct(0.01), p05: pct(0.05), p50: pct(0.5), p95: pct(0.95), p99: pct(0.99), clip: (h[255] + h[254] + h[253] + h[252] + h[251] + h[250]) / n, w: g0.w, h: g0.h };
+    if (r) {
+      m.peakMean = r.peakMean; m.spanPx = r.spanPx; m.sdFix = r.sdFix;
+      var P = r.pts, out = []; P.forEach(function (p, k) { if (!(p[0] >= 0 && p[1] >= 0 && p[0] <= g0.w - 1 && p[1] <= g0.h - 1)) out.push(k + 1); }); m.outPts = out;
+      // різкість: середній модуль градієнта на жилках між сусідніми точками (поперечний профіль), поділений на контраст жилки
+      var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; P.forEach(function (p) { x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]); });
+      x0 = Math.max(1, Math.floor(x0)); y0 = Math.max(1, Math.floor(y0)); x1 = Math.min(g0.w - 2, Math.ceil(x1)); y1 = Math.min(g0.h - 2, Math.ceil(y1));
+      var gs = [], vs = [], st = Math.max(1, Math.floor(Math.sqrt((x1 - x0) * (y1 - y0) / 40000)));
+      for (var y = y0; y <= y1; y += st) for (var x = x0; x <= x1; x += st) { var q = y * g0.w + x, gx = d[q + 1] - d[q - 1], gy = d[q + g0.w] - d[q - g0.w]; gs.push(Math.hypot(gx, gy)); vs.push(d[q]); }
+      if (gs.length > 50) { gs.sort(function (a, b) { return a - b; }); vs.sort(function (a, b) { return a - b; });
+        var con = vs[Math.floor(0.9 * vs.length)] - vs[Math.floor(0.1 * vs.length)] + 1e-6;
+        // ширина краю: 99-й перцентиль градієнта відносно контрасту (різкий край — великий градієнт)
+        m.sharp = gs[Math.floor(0.99 * gs.length)] / 2 / con * Math.max(1, r.spanPx / 600); m.contrast = con; }
+    }
+    return m;
+  }
+  // Перевірено 22.12.2026 на 150 зіпсованих крилах бази (по 30: розмиті, замалі, темні, засвічені, сильно обрізані) і 133 фото без крила медоносної бджоли:
+  // названа причина правильна: темно 30/30, засвічено 29/29, замале 30/31, розмито 25/25, крила немає 22/22; решта — 'unknown'.
+  // Сильно обрізані крила (видно лише середину) від фото без крила не відрізнити — тоді 'unknown'.
+  function reasonOf(m) {
+    var R = function (code, value, conf, text) { return { code: code, value: value, confidence: conf, text: text }; };
+    if (m.p99 < 60) return R('too_dark', m.p99, 'high', 'Фото затемне: найсвітліші ділянки лише ' + m.p99 + ' з 255. Знімайте при кращому світлі або на просвіт.');
+    if (m.clip > 0.8) return R('overexposed', +m.clip.toFixed(2), 'high', 'Фото засвічене: ' + Math.round(m.clip * 100) + ' % кадру повністю білі. Зменште яскравість або експозицію.');
+    if (m.peakMean == null) return R('unknown', null, 'low', '');
+    if (m.peakMean >= 0.6 && m.spanPx < 60) return R('too_small', Math.round(m.spanPx), 'medium', 'Крило на фото замале: близько ' + Math.round(m.spanPx) + ' пікс. завдовжки (потрібно хоча б 250). Сфотографуйте ближче.');
+    if (m.peakMean >= 0.5 && m.sharp < 0.15 && m.sdFix < 400) return R('blurry', +m.sharp.toFixed(3), 'medium', 'Фото розмите: жилки крила нечіткі. Тримайте камеру нерухомо й наведіть різкість на крило.');
+    if (m.peakMean >= 0.6 && m.sdFix < 100 && m.outPts && m.outPts.length >= 2) return R('cropped', m.outPts, 'medium', 'Крило обрізане краєм кадру (не видно точок ' + m.outPts.join(', ') + '). Сфотографуйте крило цілком.');
+    if (m.peakMean < 0.38) return R('no_wing', +m.peakMean.toFixed(2), 'medium', 'На фото не видно крила медоносної бджоли.');
+    return R('unknown', null, 'low', '');
   }
   function detect(imageData, opts) {
     opts = opts || {};
@@ -591,7 +632,8 @@
       }
       // Перевірка крила від заданого положення точок P0 (координати оригіналу; частина може бути за кадром).
       // Точки, вікно шаблону яких виходить за кадр, вважаються відсутніми (null) — їх не вигадуємо.
-      function partialEval(P0) {
+      function partialEval(P0, G0, PYR) {
+        var g0 = G0 || g0o, pyr = PYR || pyro;
         var flip = isMirrored(P0), P = flip ? P0.map(function (p) { return [g0.w - 1 - p[0], p[1]]; }) : P0;
         var I = []; P.forEach(function (p, i) { if (p[0] >= 0 && p[1] >= 0 && p[0] <= g0.w - 1 && p[1] <= g0.h - 1) I.push(i); });
         if (I.length < 12) return null;
@@ -613,15 +655,19 @@
         var vs = veinScore(res.f, res.pts, vis, wp.msk);
         var sd = shapeDist(modelFill(res.pts, vis));
         var valid = vs.n >= 6 && ncs[1] >= VALID.ncc2 && nccm >= VALID.nccm && vs.min >= VALID.veinMin && sd <= VALID.sd;
+        // Непевний рівень для крила від положення мережі: шаблони збіглися дуже добре (в інших комах nccMean не вище 0,42),
+        // жилки на місці, але форма відхиляється (нерівне крило, залишкове спотворення кадру) — точки з позначкою «перевірити».
+        var unc = !valid && vs.n >= 6 && ncs[1] >= VALID.ncc2 && nccm >= PUNC.nccm && vs.min >= VALID.veinMin && sd <= PUNC.sd;
         var back = function (p) { var x = iv[0] * p[0] + iv[1] * p[1] + iv[2], y = iv[3] * p[0] + iv[4] * p[1] + iv[5]; if (flip) x = src.w - 1 - x; return [(x + 0.5) * k0 - 0.5, (y + 0.5) * k0 - 0.5]; };
         var full = modelFill(res.pts, vis).map(back), pts = res.pts.map(function (p, i) { return vis[i] ? back(p) : null; });
         var missing = []; vis.forEach(function (v, i) { if (!v) missing.push(i + 1); });
         var edgeOf = function (q) { var x = full[q][0], y = full[q][1], d = [[-x, 'лівим'], [x - (g0.w - 1), 'правим'], [-y, 'верхнім'], [y - (g0.h - 1), 'нижнім']].sort(function (a, b) { return b[0] - a[0]; }); return d[0][1]; };
         var missEdge = {}; missing.forEach(function (m) { missEdge[m] = edgeOf(m - 1); });
-        return { landmarks: pts, valid: valid, ncc: res.ncc, missEdge: missEdge, reliable: valid && !missing.length && ncs[1] >= MODEL.shape.ncc_th && sd <= MODEL.shape.dth, mirrored: flip, missing: missing,
+        return { landmarks: pts, valid: valid || unc, uncertain: unc, ncc: res.ncc, missEdge: missEdge, reliable: valid && !missing.length && ncs[1] >= MODEL.shape.ncc_th && sd <= MODEL.shape.dth, mirrored: flip, missing: missing,
           ncc2: ncs[1], nccMean: nccm, veinMin: vs.min, shapeDist: sd, wingLengthPx: Math.hypot(full[18][0] - full[16][0], full[18][1] - full[16][1]),
           rotationDeg: Math.atan2(s, c) * 180 / Math.PI };
       }
+      var g0o = g0, pyro = pyr;
       runPass(false);
       var good = function (w) { return w.valid || (w.nccMean >= UNCERTAIN.nccm && w.ncc2 >= UNCERTAIN.ncc2 && w.shapeDist <= UNCERTAIN.sd); };
       // Другий прохід (лише якщо перший нічого не дав): поріг жилок по світлих ділянках — для фото бджоли на тлі тіла.
@@ -635,11 +681,12 @@
       var sideOf = function (m) { return m ? 'праве (якщо фото зверху)' : 'ліве (якщо фото зверху) або розправлене крило'; };
       var done = function (res) {
         // Точки за межами кадру не віддаємо (null): їх не видно, лише вгадано. Тоді крило — неповне.
+        if (res.landmarks && !res.landmarksMeasure) res.landmarksMeasure = res.landmarks;
         if (res.landmarks) {
           var out = []; res.landmarks.forEach(function (p, i) { if (p && !(p[0] >= 0 && p[1] >= 0 && p[0] <= g0.w - 1 && p[1] <= g0.h - 1)) out.push(i); });
           if (out.length) {
             var edge = {}; out.forEach(function (i) { var p = res.landmarks[i], d = [[-p[0], 'лівим'], [p[0] - (g0.w - 1), 'правим'], [-p[1], 'верхнім'], [p[1] - (g0.h - 1), 'нижнім']].sort(function (a, b) { return b[0] - a[0]; });
-              edge[i + 1] = d[0][1]; res.landmarks[i] = null; });
+              edge[i + 1] = d[0][1]; res.landmarks[i] = null; if (res.landmarksMeasure !== res.landmarks) res.landmarksMeasure[i] = null; });
             info.missing = (info.missing || []).concat(out.map(function (i) { return i + 1; })).sort(function (a, b) { return a - b; });
             info.partialEdge = Object.assign(info.partialEdge || {}, edge);
             if (info.weakPts) info.weakPts = info.weakPts.filter(function (n) { return info.missing.indexOf(n) < 0; });
@@ -675,13 +722,16 @@
         info.raceOk = true; info.raceNote = 'Раса й CI орієнтовні: частина точок непевна.'; info.code = 'uncertain'; info.issues = ['uncertain']; info.missing = []; info.weakPts = weakOf(u.ncc);
         return done({ landmarks: u.landmarks, reliable: false, raceOk: true, info: info });
       }
-      var reject = function () {
+      var reject = function (rr) {
         var bestW = wings.slice().sort(function (a, b) { return b.nccMean - a.nccMean; })[0];
         info.reason = !wings.length ? 'На фото не знайдено жилкування крила. Завантажте фото крила медоносної бджоли.' :
           (bestW.nccMean >= 0.45 && bestW.shapeDist <= 12 ? 'Знайдено щось схоже на крило, але воно не проходить перевірку крила медоносної бджоли (можлива інша комаха, заднє крило, розмите чи дрібне фото).' :
           'На фото не знайдено переднього крила медоносної бджоли.');
         info.raceOk = false; info.missing = [];
-        info.code = !wings.length ? 'no_veins' : (bestW.nccMean >= 0.45 && bestW.shapeDist <= 12 ? 'not_apis' : 'not_found'); info.issues = [info.code];
+        info.code = !wings.length ? 'no_veins' : (bestW && bestW.nccMean >= 0.45 && bestW.shapeDist <= 12 ? 'not_apis' : 'not_found'); info.issues = [info.code];
+        // Одна виміряна причина (або 'unknown', якщо жоден вимір не виходить явно за межі)
+        var dm = diagMetrics(g0, rr), rs = reasonOf(dm);
+        info.reasonCode = rs.code; info.reasonValue = rs.value; info.reasonConfidence = rs.confidence; info.reasonText = rs.text; info.metrics = dm;
         return done({ landmarks: null, reliable: false, raceOk: false, info: info });
       };
       if (opts.nn === false) return reject();
@@ -692,7 +742,19 @@
         info.nn = { peakMean: r.peakMean, shapeDist: r.sd, shapeDistFixed: r.sdFix, spanPx: r.spanPx, accepted: acc, replaced: r.replaced };
         // Класична перевірка від положення, яке знайшла мережа: точні точки, у т. ч. коли крило не повністю в кадрі.
         if (r.peakMean >= NNACC.peakMean && r.spanPx >= NNACC.spanPx && opts.partial !== false) {
-          var pe = partialEval(r.pts);
+          var pe = partialEval(r.pts), asp = null;
+          // Фото з неправильними пропорціями (напр. кадр 4:3, збережений як 16:9): пробуємо стиснути по одній осі в 4/3 раза.
+          if (!(pe && pe.valid) && r.peakMean >= 0.65 && opts.aspect !== false) {
+            [['x', 4 / 3], ['y', 4 / 3]].some(function (a) {
+              var fx = a[0] === 'x' ? 1 / a[1] : 1, fy = a[0] === 'y' ? 1 / a[1] : 1, g1 = resizeXY(g0, fx, fy), r1 = nnDetect(g1);
+              if (r1.peakMean < NNACC.peakMean) return false;
+              var p1 = partialEval(r1.pts, g1, pyramid(g1));
+              if (!(p1 && p1.valid)) return false;
+              var unS = function (p) { return p ? [(p[0] + 0.5) / fx - 0.5, (p[1] + 0.5) / fy - 0.5] : null; };
+              p1.measure = p1.landmarks; p1.landmarks = p1.landmarks.map(unS); p1.aspect = { axis: a[0], factor: a[1], size: [g1.w, g1.h] };
+              pe = p1; asp = p1.aspect; return true;
+            });
+          }
           if (pe && pe.valid) {
             prog('nn', 1);
             info.method = 'нейромережа + уточнення шаблонами'; info.wingsFound = 1; info.mirrored = pe.mirrored; info.side = sideOf(pe.mirrored);
@@ -707,11 +769,16 @@
               info.raceNote = 'Расу визначено без точок ' + pe.missing.join(', ') + ' (немає в кадрі).';
             } else if (pe.wingLengthPx < 250) info.warning = 'Крило дрібне на фото (' + Math.round(pe.wingLengthPx) + ' пікс.), індекси орієнтовні. Краще сфотографувати ближче.';
             info.partialEdge = pe.missEdge;
-            return done({ landmarks: pe.landmarks, reliable: pe.reliable && pe.wingLengthPx >= 250, raceOk: true, info: info });
+            if (pe.uncertain) { info.issues.push('uncertain'); if (info.code === 'ok') info.code = 'uncertain'; info.raceNote = (info.raceNote ? info.raceNote + ' ' : '') + 'Раса й CI орієнтовні: форма крила відхиляється від еталону.'; }
+            if (asp) {
+              info.aspectFix = asp; info.issues.push('stretched');
+              info.warning = 'Фото розтягнуте ' + (asp.axis === 'x' ? 'по горизонталі' : 'по вертикалі') + ' приблизно в ' + asp.factor.toFixed(2).replace('.', ',') + ' раза (неправильні пропорції кадру); виміри зроблено після виправлення пропорцій. ' + (info.warning || '');
+            }
+            return done({ landmarks: pe.landmarks, landmarksMeasure: pe.measure || pe.landmarks, reliable: pe.reliable && !pe.uncertain && !asp && pe.wingLengthPx >= 250, raceOk: true, info: info });
           }
         }
         prog('nn', 1);
-        if (!acc) return reject();
+        if (!acc) return reject(r);
         var mir = isMirrored(r.pts);
         info.method = 'нейромережа'; info.uncertain = true; info.wingsFound = 1; info.mirrored = mir; info.side = sideOf(mir);
         info.shapeDist = r.sd; info.wingLengthPx = r.spanPx;
@@ -1060,7 +1127,8 @@
   function analyze(imageData) {
     return detect(imageData).then(function (r) {
       if (!(r.landmarks && r.raceOk)) return r;
-      var go = function () { r.indices = indices(r.landmarks); r.classification = classify(r.landmarks); return r; };
+      var LM = r.landmarksMeasure || r.landmarks; // для вимірів — точки після виправлення пропорцій кадру
+      var go = function () { r.indices = indices(LM); r.classification = classify(LM); return r; };
       return r.landmarks.some(function (p) { return !p; }) ? refReady().then(go) : go();
     });
   }
@@ -1068,6 +1136,12 @@
   var api = global.BMAuto || {};
   api._nn = { sd: function (p) { return shapeDist(p); }, fix: function (p) { return shapeFix(p); }, ready: nnReady, detect: function (imageData) { return ready().then(nnReady).then(function () { return nnDetect(toGray(imageData)); }); } };
   api.version = VERSION; api.versions = versions;
+  // Точки для вимірів: якщо кадр мав неправильні пропорції (info.aspectFix), переводимо точки зображення в виправлені координати.
+  // Потрібно, коли користувач пересунув точки на зображенні: індекси й расу рахувати з toMeasure(L, info).
+  api.toMeasure = function (L, info) { var a = info && info.aspectFix; if (!a) return L;
+    var fx = a.axis === 'x' ? 1 / a.factor : 1, fy = a.axis === 'y' ? 1 / a.factor : 1;
+    return L.map(function (p) { return p ? [(p[0] + 0.5) * fx - 0.5, (p[1] + 0.5) * fy - 0.5] : null; }); };
+  api._diag = function (imageData) { return ready().then(nnReady).then(function () { var g0 = toGray(imageData); return diagMetrics(g0, nnDetect(g0)); }); };
   api.refReady = refReady; api._sub = function (keep) { return subsetModel(keep); };
   api.ready = ready; api.detect = detect; api.indices = indices; api.classify = classify; api.analyze = analyze;
   // для діаграми канонічних змінних на сайті

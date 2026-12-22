@@ -62,12 +62,12 @@ try {
             // Сирі дані (точки, розміри, масштаб) - джерело правди. Усе похідне в wings і summary_cache - лише кеш.
             $n = 0; $last = 0;
             do {
-                $rows = DB::all('SELECT id, landmarks, px_per_mm FROM wings WHERE id > ? AND landmarks IS NOT NULL ORDER BY id LIMIT 1000', [$last]);
+                $rows = DB::all('SELECT id, landmarks, px_per_mm, aspect_fix FROM wings WHERE id > ? AND landmarks IS NOT NULL ORDER BY id LIMIT 1000', [$last]);
                 foreach ($rows as $w) {
                     $last = (int)$w['id'];
                     $lm = json_decode((string)$w['landmarks'], true);
                     if (!Wing::valid($lm)) continue;
-                    DB::update('wings', Wing::compute($lm, $w['px_per_mm'] !== null ? (float)$w['px_per_mm'] : null), 'id = ?', [$w['id']]);
+                    DB::update('wings', Wing::compute($lm, $w['px_per_mm'] !== null ? (float)$w['px_per_mm'] : null, $w['aspect_fix']), 'id = ?', [$w['id']]);
                     $n++;
                 }
             } while ($rows);

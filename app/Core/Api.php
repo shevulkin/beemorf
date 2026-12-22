@@ -318,7 +318,7 @@ class Api
     {
         $u = Auth::require();
         $s = self::readable($id, $u);
-        $wings = DB::all('SELECT id, bee_no, side, file_name, orig_name, sha256, width, height, px_per_mm, landmarks, lm_source, lm_at, algo_ver, ci_a, ci_b, ci_goetze,
+        $wings = DB::all('SELECT id, bee_no, side, file_name, orig_name, sha256, width, height, px_per_mm, landmarks, aspect_fix, lm_source, lm_at, algo_ver, ci_a, ci_b, ci_goetze,
                           ci_alpatov, ds_sign, ds_angle, centroid_px, centroid_mm, status, excluded, notes, archive_path
                           FROM wings WHERE sample_id = ? ORDER BY bee_no, side', [$id]);
         foreach ($wings as &$w) $w['landmarks'] = $w['landmarks'] ? json_decode($w['landmarks'], true) : null;
@@ -565,8 +565,9 @@ class Api
             if (!Wing::inside($lm, $width, $height)) throw new InvalidArgumentException('Точка поза межами фото.');
             $lm = Wing::clean($lm);
             $src = in_array($in['lm_source'] ?? null, ['auto', 'check'], true) ? $in['lm_source'] : null;
-            $row += ['landmarks' => json_encode($lm), 'status' => 'marked', 'lm_source' => $src,
-                     'lm_at' => gmdate('Y-m-d H:i:s'), 'algo_ver' => $src ? Wing::algoVersion() : null] + Wing::compute($lm, $ppm);
+            $asp = Wing::aspect($in['aspect_fix'] ?? null);
+            $row += ['landmarks' => json_encode($lm), 'aspect_fix' => $asp, 'status' => 'marked', 'lm_source' => $src,
+                     'lm_at' => gmdate('Y-m-d H:i:s'), 'algo_ver' => $src ? Wing::algoVersion() : null] + Wing::compute($lm, $ppm, $asp);
         }
         $t = $_FILES['thumb'] ?? null;
         $thumb = cfg('wings_dir') . '/' . (int)$u['id'] . '/' . $sha . '-t.webp';
@@ -681,7 +682,7 @@ class Api
         if (array_key_exists('landmarks', $in)) {
             $lm = $in['landmarks'];
             if ($lm === null) {
-                $data += ['landmarks' => null, 'lm_source' => null, 'lm_at' => null, 'algo_ver' => null, 'ci_a' => null, 'ci_b' => null, 'ci_goetze' => null, 'ci_alpatov' => null,
+                $data += ['landmarks' => null, 'aspect_fix' => null, 'lm_source' => null, 'lm_at' => null, 'algo_ver' => null, 'ci_a' => null, 'ci_b' => null, 'ci_goetze' => null, 'ci_alpatov' => null,
                           'ds_sign' => null, 'ds_angle' => null, 'centroid_px' => null, 'centroid_mm' => null, 'status' => 'new'];
             } else {
                 if (!Wing::valid($lm)) throw new InvalidArgumentException('Потрібно 19 позицій точок (точка поза кадром = null), щонайменше 10 точок.');
@@ -692,14 +693,16 @@ class Api
                 $data['lm_source'] = in_array($in['lm_source'] ?? null, ['auto', 'check'], true) ? $in['lm_source'] : null;
                 $data['lm_at'] = gmdate('Y-m-d H:i:s');
                 $data['algo_ver'] = $data['lm_source'] ? Wing::algoVersion() : null;
-                $data += Wing::compute($lm, $ppm);
+                // Пропорції кадру: нове значення від розпізнавання, інакше те, що вже було у крила.
+                $data['aspect_fix'] = array_key_exists('aspect_fix', $in) ? Wing::aspect($in['aspect_fix']) : ($w['aspect_fix'] ?? null);
+                $data += Wing::compute($lm, $ppm, $data['aspect_fix']);
                 // Будь-яка зміна точок скасовує перевірку експерта.
                 $data['status'] = 'marked';
                 $data['checked_by'] = null;
                 $data['checked_at'] = null;
             }
         } elseif ($w['landmarks'] && array_key_exists('px_per_mm', $data)) {
-            $data += Wing::compute(json_decode($w['landmarks'], true), $ppm);
+            $data += Wing::compute(json_decode($w['landmarks'], true), $ppm, $w['aspect_fix'] ?? null);
         }
         try {
             DB::update('wings', $data, 'id = ?', [$id]);
@@ -768,9 +771,8 @@ class Api
         [$s, $wings] = self::exportRows($id);
         $out = '';
         foreach ($wings as $w) {
-            $lm = json_decode($w['landmarks'], true);
             $out .= "LM=19\n";
-            foreach ($lm as $p) $out .= $p === null ? "-1 -1\n" : sprintf("%.2f %.2f\n", $p[0], $w['height'] - $p[1]); // -1 -1: точка поза кадром
+            foreach (Wing::coordsUp($w) as $p) $out .= $p === null ? "-1 -1\n" : sprintf("%.2f %.2f\n", $p[0], $p[1]); // -1 -1: точка поза кадром
             $out .= 'IMAGE=' . $w['file_name'] . "\n";
             $out .= 'ID=' . $w['id'] . "\n";
             if ($w['px_per_mm']) $out .= 'SCALE=' . sprintf('%.8f', 1 / $w['px_per_mm']) . "\n";
@@ -787,7 +789,7 @@ class Api
         $rows = [$h];
         foreach ($wings as $w) {
             $r = [$w['file_name']];
-            foreach (json_decode($w['landmarks'], true) as $p) { $r[] = $p === null ? '' : $p[0]; $r[] = $p === null ? '' : round($w['height'] - $p[1], 2); }
+            foreach (Wing::coordsUp($w) as $p) { $r[] = $p === null ? '' : $p[0]; $r[] = $p === null ? '' : $p[1]; }
             $rows[] = $r;
         }
         // Як у файлах бази: усі значення в лапках, без BOM, y від низу зображення.

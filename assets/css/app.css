@@ -428,3 +428,5 @@ canvas.thumb-pts { max-width: 100%; height: auto; border-radius: 8px; background
 .ver-tag summary { display: inline; margin-right: .4em; cursor: pointer; list-style: none; opacity: .7; }
 .ver-tag summary::-webkit-details-marker { display: none; }
 .ver-tag[open] { display: block; margin-top: .2rem; }
+.q-msgl { margin: .3rem 0 0; padding-left: 1.1rem; }
+.q-msgl li { margin: .2rem 0; }

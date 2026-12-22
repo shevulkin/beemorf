@@ -39,6 +39,7 @@ class RawLog
             height INT NULL,
             px_per_mm DOUBLE NULL,
             landmarks JSON NULL,
+            aspect_fix VARCHAR(16) NULL,
             lm_source VARCHAR(8) NULL,
             algo_ver VARCHAR(40) NULL,
             rejected VARCHAR(16) NULL,
@@ -81,6 +82,7 @@ class RawLog
                 'sha256' => $w['sha256'], 'file_name' => $w['orig_name'] ?? $w['file_name'] ?? null, 'rel_path' => $w['rel_path'] ?? null,
                 'width' => $w['width'] ?? null, 'height' => $w['height'] ?? null, 'px_per_mm' => $w['px_per_mm'] ?? null,
                 'landmarks' => is_array($w['landmarks'] ?? null) ? json_encode($w['landmarks']) : ($w['landmarks'] ?? null),
+                'aspect_fix' => $w['aspect_fix'] ?? null,
                 'lm_source' => $w['lm_source'] ?? null, 'algo_ver' => $w['algo_ver'] ?? null,
                 'rejected' => !empty($w['excluded']) ? 'excluded' : null]);
         } catch (Throwable $e) {
@@ -114,7 +116,7 @@ class RawLog
             DB::insert('lm_log', ['at' => gmdate('Y-m-d H:i:s'), 'src' => 'quick', 'action' => $action, 'run_key' => $run, 'user_id' => $userId,
                 'sha256' => $sha, 'file_name' => $clean(basename(str_replace('\\', '/', (string)($it['file'] ?? ''))), 255),
                 'rel_path' => $clean(ltrim(str_replace('\\', '/', (string)($it['rel'] ?? '')), '/'), 500),
-                'width' => $w, 'height' => $h, 'px_per_mm' => $ppm, 'landmarks' => $lmJson, 'lm_source' => $src,
+                'width' => $w, 'height' => $h, 'px_per_mm' => $ppm, 'landmarks' => $lmJson, 'aspect_fix' => Wing::aspect($it['aspect_fix'] ?? null), 'lm_source' => $src,
                 'algo_ver' => $src ? Wing::algoVersion() : null,
                 'rejected' => preg_match('/^[a-z]{1,16}$/', (string)($it['rejected'] ?? '')) ? $it['rejected'] : null]);
             $n++;
@@ -129,10 +131,10 @@ class RawLog
         if ($from && preg_match('/^\d{4}-\d{2}-\d{2}$/', $from)) { $w[] = 'at >= ?'; $p[] = $from . ' 00:00:00'; }
         if ($to && preg_match('/^\d{4}-\d{2}-\d{2}$/', $to)) { $w[] = 'at <= ?'; $p[] = $to . ' 23:59:59'; }
         $fh = fopen('php://temp', 'w+');
-        $h = ['id', 'at_utc', 'src', 'action', 'wing_id', 'sample_id', 'run_key', 'sha256', 'file_name', 'width', 'height', 'px_per_mm', 'lm_source', 'algo_ver', 'rejected'];
+        $h = ['id', 'at_utc', 'src', 'action', 'wing_id', 'sample_id', 'run_key', 'sha256', 'file_name', 'width', 'height', 'px_per_mm', 'aspect_fix', 'lm_source', 'algo_ver', 'rejected'];
         for ($i = 1; $i <= 19; $i++) { $h[] = "x$i"; $h[] = "y$i"; }
         fputcsv($fh, $h);
-        $st = DB::query('SELECT id, at, src, action, wing_id, sample_id, run_key, sha256, file_name, width, height, px_per_mm, lm_source, algo_ver, rejected, landmarks
+        $st = DB::query('SELECT id, at, src, action, wing_id, sample_id, run_key, sha256, file_name, width, height, px_per_mm, aspect_fix, lm_source, algo_ver, rejected, landmarks
                          FROM lm_log WHERE ' . implode(' AND ', $w) . ' ORDER BY id', $p);
         while ($r = $st->fetch()) {
             $lm = json_decode((string)$r['landmarks'], true) ?: [];

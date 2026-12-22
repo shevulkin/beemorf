@@ -130,7 +130,8 @@ class Forms
             ]);
             $cr = ['file' => $w['file_name']];
             // y від низу зображення, як у XX-raw-coordinates.csv бази Oleksa (IdentiFly).
-            foreach (json_decode($w['landmarks'], true) as $i => $p) { $cr['x' . ($i + 1)] = $p === null ? null : $p[0]; $cr['y' . ($i + 1)] = $p === null ? null : round($w['height'] - $p[1], 2); }
+            // Точки для вимірів (з виправленням пропорцій кадру, якщо воно було).
+            if ($w['landmarks']) foreach (Wing::coordsUp($w) as $i => $p) { $cr['x' . ($i + 1)] = $p === null ? null : $p[0]; $cr['y' . ($i + 1)] = $p === null ? null : $p[1]; }
             $res['wings_coords'][] = $cr;
         }
 

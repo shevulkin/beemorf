@@ -65,6 +65,41 @@ class Wing
         return array_map(fn($p) => $p === null ? null : [round((float)$p[0], 2), round((float)$p[1], 2)], $lm);
     }
 
+    /**
+     * Виправлення пропорцій кадру (auto.js 2.1): фото 4:3, збережене як 16:9, стискаємо по осі x або y.
+     * Зберігаємо як "x:1.333333". Сирі точки лишаються на зображенні, для вимірів - measure().
+     */
+    public static function aspect($a): ?string
+    {
+        if (is_string($a) && preg_match('/^([xy]):(\d{1,2}(?:\.\d{1,8})?)$/', trim($a), $m)) { $axis = $m[1]; $f = (float)$m[2]; }
+        elseif (is_array($a) && in_array($a['axis'] ?? null, ['x', 'y'], true) && is_numeric($a['factor'] ?? null)) { $axis = $a['axis']; $f = (float)$a['factor']; }
+        else return null;
+        return $f >= 1.01 && $f <= 4 ? $axis . ':' . rtrim(rtrim(sprintf('%.6f', $f), '0'), '.') : null;
+    }
+
+    /** Точки для вимірів: як BMAuto.toMeasure (центр пікселя, ділення на коефіцієнт по осі). */
+    public static function measure(array $lm, ?string $asp): array
+    {
+        if (!$asp || !preg_match('/^([xy]):([\d.]+)$/', $asp, $m)) return $lm;
+        $fx = $m[1] === 'x' ? 1 / (float)$m[2] : 1.0; $fy = $m[1] === 'y' ? 1 / (float)$m[2] : 1.0;
+        return array_map(fn($p) => $p === null ? null : [round(($p[0] + 0.5) * $fx - 0.5, 2), round(($p[1] + 0.5) * $fy - 0.5, 2)], $lm);
+    }
+
+    /** Розмір кадру після виправлення пропорцій: [ширина, висота]. */
+    public static function measureSize(float $w, float $h, ?string $asp): array
+    {
+        if (!$asp || !preg_match('/^([xy]):([\d.]+)$/', $asp, $m)) return [$w, $h];
+        return $m[1] === 'x' ? [round($w / (float)$m[2], 2), $h] : [$w, round($h / (float)$m[2], 2)];
+    }
+
+    /** Координати для експорту (CSV, TPS, Excel): точки для вимірів, y від низу кадру; null = точка поза кадром. */
+    public static function coordsUp(array $w): array
+    {
+        $asp = $w['aspect_fix'] ?? null;
+        [, $h] = self::measureSize((float)$w['width'], (float)$w['height'], $asp);
+        return array_map(fn($p) => $p === null ? null : [$p[0], round($h - $p[1], 2)], self::measure(json_decode((string)$w['landmarks'], true) ?: [], $asp));
+    }
+
     /** Чи всі наявні точки в межах фото. */
     public static function inside(array $lm, int $w, int $h): bool
     {
@@ -78,8 +113,9 @@ class Wing
      * @return array{ci_a: float, ci_b: float, ci_goetze: float, ci_alpatov: float,
      *               ds_sign: int, ds_angle: float, centroid_px: float, centroid_mm: ?float}
      */
-    public static function compute(array $lm, ?float $pxPerMm = null): array
+    public static function compute(array $lm, ?float $pxPerMm = null, ?string $asp = null): array
     {
+        $lm = self::measure($lm, $asp);
         $P = fn(int $i) => [(float)$lm[$i - 1][0], (float)$lm[$i - 1][1]];
         $has = function (int ...$ids) use ($lm) { foreach ($ids as $i) if (($lm[$i - 1] ?? null) === null) return false; return true; };
         $pts = array_values(array_filter($lm, fn($p) => $p !== null));
