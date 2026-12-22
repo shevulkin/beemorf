@@ -24,6 +24,9 @@ class Api
         ['POST', '/colonies',                   'colonySave'],
         ['POST', '/colonies/(\d+)',             'colonySave'],
         ['POST', '/colonies/(\d+)/delete',      'colonyDelete'],
+        ['POST', '/colonies/(\d+)/queen',       'colonyQueen'],
+        ['GET',  '/colonies/(\d+)/analytics',   'colonyAnalytics'],
+        ['GET',  '/analytics/colonies',         'familiesOverview'],
 
         ['GET',  '/colonies/(\d+)/samples',     'samples'],
         ['POST', '/samples',                    'sampleSave'],
@@ -185,6 +188,9 @@ class Api
             'breed_type_doc' => str_in($in, 'breed_type_doc', 190),
             'queen_origin'   => str_in($in, 'queen_origin', 120),
             'queen_year'     => ($v = num_in($in, 'queen_year')) === null ? null : (int)$v,
+            'queen_beebreed' => str_in($in, 'queen_beebreed', 40),
+            'queen_name'     => str_in($in, 'queen_name', 120),
+            'queen_since'    => self::dateIn($in, 'queen_since'),
             'notes'          => str_in($in, 'notes', 5000),
         ];
         if (!$data['code']) throw new InvalidArgumentException("Вкажіть номер сім'ї.");
@@ -197,6 +203,42 @@ class Api
             $id = DB::insert('colonies', $data + ['apiary_id' => $apiaryId, 'user_id' => $u['id'], 'created_at' => now()]);
         }
         json_response(['ok' => true, 'item' => DB::row('SELECT * FROM colonies WHERE id = ?', [$id])]);
+    }
+
+    private static function dateIn(array $in, string $k): ?string
+    {
+        $d = str_in($in, $k, 10);
+        if ($d === null) return null;
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $d) || !strtotime($d)) throw new InvalidArgumentException('Дата у форматі РРРР-ММ-ДД.');
+        if ($d > date('Y-m-d', time() + 86400)) throw new InvalidArgumentException('Дата не може бути в майбутньому.');
+        return $d;
+    }
+
+    /** Нова матка в сімʼї: попередня йде в історію, рахунок бджіл починається заново. */
+    private static function colonyQueen(int $id): void
+    {
+        $u = Auth::require();
+        $c = self::own('colonies', $id, $u);
+        $in = input();
+        Family::replaceQueen($c, ['queen_beebreed' => str_in($in, 'queen_beebreed', 40), 'queen_name' => str_in($in, 'queen_name', 120),
+            'queen_year' => ($v = num_in($in, 'queen_year')) === null ? null : (int)$v, 'queen_origin' => str_in($in, 'queen_origin', 120),
+            'queen_since' => self::dateIn($in, 'queen_since')], (int)$u['id']);
+        self::audit('colony.queen', 'colony:' . $id);
+        json_response(['ok' => true, 'item' => DB::row('SELECT * FROM colonies WHERE id = ?', [$id])]);
+    }
+
+    private static function colonyAnalytics(int $id): void
+    {
+        $u = Auth::require();
+        $c = self::own('colonies', $id, $u);
+        $a = DB::row('SELECT id, name FROM apiaries WHERE id = ?', [$c['apiary_id']]);
+        json_response(['ok' => true, 'colony' => $c, 'apiary' => $a] + Family::colony($c));
+    }
+
+    private static function familiesOverview(): void
+    {
+        $u = Auth::require();
+        json_response(['ok' => true, 'items' => Family::overview((int)$u['id']), 'min_bees' => Family::MIN_BEES]);
     }
 
     private static function colonyDelete(int $id): void

@@ -10,7 +10,7 @@ declare(strict_types=1);
  */
 class Schema
 {
-    public const VERSION = 6;
+    public const VERSION = 7;
 
     public static function createAll(): void
     {
@@ -208,6 +208,11 @@ class Schema
         // Наявні крила: дата точок = остання зміна крила, з київського часу в UTC (літо -3 год, зима -2 год, приблизно).
         DB::query("UPDATE wings SET lm_at = DATE_SUB(COALESCE(updated_at, created_at), INTERVAL IF(MONTH(COALESCE(updated_at, created_at)) BETWEEN 4 AND 10, 3, 2) HOUR)
                    WHERE lm_at IS NULL AND landmarks IS NOT NULL");
+        // v7: сімʼя привʼязана до матки (BeeBreed ID або своя назва, рік, дата підсадки); попередні матки в colony_queens.
+        self::addColumn('colonies', 'queen_beebreed', "VARCHAR(40) NULL AFTER queen_year");
+        self::addColumn('colonies', 'queen_name', "VARCHAR(120) NULL AFTER queen_beebreed");
+        self::addColumn('colonies', 'queen_since', "DATE NULL AFTER queen_name");
+        Family::createTable();
         DB::query("REPLACE INTO meta (k, v) VALUES ('schema_version', ?)", [(string)self::VERSION]);
     }
 

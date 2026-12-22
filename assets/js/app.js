@@ -537,7 +537,7 @@
   /* Анонімна статистика вимірів: один рядок на вимір, коли всі фото оброблено. Без фото, назв файлів, точок і IP.
      Ключ виміру випадковий (оновлення того самого виміру не множить рядки), хеш набору фото не дає повторному
      скануванню тих самих фото додати рядок. Вимикається на сторінці; помилки запису на аналіз не впливають. */
-  var STAT_VER = 'v41';
+  var STAT_VER = 'v42';
   function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
   function lsSet(k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} }
   function statOff() { return lsGet('bm-nostats') === '1'; }
@@ -1440,7 +1440,7 @@
   // ───────────────────────────────────────────── кабінет ───
   function cabinet() {
     set('<h1>Мої пасіки</h1><div id="list"><p class="muted">Завантаження…</p></div>' +
-      '<div class="btns"><button class="btn primary" id="add">+ Додати пасіку</button></div><div id="form"></div>' +
+      '<div class="btns"><button class="btn primary" id="add">+ Додати пасіку</button></div><div id="form"></div><div id="fam-all"></div>' +
       (full() ? '' : '<div class="callout info small">Порядок роботи: пасіка → сімʼя → проба → фото крил → точки → результат. ' +
                      'Повний набір полів методики вмикається в <a href="#/profile">профілі</a> («Повний режим»).</div>'));
     BMApi.get('/apiaries').then(function (d) {
@@ -1449,13 +1449,24 @@
           esc([a.region, a.locality].filter(Boolean).join(', ') || 'місце не вказано') + ' · сімей: ' + a.n_colonies + '</div></div><span class="chev"></span></a></li>';
       }).join('') + '</ul>' : '<div class="empty">Ще немає жодної пасіки. Додайте першу.</div>';
     }).catch(fail);
+    BMApi.get('/analytics/colonies').then(function (d) {
+      if (!d.items.length) return;
+      var h = qs('#fam-all'); if (!h) return;
+      h.innerHTML = '<h2>Мої бджолині сімʼї</h2><p class="small muted">Скільки бджіл поточної матки вже виміряно. Для висновку про расу потрібно ' + d.min_bees + ' бджіл однієї сімʼї.</p>' +
+        '<ul class="list">' + d.items.map(function (c) {
+          var cls = c.size.k === 'ok' ? 'ok' : c.size.k === 'low' ? 'warn' : '';
+          return '<li><a href="#/colony/' + c.id + '"><div class="grow"><div class="title">Сімʼя № ' + esc(c.code) + ' <span class="small muted">' + esc(c.apiary) + '</span></div>' +
+            '<div class="small"><span class="badge ' + cls + '">' + esc(c.size.t) + '</span>' + (c.ci != null ? ' · КІ ' + fmt(c.ci, 2) : '') +
+            (c.queen ? ' · матка ' + esc(c.queen) : '') + (c.last_at ? ' · аналіз ' + esc(fmtDay(c.last_at)) : '') + '</div></div><span class="chev"></span></a></li>';
+        }).join('') + '</ul>';
+    }).catch(function () {});
     qs('#add').addEventListener('click', function () { apiaryForm(qs('#form'), {}, function (a) { location.hash = '#/apiary/' + a.id; }); this.remove(); });
   }
 
   function apiaryForm(host, a, done) {
     host.innerHTML = '<form class="card form cols" id="af">' +
       field('name', 'Назва пасіки / власник', a.name, { required: true, full: true }) +
-      field('region', 'Область', a.region) + field('locality', 'Населений пункт', a.locality) +
+      field('region', 'Область', a.region, { help: 'Для анонімної статистики по областях. Окремо показуємо лише області, де щонайменше 3 пасічники, тож вас за нею не впізнати.' }) + field('locality', 'Населений пункт', a.locality) +
       field('latitude', 'Широта', a.latitude, { type: 'number', step: 'any', unit: 'десяткові градуси, WGS84' }) +
       field('longitude', 'Довгота', a.longitude, { type: 'number', step: 'any' }) +
       '<div class="full btns"><button type="button" class="btn sm" id="gps">📍 Взяти координати з телефона</button></div>' +
@@ -1540,6 +1551,81 @@
     }).catch(fail);
   }
 
+  function queenFields(c) {
+    return '<p class="full small muted" style="margin:.4rem 0 0">Матка цієї сімʼї. Результати рахуємо окремо для кожної матки: після заміни рахунок бджіл починається заново.</p>' +
+      field('queen_beebreed', 'BeeBreed ID матки', c.queen_beebreed, { placeholder: 'якщо є, наприклад UA-12-0034-2025' }) +
+      field('queen_name', 'Або своя назва матки', c.queen_name, { placeholder: 'наприклад, К-17 від Петренка' }) +
+      field('queen_year', 'Рік виведення матки', c.queen_year, { type: 'number' }) +
+      field('queen_since', 'Дата підсадки', c.queen_since, { type: 'date' });
+  }
+  function queenText(q) {
+    var t = [q.beebreed_id || q.queen_beebreed, q.name || q.queen_name].filter(Boolean).join(' · ');
+    var y = q.year || q.queen_year;
+    return (t || 'матка без назви') + (y ? ', ' + y + ' р.' : '');
+  }
+  /* Аналітика сімʼї: усі бджоли поточної матки разом, норми рас і зміни в часі. */
+  function familyBlock(host, colonyId) {
+    BMApi.get('/colonies/' + colonyId + '/analytics').then(function (d) {
+      var min = d.min_bees, c = d.colony;
+      var rn = function (r) { var rc = ((S.norms && S.norms.races) || []).filter(function (x) { return x.id === r.id; })[0]; return raceUk(rc || { name: r.name }); };
+      host.innerHTML = d.periods.map(function (p, i) {
+        var t = p.total, cur = p.current;
+        var when = cur ? (p.since ? 'з ' + fmtDay(p.since) : 'дата підсадки не вказана') : (p.since ? fmtDay(p.since) : '…') + ' – ' + fmtDay(p.until);
+        if (!cur && !p.samples.length) return '';
+        var szCls = t.size.k === 'ok' ? 'ok' : t.size.k === 'low' ? 'warn' : 'muted';
+        var verdict = '';
+        if (t.n_bees) {
+          var list = t.races.filter(function (r) { return r.total > 0; }).map(function (r) {
+            var on = r.met === r.total;
+            return '<li class="' + (on ? 'on' : '') + '">' + (on ? '● ' : '○ ') + esc(rn(r)) + ' <span class="muted">' + r.met + ' з ' + r.total + '</span></li>';
+          }).join('');
+          verdict = t.n_bees >= min
+            ? (t.fit.length ? '<p><b>Відповідає нормам:</b> ' + esc(t.races.filter(function (r) { return t.fit.indexOf(r.name) >= 0; }).map(rn).join(', ')) + '</p>' : '<p><b>Не відповідає повністю нормам жодної раси</b>, які ми маємо.</p>')
+            : '<p class="small">Висновок про расу буде, коли наберете ' + min + ' бджіл. Поки що збігаються норми: ' + (t.fit_prelim.length ? esc(t.races.filter(function (r) { return t.fit_prelim.indexOf(r.name) >= 0; }).map(rn).join(', ')) : 'жодної раси') + ' (попередньо).</p>';
+          verdict += '<details class="small"><summary>Скільки норм кожної раси збігається</summary><ul class="fam-races">' + list + '</ul>' +
+            '<p class="muted">Лише міжнародні норми кубітального індексу. Норми наказу № 234/2015 у висновок не входять.</p></details>';
+        }
+        var pts = p.samples.filter(function (s) { return s.ci != null; });
+        return '<div class="card fam' + (cur ? '' : ' old') + '"><div class="fam-h"><b>' + (cur ? 'Поточна матка: ' : 'Попередня матка: ') + esc(queenText(p)) + '</b> <span class="small muted">' + esc(when) + '</span></div>' +
+          '<div class="fam-k"><div><span class="badge ' + szCls + '">Бджіл в аналізі: ' + esc(t.size.t) + '</span></div>' +
+          (t.ci != null ? '<div>Кубітальний індекс: <b>' + fmt(t.ci, 2) + '</b>' + (t.ci_sd != null && t.n_wings > 1 ? ' <span class="muted small">± ' + fmt(t.ci_sd, 2) + '</span>' : '') + '</div>' : '') +
+          (t.ds_pos != null ? '<div>Дискоїдальне зміщення: + ' + fmt(t.ds_pos, 0) + ' %, − ' + fmt(t.ds_neg, 0) + ' %</div>' : '') + '</div>' +
+          verdict + (pts.length >= 2 ? famChart(pts) : '') +
+          (p.samples.length ? '<div class="tbl-wrap"><table class="tbl fam-t"><thead><tr><th>Відбір</th><th>Проба</th><th>Бджіл</th><th>КІ</th><th>Аналіз</th></tr></thead><tbody>' +
+            p.samples.slice().reverse().map(function (s) {
+              return '<tr><td>' + esc(fmtDay(s.day)) + '</td><td><a href="#/sample/' + s.id + '">' + esc(s.code) + '</a></td><td class="num">' + s.n_bees + '</td><td class="num">' + (s.ci != null ? fmt(s.ci, 2) : '') + '</td><td>' + esc(s.analyzed_at ? fmtDay(s.analyzed_at) : '') + '</td></tr>';
+            }).join('') + '</tbody></table></div>' : '<p class="small muted">Проб цієї матки ще немає.</p>') +
+          (cur ? '<div class="btns"><button class="btn sm" id="q-new">Замінили матку</button></div><div id="q-form"></div>' : '') + '</div>';
+      }).join('');
+      var nb = qs('#q-new', host);
+      if (nb) nb.addEventListener('click', function () {
+        var h = qs('#q-form', host);
+        h.innerHTML = '<form class="form cols" id="qf"><p class="full small">Поточну матку збережемо в історії, а нова почне свій рахунок бджіл з дати підсадки. Проби з датою відбору до цього дня лишаться за попередньою маткою.</p>' +
+          queenFields({ queen_since: localDay() }) + dictField(S.forms.sheets.passport.fields.filter(function (f) { return f.key === 'queen_origin'; })[0], '') +
+          '<div class="full btns"><button class="btn primary">Зберегти нову матку</button></div></form>';
+        qs('#qf', h).addEventListener('submit', function (e) {
+          e.preventDefault();
+          BMApi.post('/colonies/' + colonyId + '/queen', formData(this)).then(function () { toast('Нову матку збережено'); colony(colonyId); }).catch(fail);
+        });
+        this.remove();
+      });
+    }).catch(function (e) { host.innerHTML = '<p class="small muted">' + esc(e.message) + '</p>'; });
+  }
+  /* Кубітальний індекс у часі: точка на кожну пробу (за датою відбору). */
+  function famChart(pts) {
+    var W = 320, H = 110, P = 26;
+    var xs = pts.map(function (s) { return new Date(s.day + 'T12:00:00').getTime(); }), ys = pts.map(function (s) { return s.ci; });
+    var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs), y0 = Math.min.apply(null, ys) - 0.1, y1 = Math.max.apply(null, ys) + 0.1;
+    var X = function (v) { return P + (x1 > x0 ? (v - x0) / (x1 - x0) : 0.5) * (W - 2 * P); }, Y = function (v) { return H - 18 - (v - y0) / (y1 - y0) * (H - 30); };
+    var path = pts.map(function (s, i) { return (i ? 'L' : 'M') + X(xs[i]).toFixed(1) + ' ' + Y(ys[i]).toFixed(1); }).join(' ');
+    return '<figure class="fam-chart"><svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Кубітальний індекс у часі">' +
+      '<path d="' + path + '" fill="none" stroke="currentColor" stroke-width="1.5" opacity=".6"/>' +
+      pts.map(function (s, i) { return '<circle cx="' + X(xs[i]).toFixed(1) + '" cy="' + Y(ys[i]).toFixed(1) + '" r="3.5"><title>' + esc(fmtDay(s.day) + ': КІ ' + fmt(s.ci, 2) + ', бджіл ' + s.n_bees) + '</title></circle>' +
+        '<text x="' + X(xs[i]).toFixed(1) + '" y="' + (Y(ys[i]) - 7).toFixed(1) + '" text-anchor="middle">' + fmt(s.ci, 2) + '</text>'; }).join('') +
+      '<text x="' + P + '" y="' + (H - 3) + '">' + esc(fmtDay(pts[0].day)) + '</text><text x="' + (W - P) + '" y="' + (H - 3) + '" text-anchor="end">' + esc(fmtDay(pts[pts.length - 1].day)) + '</text>' +
+      '</svg><figcaption class="small muted">Кубітальний індекс за пробами в часі</figcaption></figure>';
+  }
+
   function colonyForm(host, c, done) {
     var P = S.forms.sheets.passport.fields, byKey = {};
     P.forEach(function (f) { byKey[f.key] = f; });
@@ -1549,7 +1635,8 @@
       (full() ? field('breed_type', byKey.breed_type.label, c.breed_type, { help: byKey.breed_type.note }) +
                 field('breed_type_doc', byKey.breed_type_doc.label, c.breed_type_doc, { help: byKey.breed_type_doc.note }) +
                 dictField(byKey.queen_origin, c.queen_origin) +
-                field('queen_year', 'Рік виведення матки', c.queen_year, { type: 'number' }) : '') +
+                '' : '') +
+      queenFields(c) +
       field('notes', 'Примітки', c.notes, { textarea: true, full: true }) +
       '<div class="full btns"><button class="btn primary">Зберегти</button>' + (c.id ? '<button type="button" class="btn danger" id="del">Видалити сімʼю</button>' : '') + '</div></form>';
     var f = qs('#cf', host);
@@ -1570,6 +1657,7 @@
       var c = d.colony;
       set('<div class="crumbs"><a href="#/cabinet">Пасіки</a> › <a href="#/apiary/' + d.apiary.id + '">' + esc(d.apiary.name) + '</a> › сімʼя № ' + esc(c.code) + '</div>' +
         '<h1>Сімʼя № ' + esc(c.code) + '</h1><p class="muted small">' + esc([c.breed_declared, c.breed_type].filter(Boolean).join(' · ')) + '</p>' +
+        '<h2>Аналітика сімʼї</h2><div id="fam"><p class="muted small">Завантаження…</p></div>' +
         '<h2>Проби</h2>' + (d.items.length ? '<ul class="list">' + d.items.map(function (s) {
           return '<li><a href="#/sample/' + s.id + '"><div class="grow"><div class="title">' + esc(s.code) + ' <span class="badge ' + (s.purpose === 'P' ? 'p' : '') + '">' + s.purpose + '</span> ' +
             badge(STATUS, s.status) + '</div><div class="small muted">відбір ' + esc(s.date ? fmtDay(s.date) : fmtDay(String(s.created_at).slice(0, 10))) + (s.analyzed_at ? ' · аналіз ' + esc(fmtDay(s.analyzed_at)) : '') + ' · крил: ' + s.n_wings + '</div></div><span class="chev"></span></a></li>';
@@ -1581,6 +1669,7 @@
           code: 'UA-' + year + '-' + String(c.code).replace(/\W+/g, '') + '-' + (d.items.length + 1) }, function (s) { location.hash = '#/sample/' + s.id; });
       });
       qs('#edit').addEventListener('click', function () { colonyForm(qs('#form'), c, function () { colony(id); }); });
+      familyBlock(qs('#fam'), id);
     }).catch(fail);
   }
 
