@@ -90,7 +90,7 @@ class Morph
     public static function stats(array $sheets, array $manual): array
     {
         $body = $sheets['body'] ?? [];
-        $okW = array_values(array_filter($body, fn($r) => ($r['ci_a'] ?? null) !== null && ($r['excluded'] ?? 'no') !== 'yes'));
+        $okW = array_values(array_filter($body, fn($r) => (($r['ci_a'] ?? null) !== null || ($r['ds_sign'] ?? null) !== null) && ($r['excluded'] ?? 'no') !== 'yes'));
         $okB = array_values(array_filter($body, fn($r) => ($r['excluded'] ?? 'no') !== 'yes'));
         $col = fn(array $rows, string $k) => array_map(fn($r) => $r[$k] ?? null, $rows);
         $pick = function (string $k, array $bees, string $kind) use ($manual) {

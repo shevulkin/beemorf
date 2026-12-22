@@ -102,8 +102,8 @@ class RawLog
             if ($w < 50 || $h < 50 || $w > 30000 || $h > 30000) continue;
             $lm = $it['landmarks'] ?? null;
             if (!Wing::valid($lm)) continue;
-            foreach ($lm as $p) if ($p[0] < 0 || $p[1] < 0 || $p[0] > $w || $p[1] > $h) continue 2;
-            $lm = array_map(fn($p) => [round((float)$p[0], 2), round((float)$p[1], 2)], $lm);
+            if (!Wing::inside($lm, $w, $h)) continue;
+            $lm = Wing::clean($lm);
             $ppm = is_numeric($it['px_per_mm'] ?? null) && $it['px_per_mm'] > 0 && $it['px_per_mm'] < 100000 ? (float)$it['px_per_mm'] : null;
             $src = in_array($it['lm_source'] ?? null, ['auto', 'check'], true) ? $it['lm_source'] : null;
             $action = $src ? 'auto' : 'edit';

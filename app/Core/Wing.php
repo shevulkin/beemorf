@@ -31,23 +31,44 @@ class Wing
     {
         static $v = null;
         if ($v !== null) return $v;
+        // Номер моделі: "semver" у кінці файлу (з 2.0.0), інакше дата "version" на початку. Читаємо лише краї файлу.
         $get = function (string $f): string {
-            $h = @fopen(BEEMORF_ROOT . '/assets/data/' . $f, 'rb');
+            $p = BEEMORF_ROOT . '/assets/data/' . $f;
+            $h = @fopen($p, 'rb');
             if (!$h) return '?';
-            $head = (string)fread($h, 200); fclose($h);
+            $head = (string)fread($h, 200);
+            fseek($h, max(0, (int)@filesize($p) - 200)); $tail = (string)fread($h, 200); fclose($h);
+            if (preg_match('/"semver"\s*:\s*"([^"]{1,20})"/', $tail, $m)) return $m[1];
             return preg_match('/"version"\s*:\s*"([^"]{1,20})"/', $head, $m) ? $m[1] : '?';
         };
-        // Номер версії + дати моделей (як «збірка»): 1.0.0+t2026-12-21.n2026-12-22
-        return $v = self::versions()['recognition'] . '+t' . $get('wing_model.json') . '.n' . $get('wing_nn.json');
+        // Версія auto.js + версії моделей (як «збірка»): 2.0.0+m2.0.0.n1.0.0.r1.0.0 (до 2.0.0 були дати: 1.0.0+t2026-12-21.n2026-12-22)
+        return $v = self::versions()['recognition'] . '+m' . $get('wing_model.json') . '.n' . $get('wing_nn.json') . '.r' . $get('wing_ref.json');
     }
 
     /** @param array $lm [[x,y], ...] 19 пар у пікселях */
+    /** 19 позицій; точка поза кадром (неповне крило) = null, але хоча б 10 точок мають бути. */
     public static function valid(?array $lm): bool
     {
-        if (!is_array($lm) || count($lm) !== self::N) return false;
+        if (!is_array($lm) || count($lm) !== self::N || !array_is_list($lm)) return false;
+        $n = 0;
         foreach ($lm as $p) {
-            if (!is_array($p) || count($p) !== 2 || !is_numeric($p[0]) || !is_numeric($p[1])) return false;
+            if ($p === null) continue;
+            if (!is_array($p) || count($p) !== 2 || !is_numeric($p[0] ?? null) || !is_numeric($p[1] ?? null)) return false;
+            $n++;
         }
+        return $n >= 10;
+    }
+
+    /** Округлити точки, null лишити (точка поза кадром). */
+    public static function clean(array $lm): array
+    {
+        return array_map(fn($p) => $p === null ? null : [round((float)$p[0], 2), round((float)$p[1], 2)], $lm);
+    }
+
+    /** Чи всі наявні точки в межах фото. */
+    public static function inside(array $lm, int $w, int $h): bool
+    {
+        foreach ($lm as $p) if ($p !== null && ($p[0] < 0 || $p[1] < 0 || $p[0] > $w || $p[1] > $h)) return false;
         return true;
     }
 
@@ -60,18 +81,27 @@ class Wing
     public static function compute(array $lm, ?float $pxPerMm = null): array
     {
         $P = fn(int $i) => [(float)$lm[$i - 1][0], (float)$lm[$i - 1][1]];
+        $has = function (int ...$ids) use ($lm) { foreach ($ids as $i) if (($lm[$i - 1] ?? null) === null) return false; return true; };
+        $pts = array_values(array_filter($lm, fn($p) => $p !== null));
+        $full = count($pts) === self::N;
 
-        // Кубітальний індекс: a = 2-4 (довга жилка), b = 1-2 (коротка), методика 8.2.
-        $a = self::d($P(2), $P(4));
-        $b = self::d($P(1), $P(2));
+        // Кубітальний індекс: a = 2-4 (довга жилка), b = 1-2 (коротка), методика 8.2. Без цих точок - не рахуємо.
+        $ciOk = $has(1, 2, 4);
+        $a = $ciOk ? self::d($P(2), $P(4)) : null;
+        $b = $ciOk ? self::d($P(1), $P(2)) : null;
 
-        // Розмір центроїда: корінь із суми квадратів відстаней до центру (Bookstein 1991).
+        // Розмір центроїда: корінь із суми квадратів відстаней до центру (Bookstein 1991). Неповне крило: центр за наявними, розміру немає.
         $cx = 0; $cy = 0;
-        foreach ($lm as $p) { $cx += $p[0]; $cy += $p[1]; }
-        $cx /= self::N; $cy /= self::N;
+        foreach ($pts as $p) { $cx += $p[0]; $cy += $p[1]; }
+        $cx /= max(1, count($pts)); $cy /= max(1, count($pts));
         $ss = 0;
-        foreach ($lm as $p) $ss += ($p[0] - $cx) ** 2 + ($p[1] - $cy) ** 2;
-        $cs = sqrt($ss);
+        foreach ($pts as $p) $ss += ($p[0] - $cx) ** 2 + ($p[1] - $cy) ** 2;
+        $cs = $full ? sqrt($ss) : null;
+        if (!$has(3, 5, 7, 19)) {
+            return ['ci_a' => $a === null ? null : round($a, 3), 'ci_b' => $b === null ? null : round($b, 3),
+                    'ci_goetze' => $b > 0 ? round($a / $b, 3) : null, 'ci_alpatov' => $a > 0 ? round($b / $a * 100, 2) : null,
+                    'ds_sign' => null, 'ds_angle' => null, 'centroid_px' => null, 'centroid_mm' => null];
+        }
 
         // Дискоїдальне зміщення (методика 8.3.4): лінія через точки 19 і 7,
         // перпендикуляр через точку 3, бік і кут точки 5.
@@ -89,14 +119,14 @@ class Wing
         $sign   = abs($angle) < 0.05 ? 0 : ($angle > 0 ? 1 : -1);
 
         return [
-            'ci_a'        => round($a, 3),
-            'ci_b'        => round($b, 3),
+            'ci_a'        => $a === null ? null : round($a, 3),
+            'ci_b'        => $b === null ? null : round($b, 3),
             'ci_goetze'   => $b > 0 ? round($a / $b, 3) : null,
             'ci_alpatov'  => $a > 0 ? round($b / $a * 100, 2) : null,
             'ds_sign'     => $sign,
             'ds_angle'    => round($angle, 2),
-            'centroid_px' => round($cs, 3),
-            'centroid_mm' => $pxPerMm ? round($cs / $pxPerMm, 4) : null,
+            'centroid_px' => $cs === null ? null : round($cs, 3),
+            'centroid_mm' => $pxPerMm && $cs !== null ? round($cs / $pxPerMm, 4) : null,
         ];
     }
 }

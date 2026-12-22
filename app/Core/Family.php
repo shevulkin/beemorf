@@ -77,7 +77,7 @@ class Family
         foreach ($wings as $w) {
             $bees[$w['sample_id'] . ':' . $w['bee_no']] = 1;
             $body[] = ['ci_a' => $w['ci_a'], 'ci_alpatov' => $w['ci_alpatov'], 'ci_goetze' => $w['ci_goetze'],
-                       'ds_sign' => (int)$w['ds_sign'] > 0 ? '+' : ((int)$w['ds_sign'] < 0 ? '-' : '0'), 'excluded' => 'no'];
+                       'ds_sign' => $w['ds_sign'] === null ? null : ((int)$w['ds_sign'] > 0 ? '+' : ((int)$w['ds_sign'] < 0 ? '-' : '0')), 'excluded' => 'no'];
         }
         $st = Morph::stats(['body' => $body, 'passport' => [[]]], []);
         $n = count($bees);

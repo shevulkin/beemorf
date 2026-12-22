@@ -561,9 +561,9 @@ class Api
 
         $lm = isset($in['landmarks']) && $in['landmarks'] !== '' ? json_decode((string)$in['landmarks'], true) : null;
         if ($lm !== null) {
-            if (!Wing::valid($lm)) throw new InvalidArgumentException('Потрібно рівно 19 точок.');
-            foreach ($lm as $p) if ($p[0] < 0 || $p[1] < 0 || $p[0] > $width || $p[1] > $height) throw new InvalidArgumentException('Точка поза межами фото.');
-            $lm = array_map(fn($p) => [round((float)$p[0], 2), round((float)$p[1], 2)], $lm);
+            if (!Wing::valid($lm)) throw new InvalidArgumentException('Потрібно 19 позицій точок (точка поза кадром = null), щонайменше 10 точок.');
+            if (!Wing::inside($lm, $width, $height)) throw new InvalidArgumentException('Точка поза межами фото.');
+            $lm = Wing::clean($lm);
             $src = in_array($in['lm_source'] ?? null, ['auto', 'check'], true) ? $in['lm_source'] : null;
             $row += ['landmarks' => json_encode($lm), 'status' => 'marked', 'lm_source' => $src,
                      'lm_at' => gmdate('Y-m-d H:i:s'), 'algo_ver' => $src ? Wing::algoVersion() : null] + Wing::compute($lm, $ppm);
@@ -684,13 +684,9 @@ class Api
                 $data += ['landmarks' => null, 'lm_source' => null, 'lm_at' => null, 'algo_ver' => null, 'ci_a' => null, 'ci_b' => null, 'ci_goetze' => null, 'ci_alpatov' => null,
                           'ds_sign' => null, 'ds_angle' => null, 'centroid_px' => null, 'centroid_mm' => null, 'status' => 'new'];
             } else {
-                if (!Wing::valid($lm)) throw new InvalidArgumentException('Потрібно рівно 19 точок.');
-                foreach ($lm as $p) {
-                    if ($p[0] < 0 || $p[1] < 0 || $p[0] > $w['width'] || $p[1] > $w['height']) {
-                        throw new InvalidArgumentException('Точка поза межами фото.');
-                    }
-                }
-                $lm = array_map(fn($p) => [round((float)$p[0], 2), round((float)$p[1], 2)], $lm);
+                if (!Wing::valid($lm)) throw new InvalidArgumentException('Потрібно 19 позицій точок (точка поза кадром = null), щонайменше 10 точок.');
+                if (!Wing::inside($lm, (int)$w['width'], (int)$w['height'])) throw new InvalidArgumentException('Точка поза межами фото.');
+                $lm = Wing::clean($lm);
                 $data['landmarks'] = json_encode($lm);
                 // Автоматика сама каже, чи надійно; будь-яке збереження з редактора = вручну/виправлено.
                 $data['lm_source'] = in_array($in['lm_source'] ?? null, ['auto', 'check'], true) ? $in['lm_source'] : null;
@@ -774,7 +770,7 @@ class Api
         foreach ($wings as $w) {
             $lm = json_decode($w['landmarks'], true);
             $out .= "LM=19\n";
-            foreach ($lm as $p) $out .= sprintf("%.2f %.2f\n", $p[0], $w['height'] - $p[1]);
+            foreach ($lm as $p) $out .= $p === null ? "-1 -1\n" : sprintf("%.2f %.2f\n", $p[0], $w['height'] - $p[1]); // -1 -1: точка поза кадром
             $out .= 'IMAGE=' . $w['file_name'] . "\n";
             $out .= 'ID=' . $w['id'] . "\n";
             if ($w['px_per_mm']) $out .= 'SCALE=' . sprintf('%.8f', 1 / $w['px_per_mm']) . "\n";
@@ -791,7 +787,7 @@ class Api
         $rows = [$h];
         foreach ($wings as $w) {
             $r = [$w['file_name']];
-            foreach (json_decode($w['landmarks'], true) as $p) { $r[] = $p[0]; $r[] = round($w['height'] - $p[1], 2); }
+            foreach (json_decode($w['landmarks'], true) as $p) { $r[] = $p === null ? '' : $p[0]; $r[] = $p === null ? '' : round($w['height'] - $p[1], 2); }
             $rows[] = $r;
         }
         // Як у файлах бази: усі значення в лапках, без BOM, y від низу зображення.

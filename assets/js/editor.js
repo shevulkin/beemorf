@@ -15,7 +15,7 @@
   function Editor(host, opts) {
     this.host = host;
     this.opts = opts || {};
-    this.points = (opts.points || []).map(function (p) { return [p[0], p[1]]; });
+    this.points = (opts.points || []).map(function (p) { return p ? [p[0], p[1]] : null; }); // null: точка поза кадром
     this.history = [];
     this.editable = opts.editable !== false;
     this.sel = -1;
@@ -82,6 +82,7 @@
   Editor.prototype.hit = function (x, y, r) {
     var best = -1, bd = r || (this.points.length < BMWing.N ? 9 : HIT);
     for (var i = 0; i < this.points.length; i++) {
+      if (!this.points[i]) continue;
       var s = this.toScr(this.points[i]);
       var dd = Math.sqrt((s[0] - x) * (s[0] - x) + (s[1] - y) * (s[1] - y));
       if (dd < bd) { bd = dd; best = i; }
@@ -191,6 +192,7 @@
       var step = e.shiftKey ? 10 : 1;
       self.snapshot();
       var q = self.points[self.sel];
+      if (!q) return;
       self.points[self.sel] = self.clampImg([q[0] + k[0] * step, q[1] + k[1] * step]);
       self.draw(); self.emit();
     });
@@ -237,7 +239,7 @@
     this.snapshot(); this.points = []; this.sel = -1; this.draw(); this.emit();
   };
   Editor.prototype.setPoints = function (pts) {
-    this.points = (pts || []).map(function (p) { return [p[0], p[1]]; });
+    this.points = (pts || []).map(function (p) { return p ? [p[0], p[1]] : null; });
     this.history = []; this.sel = -1; this.draw(); this.emit();
   };
   Editor.prototype.zoom = function (k) { this.zoomAt(this.w / 2, this.h / 2, this.scale * k); };
@@ -279,17 +281,17 @@
     c.imageSmoothingEnabled = this.scale < 2;
     c.drawImage(this.img, this.ox, this.oy, this.img.naturalWidth * this.scale, this.img.naturalHeight * this.scale);
 
-    var P = this.points, S = function (i) { return self.toScr(P[i - 1]); };
+    var P = this.points, S = function (i) { return self.toScr(P[i - 1]); }, H = function () { for (var j = 0; j < arguments.length; j++) if (!P[arguments[j] - 1]) return false; return true; };
     function line(a, b, color, width, dash) {
       c.save(); c.strokeStyle = color; c.lineWidth = width; c.setLineDash(dash || []);
       c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); c.stroke(); c.restore();
     }
     // Побудова: відрізки кубітального індексу
-    if (P.length >= 2) line(S(1), S(2), '#00c2ff', 3);
-    if (P.length >= 4) line(S(2), S(4), '#ffd400', 3);
+    if (P.length >= 2 && H(1, 2)) line(S(1), S(2), '#00c2ff', 3);
+    if (P.length >= 4 && H(2, 4)) line(S(2), S(4), '#ffd400', 3);
     // Побудова дискоїдального зміщення
-    if (P.length === BMWing.N) {
-      var res = BMWing.compute(P);
+    var res = P.length === BMWing.N ? BMWing.compute(P) : null;
+    if (res && res._ds) {
       var f = this.toScr(res._ds.from), t = this.toScr(res._ds.to), u = res._ds.u;
       var ext = 0.25;
       line([f[0] - (t[0] - f[0]) * ext, f[1] - (t[1] - f[1]) * ext], [t[0] + (t[0] - f[0]) * ext, t[1] + (t[1] - f[1]) * ext], 'rgba(255,255,255,.75)', 1.5, [6, 4]);
@@ -300,6 +302,7 @@
     // Точки
     c.font = 'bold 12px system-ui, sans-serif'; c.textBaseline = 'middle'; c.textAlign = 'center';
     for (var i = 0; i < P.length; i++) {
+      if (!P[i]) continue;
       var s = this.toScr(P[i]), on = i === this.sel;
       c.beginPath(); c.arc(s[0], s[1], on ? 7 : 5, 0, Math.PI * 2);
       c.fillStyle = on ? '#ff3b30' : '#ffcc00'; c.fill();

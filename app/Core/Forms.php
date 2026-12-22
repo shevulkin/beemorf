@@ -130,7 +130,7 @@ class Forms
             ]);
             $cr = ['file' => $w['file_name']];
             // y від низу зображення, як у XX-raw-coordinates.csv бази Oleksa (IdentiFly).
-            foreach (json_decode($w['landmarks'], true) as $i => $p) { $cr['x' . ($i + 1)] = $p[0]; $cr['y' . ($i + 1)] = round($w['height'] - $p[1], 2); }
+            foreach (json_decode($w['landmarks'], true) as $i => $p) { $cr['x' . ($i + 1)] = $p === null ? null : $p[0]; $cr['y' . ($i + 1)] = $p === null ? null : round($w['height'] - $p[1], 2); }
             $res['wings_coords'][] = $cr;
         }
 
@@ -145,7 +145,7 @@ class Forms
             $v = array_values(array_filter(array_column($body, $k), fn($x) => $x !== null && $x !== ''));
             return $v ? round(array_sum($v) / count($v), 3) : null;
         };
-        $okW = array_values(array_filter($body, fn($r) => $r['ci_a'] !== null && ($r['excluded'] ?? 'no') !== 'yes'));
+        $okW = array_values(array_filter($body, fn($r) => ($r['ci_a'] !== null || ($r['ds_sign'] ?? null) !== null) && ($r['excluded'] ?? 'no') !== 'yes'));
         $nW = count($okW);
         $share = function (string $k, string $val, array $rows) {
             $v = array_values(array_filter(array_column($rows, $k), fn($x) => $x !== null && $x !== ''));

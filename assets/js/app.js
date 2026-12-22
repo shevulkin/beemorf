@@ -296,7 +296,7 @@
     return detectData(x.getImageData(0, 0, c.width, c.height), prog).then(function (r) {
       var info = (r && r.info) || {};
       if (!r || !r.landmarks || r.landmarks.length !== BMWing.N) return { landmarks: null, reliable: false, info: info, reason: info.reason || NOWING };
-      return { landmarks: r.landmarks.map(function (p) { return [+(+p[0]).toFixed(2), +(+p[1]).toFixed(2)]; }), reliable: !!r.reliable, info: info, warning: info.warning || '',
+      return { landmarks: r.landmarks.map(function (p) { return p ? [+(+p[0]).toFixed(2), +(+p[1]).toFixed(2)] : null; }), // null: точка поза кадром reliable: !!r.reliable, info: info, warning: info.warning || '',
         // raceOk=false: крило знайдено, але точки надто приблизні (нечітке фото), тож расу й КІ не показуємо, поки точки не виправлено вручну.
         raceOk: r.raceOk !== false && info.raceOk !== false, raceNote: info.raceNote || '' };
     }).catch(function () { return { landmarks: null, reliable: false, info: {}, reason: NOWING }; });
@@ -441,9 +441,18 @@
   function photoIssues(it) {
     var L = it.landmarks, out = { pts: [], msgs: [] };
     if (!L || L.length !== 19) return out;
+    // Неповне крило (auto.js 2.0): частини точок немає в кадрі. Кажемо, яких саме і що пораховано.
+    var inf = it.info || {}, miss = BMWing.missing(L);
+    if (miss.length && it.st !== 'fixed') {
+      var pm = (inf.partial && inf.partial.missing && inf.partial.missing.length) ? inf.partial.missing.join('; ') : (miss.length === 1 ? 'точки ' : 'точок ') + miss.join(', ');
+      out.msgs.push('Крило в кадрі не повністю: немає ' + pm + '. ' +
+        (it.r && it.r.ci_goetze != null ? 'Кубітальний індекс і расу пораховано за наявними точками. ' : 'Кубітального індексу немає: бракує потрібних точок. Расу пораховано за наявними точками. ') +
+        'Наступного разу зніміть крило цілком, від основи до верхівки.');
+    }
     if (it.w && it.h) {
       var m = 0.02 * Math.min(it.w, it.h), sides = {};
       L.forEach(function (p, i) {
+        if (!p) return;
         var sd = p[0] < m ? 'l' : p[0] > it.w - m ? 'r' : p[1] < m ? 't' : p[1] > it.h - m ? 'b' : '';
         if (sd) { (sides[sd] = sides[sd] || []).push(i + 1); out.pts.push(i); }
       });
@@ -462,7 +471,15 @@
     }
     return out;
   }
+  /* Для крила без частини точок класифікатор потребує еталон wing_ref.json: вантажимо раз і перераховуємо. */
+  var refAsked = false;
+  function needRef(L) {
+    if (refAsked || !L || L.every(Boolean) || !autoAvailable() || !window.BMAuto.refReady) return;
+    refAsked = true;
+    window.BMAuto.refReady().then(function () { Q.items.forEach(function (x) { if (x.landmarks) calc(x); }); render(); }, function () {});
+  }
   function calc(it) {
+    needRef(it.landmarks);
     it.r = it.landmarks ? BMWing.compute(it.landmarks, parseFloat(Q.ppm) || null) : null;
     it.cls = it.landmarks && !rough(it) ? classifyLm([it.landmarks]) : null;
     it.iss = photoIssues(it);
@@ -628,7 +645,7 @@
   function qDone() { return Q.items.filter(function (x) { return x.r && !rough(x); }); }
   function qUsed() { return qDone().filter(function (x) { return !x.excl; }); }
   var REJECT = { wrong: 'неправильно визначені точки', damaged: 'пошкоджене крило', photo: 'погане фото', left: 'ліве крило', other: 'інша причина' };
-  var dsTxt = function (r) { return r.ds_sign > 0 ? '+' : r.ds_sign < 0 ? '−' : '0'; };
+  var dsTxt = function (r) { return r.ds_sign == null ? '–' : r.ds_sign > 0 ? '+' : r.ds_sign < 0 ? '−' : '0'; };
   var mm = function (px) { var k = parseFloat(Q.ppm); return k ? px / k : null; };
   /* Зведена таблиця, як у DeepWings: рядок на кожне фото + СЕРЕДНЄ.
      Лінія й підвиди: LDA на еталоні Nawrocka 2018; КІ за Гетце a/b і Алпатовим; ДЗ зі знаком у градусах. */
@@ -689,11 +706,14 @@
     return rc.name.charAt(0).toUpperCase() + rc.name.slice(1);
   }
   function normEval(done) {
+    // Норми - за кубітальним індексом: крила без нього (неповне крило без точок 1, 2 або 4) у висновок не входять.
+    done = done.filter(function (x) { return x.r && x.r.ci_goetze != null; });
     var N = normsOf(), n = done.length;
     if (!n) return null;
     var m = function (k) { return stats(done.map(function (x) { return x.r[k]; })); };
     var goe = m('ci_goetze'), alp = m('ci_alpatov'), dsa = m('ds_angle');
-    var pos = 100 * done.filter(function (x) { return x.r.ds_sign > 0; }).length / n, neg = 100 * done.filter(function (x) { return x.r.ds_sign < 0; }).length / n;
+    var nds = done.filter(function (x) { return x.r.ds_sign != null; }).length || 1; // неповне крило може бути без ДЗ
+    var pos = 100 * done.filter(function (x) { return x.r.ds_sign > 0; }).length / nds, neg = 100 * done.filter(function (x) { return x.r.ds_sign < 0; }).length / nds;
     var rows = [], byRace = {};
     N.sources.filter(function (x) { return x.enabled; }).forEach(function (src) {
       N.races.forEach(function (rc) {
@@ -726,6 +746,9 @@
   /* Перший екран: одна відповідь, наскільки їй вірити, що робити далі, і проста схема по расах. Без скорочень. */
   function stdVerdict(done) {
     var E = normEval(done);
+    if (!E && done.length) return '<div class="q-verdict low"><span class="q-badge">Немає кубітального індексу</span><h3>Расу за нормами визначити не вдалося</h3>' +
+      '<p>Крило в кадрі не повністю: немає точки 1, 2 або 4, а без них кубітальний індекс не порахувати.</p>' +
+      '<p class="small"><b>Що далі:</b> Сфотографуйте крило цілком, від основи до верхівки, і додайте фото знову.</p></div>';
     if (!E || !E.rows.length) return '';
     var nm = function (o) { return raceUk(o.rc).toLowerCase(); }, best = E.races[0];
     var k, badge, title;
@@ -826,7 +849,8 @@
     races = races.filter(function (rc) { return srcs.some(function (sr) { return sr.ranges[rc.id]; }); });
     var m = function (k) { return stats(done.map(function (x) { return x.r[k]; })).mean; };
     var alp = m('ci_alpatov'), goe = m('ci_goetze'), n = done.length;
-    var pos = 100 * done.filter(function (x) { return x.r.ds_sign > 0; }).length / n, neg = 100 * done.filter(function (x) { return x.r.ds_sign < 0; }).length / n;
+    var nds = done.filter(function (x) { return x.r.ds_sign != null; }).length || 1; // неповне крило може бути без ДЗ
+    var pos = 100 * done.filter(function (x) { return x.r.ds_sign > 0; }).length / nds, neg = 100 * done.filter(function (x) { return x.r.ds_sign < 0; }).length / nds;
     var judge = function (src, race) {
       var g = (src.ranges || {})[race.id]; if (!g) return null;
       var v = src.scale === 'goe' ? goe : alp;
@@ -862,7 +886,7 @@
     return '<tr class="q-det"><td colspan="' + (Q.full ? 14 : 7) + '"><div class="q-det-in"><canvas class="q-fig" data-t="' + it.id + '" title="' + L('Збільшити', 'Enlarge') + '"></canvas><div>' +
       '<p class="small" style="margin-top:0">' + L('Жилка a (2–4) ', 'Vein a (2–4) ') + Ln(r.ci_a) + u + L(' · жилка b (1–2) ', ' · vein b (1–2) ') + Ln(r.ci_b) + u +
       (r.centroid_mm ? L(' · розмір центроїда ', ' · centroid size ') + fmt(r.centroid_mm, 3) + L(' мм', ' mm') : '') + '</p>' +
-      '<div class="q-coords">' + it.landmarks.map(function (p, i) { return '<span><b>' + (i + 1) + '</b> ' + (+p[0]).toFixed(2) + '; ' + (it.h - p[1]).toFixed(2) + '</span>'; }).join('') + '</div>' +
+      '<div class="q-coords">' + it.landmarks.map(function (p, i) { return '<span><b>' + (i + 1) + '</b> ' + (p ? (+p[0]).toFixed(2) + '; ' + (it.h - p[1]).toFixed(2) : 'поза кадром') + '</span>'; }).join('') + '</div>' +
       '<p class="small muted">' + L('Координати в пікселях, y від низу зображення, як у CSV і TPS.', 'Coordinates in pixels, y from the image bottom, as in CSV and TPS.') + '</p>' +
       '<div class="btns"><button class="btn sm" data-z="' + it.id + '">' + L('Збільшити і зберегти PNG', 'Enlarge and save PNG') + '</button><button class="btn sm" data-q="' + it.id + '">' + L('Виправити точки', 'Correct points') + '</button></div>' +
       '</div></div></td></tr>';
@@ -923,8 +947,11 @@
   };
   function failWhy(it) {
     var inf = it.info || {}, r = it.reason || '';
+    // auto.js 2.0: info.code (not_found, not_apis, no_veins, blurry); старіше поле reasonCode теж приймаємо.
+    var code = { no_veins: 'no_wing', not_apis: 'not_bee', not_found: 'no_wing', blurry: 'blurry' }[inf.code];
+    if (code && FAIL_CODE[code]) return { k: code, known: inf.code !== 'not_found', t: FAIL_CODE[code][0], a: FAIL_CODE[code][1] };
     if (inf.reasonCode && FAIL_CODE[inf.reasonCode]) return { k: inf.reasonCode, known: true, t: FAIL_CODE[inf.reasonCode][0], a: FAIL_CODE[inf.reasonCode][1] };
-    // Місце для майбутнього розпізнавання неповного крила: auto.js поверне info.partial = {found:[…], missing:[…]}.
+    // Неповне крило: auto.js 2.0 повертає info.partial = {found:[…], missing:[…]} простими словами.
     if (inf.partial) return { k: 'partial', t: 'Крило в кадрі не повністю.',
       a: 'Порахували: ' + ((inf.partial.found || []).join(', ') || 'нічого') + '. Не вистачає: ' + ((inf.partial.missing || []).join(', ') || 'частини крила') + '. Зніміть крило цілком, від основи до верхівки.', known: true };
     if (/^На фото не знайдено жилкування/.test(r)) return { k: 'veins', t: 'На фото не видно жилок крила.',
@@ -962,7 +989,7 @@
       '<div class="tbl-wrap"><table class="tbl coordtbl"><thead>' + h + '</tr></thead><tbody>' +
       done.map(function (it) {
         return '<tr><th>' + esc(it.file) + '</th><td class="num">' + it.w + '</td><td class="num">' + it.h + '</td>' +
-          it.landmarks.map(function (p) { return '<td class="num">' + (+p[0]).toFixed(2) + '</td><td class="num">' + (it.h - p[1]).toFixed(2) + '</td>'; }).join('') + '</tr>';
+          it.landmarks.map(function (p) { return p ? '<td class="num">' + (+p[0]).toFixed(2) + '</td><td class="num">' + (it.h - p[1]).toFixed(2) + '</td>' : '<td></td><td></td>'; }).join('') + '</tr>';
       }).join('') + '</tbody></table></div>';
   }
   /* Підсумок проби, як прийнято в морфометрії крил (IdentiFly, DeepWings, Nawrocka 2018, Oleksa 2023):
@@ -1195,8 +1222,8 @@
       x.drawImage(img, 0, 0, W * s, H * s);
       var L = it.landmarks, r = it.r;
       if (!L) return;
-      var P = function (i) { return [L[i - 1][0] * s, L[i - 1][1] * s]; };
-      function line(p, q, color, w, dash) { x.save(); x.strokeStyle = color; x.lineWidth = w * k; x.setLineDash(dash ? dash.map(function (d) { return d * k; }) : []); x.beginPath(); x.moveTo(p[0], p[1]); x.lineTo(q[0], q[1]); x.stroke(); x.restore(); }
+      var P = function (i) { return L[i - 1] ? [L[i - 1][0] * s, L[i - 1][1] * s] : null; };
+      function line(p, q, color, w, dash) { if (!p || !q) return; x.save(); x.strokeStyle = color; x.lineWidth = w * k; x.setLineDash(dash ? dash.map(function (d) { return d * k; }) : []); x.beginPath(); x.moveTo(p[0], p[1]); x.lineTo(q[0], q[1]); x.stroke(); x.restore(); }
       if (r && r._ds) {
         var f = [r._ds.from[0] * s, r._ds.from[1] * s], t = [r._ds.to[0] * s, r._ds.to[1] * s], u = r._ds.u, p3 = P(3), ext = 0.25;
         var dx = t[0] - f[0], dy = t[1] - f[1];
@@ -1209,8 +1236,9 @@
       var fs = Math.round(10 * k);
       x.font = '600 ' + fs + 'px -apple-system, Segoe UI, Roboto, sans-serif'; x.textBaseline = 'middle';
       var bad = (it.iss && it.st !== 'fixed' && !it.demo) ? it.iss.pts : [];
-      bad.forEach(function (i) { var q = [L[i][0] * s, L[i][1] * s]; x.beginPath(); x.arc(q[0], q[1], Math.max(9, 0.035 * Math.max(c.width, c.height)), 0, 7); x.lineWidth = 2.5 * k; x.strokeStyle = '#ff2d20'; x.stroke(); });
+      bad.forEach(function (i) { if (!L[i]) return; var q = [L[i][0] * s, L[i][1] * s]; x.beginPath(); x.arc(q[0], q[1], Math.max(9, 0.035 * Math.max(c.width, c.height)), 0, 7); x.lineWidth = 2.5 * k; x.strokeStyle = '#ff2d20'; x.stroke(); });
       L.forEach(function (p, i) {
+        if (!p) return;
         var q = [p[0] * s, p[1] * s];
         x.beginPath(); x.arc(q[0], q[1], 3.2 * k, 0, 7); x.fillStyle = i === 4 ? '#ff3b30' : '#ffd60a'; x.fill();
         x.lineWidth = 1 * k; x.strokeStyle = '#1d1d1f'; x.stroke();
@@ -1218,14 +1246,14 @@
         x.fillStyle = '#1d1d1f'; x.fillText(String(i + 1), q[0] + 4.5 * k, q[1] - 6 * k);
       });
       // підписи a і b біля середини жилок
-      function tag(p, q, t, color) { var m = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2]; x.lineWidth = 3 * k; x.strokeStyle = '#fff'; x.strokeText(t, m[0] + 4 * k, m[1] + 8 * k); x.fillStyle = color; x.fillText(t, m[0] + 4 * k, m[1] + 8 * k); }
+      function tag(p, q, t, color) { if (!p || !q) return; var m = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2]; x.lineWidth = 3 * k; x.strokeStyle = '#fff'; x.strokeText(t, m[0] + 4 * k, m[1] + 8 * k); x.fillStyle = color; x.fillText(t, m[0] + 4 * k, m[1] + 8 * k); }
       tag(P(2), P(4), 'a', '#c45f00'); tag(P(1), P(2), 'b', '#0060df');
       if (legend && r) {
         var y0 = H * s + leg / 2, fz = Math.round(leg / 4);
         x.fillStyle = '#1d1d1f'; x.font = '500 ' + fz + 'px -apple-system, Segoe UI, Roboto, sans-serif';
-        var ppm = parseFloat(Q.ppm), u2 = ppm ? L(' мм', ' mm') : L(' пікс', ' px'), v = function (px) { return ppm ? (px / ppm).toFixed(3) : px.toFixed(1); };
+        var ppm = parseFloat(Q.ppm), u2 = ppm ? L(' мм', ' mm') : L(' пікс', ' px'), v = function (px) { return px == null ? '–' : ppm ? (px / ppm).toFixed(3) : px.toFixed(1); };
         x.fillText(it.file + '   a (2–4) = ' + v(r.ci_a) + u2 + '   b (1–2) = ' + v(r.ci_b) + u2, 10, y0 - fz * 0.7);
-        x.fillText(L('КІ', 'CI') + ' a/b = ' + r.ci_goetze.toFixed(3) + '   100·b/a = ' + r.ci_alpatov.toFixed(2) + ' %   ' + L('ДЗ', 'DS') + ' ' + dsTxt(r) + ' ' + Math.abs(r.ds_angle).toFixed(1) + '°' +
+        x.fillText(L('КІ', 'CI') + ' a/b = ' + (r.ci_goetze != null ? r.ci_goetze.toFixed(3) : '–') + '   100·b/a = ' + (r.ci_alpatov != null ? r.ci_alpatov.toFixed(2) : '–') + ' %   ' + L('ДЗ', 'DS') + ' ' + dsTxt(r) + ' ' + Math.abs(r.ds_angle || 0).toFixed(1) + '°' +
           (it.cls ? '   ' + clsShort(it.cls) : ''), 10, y0 + fz * 0.7);
       }
     });
@@ -1260,7 +1288,7 @@
      разом із розміром зображення і масштабом, щоб будь-яку ознаку можна було перерахувати. */
   function xyCols(x) {
     var o = {}, ppm = parseFloat(Q.ppm) || '';
-    x.landmarks.forEach(function (p, i) { o['x' + (i + 1)] = +p[0].toFixed(2); o['y' + (i + 1)] = +(x.h - p[1]).toFixed(2); });
+    x.landmarks.forEach(function (p, i) { o['x' + (i + 1)] = p ? +p[0].toFixed(2) : ''; o['y' + (i + 1)] = p ? +(x.h - p[1]).toFixed(2) : ''; }); // точка поза кадром: порожньо
     o.image_width_px = x.w; o.image_height_px = x.h; o.scale_px_per_mm = ppm; o.coord_units = 'px; y від нижнього краю';
     return o;
   }
@@ -1796,6 +1824,7 @@
       var c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight; c.className = 'thumb-pts';
       var x = c.getContext('2d'), k = img.naturalWidth / w.width; x.drawImage(img, 0, 0);
       (w.landmarks || []).forEach(function (p, i) {
+        if (!p) return;
         x.fillStyle = '#ff3b30'; x.beginPath(); x.arc(p[0] * k, p[1] * k, 3, 0, 7); x.fill();
         x.fillStyle = '#fff'; x.font = '10px system-ui'; x.fillText(i + 1, p[0] * k + 4, p[1] * k - 3);
       });
