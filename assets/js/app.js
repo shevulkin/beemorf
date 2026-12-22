@@ -346,6 +346,7 @@
     set('<h1>' + L('Морфометрія крила', 'Wing morphometry') + '</h1><div id="q-start">' +
       '<p class="muted">' + L('Завантажте одне чи кілька фото правого переднього крила. Точки ставляться автоматично, ' +
       'результат зʼявляється одразу. Фото не залишають ваш пристрій.', 'Upload one or more photos of the right forewing. The 19 landmarks are placed automatically and results appear at once. Photos never leave your device.') + '</p>' +
+      (verText() ? '<p class="small muted q-ver" title="Перша цифра змінюється, коли змінюються результати; тоді старі виміри варто перерахувати.">' + esc(verText()) + '</p>' : '') +
       (autoAvailable() ? '' : '<div class="callout">' + L('Модуль розпізнавання крила не завантажився. Оновіть сторінку.', 'The wing recognition module did not load. Reload the page.') + '</div>') +
       '<div class="drop" id="q-drop"><p><b>' + L('Перетягніть фото сюди', 'Drop photos here') + '</b><br><span class="small muted">' + L('JPG або PNG, можна багато фото або цілу папку', 'JPG or PNG, many photos or a whole folder') + '</span></p>' +
       '<div class="btns" style="justify-content:center">' +
@@ -597,6 +598,13 @@
     } catch (e) {}
   }
   /* Коли зроблено аналіз і якими версіями: для порівняння з наступними вимірами. */
+  /* Рядок «пораховано версіями…» для екранів і друку. */
+  function verLine() {
+    var V = S.versions || {};
+    var v = [S.algoVer && 'розпізнавання ' + verShort(S.algoVer), V.formulas && 'формули ' + V.formulas, S.normsVer && 'норми ' + S.normsVer].filter(Boolean).join(', ');
+    return v ? ' · BeeMorf ' + (V.site || '') + ' (' + v + ')' : '';
+  }
+  function verText() { var t = verLine(); return t ? 'Аналізуємо версією ' + t.slice(3) : ''; }
   function verShort(v) { return String(v || '').split('+')[0]; }
   function qWhen(done) {
     if (!done.length) return '';
@@ -2176,7 +2184,7 @@
       set('<div class="btns no-print"><button class="btn primary" id="pr">Друкувати</button><a class="btn" href="#/sample/' + id + '/export">Назад</a></div>' +
         '<div class="print-sheet"><h1>Морфометричне дослідження проби ' + esc(d.sample.code) + '</h1>' +
         '<p class="small">' + (d.sample.purpose === 'P' ? 'Вид дослідження: P - племінне' : 'Вид дослідження: O - ознайомче. Орієнтовна оцінка, не є підставою для племінного обліку.') +
-        ' · Сформовано в BeeMorf ' + new Date().toLocaleDateString('uk-UA') + '</p>' +
+        ' · Сформовано в BeeMorf ' + new Date().toLocaleDateString('uk-UA') + verLine() + '</p>' +
         '<h2>1. Паспорт проби</h2>' + kv('passport', sh.passport[0]) + '</div>' +
         '<div class="print-sheet"><h2>2. Вимірювання бджіл</h2>' + (sh.body.length ? table('body', sh.body) : '<p>Немає даних.</p>') + '</div>' +
         (sh.dna.length ? '<div class="print-sheet"><h2>3. Генетичні зразки</h2>' + table('dna', sh.dna) + '</div>' : '') +
