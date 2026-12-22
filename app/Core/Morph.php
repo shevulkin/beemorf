@@ -238,7 +238,9 @@ class Morph
         $c = $cache ? json_decode($cache, true) : null;
         if (is_array($c) && isset($c['stats'])) return $c;
         $r = self::forSample($sheets, $manual);
-        DB::query('UPDATE samples SET summary_cache = ? WHERE id = ?', [json_encode($r, JSON_UNESCAPED_UNICODE), $sampleId]);
+        $r['norms_ver'] = Settings::normsVersion();
+        $r['calc_at'] = gmdate('Y-m-d\\TH:i:s\\Z');
+        DB::query('UPDATE samples SET summary_cache = ?, norms_ver = ? WHERE id = ?', [json_encode($r, JSON_UNESCAPED_UNICODE), $r['norms_ver'], $sampleId]);
         return $r;
     }
 }

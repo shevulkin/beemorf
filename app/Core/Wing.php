@@ -17,6 +17,21 @@ class Wing
 {
     public const N = 19;
 
+    /** Версія модуля автоматичних точок (шаблон + нейромережа), з якою поставлено точки. Зберігається біля крила,
+     *  щоб виміри до й після оновлення розпізнавання можна було чесно порівнювати. */
+    public static function algoVersion(): string
+    {
+        static $v = null;
+        if ($v !== null) return $v;
+        $get = function (string $f): string {
+            $h = @fopen(BEEMORF_ROOT . '/assets/data/' . $f, 'rb');
+            if (!$h) return '?';
+            $head = (string)fread($h, 200); fclose($h);
+            return preg_match('/"version"\s*:\s*"([^"]{1,20})"/', $head, $m) ? $m[1] : '?';
+        };
+        return $v = 't' . $get('wing_model.json') . '/n' . $get('wing_nn.json');
+    }
+
     /** @param array $lm [[x,y], ...] 19 пар у пікселях */
     public static function valid(?array $lm): bool
     {

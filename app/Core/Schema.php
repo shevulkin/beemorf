@@ -10,7 +10,7 @@ declare(strict_types=1);
  */
 class Schema
 {
-    public const VERSION = 5;
+    public const VERSION = 6;
 
     public static function createAll(): void
     {
@@ -201,6 +201,13 @@ class Schema
         self::addColumn('stats_runs', 'who', "ENUM('guest','user') NOT NULL DEFAULT 'guest' AFTER device");
         self::addColumn('stats_runs', 'country', "CHAR(2) NULL AFTER day");
         self::addIndex('stats_runs', 'ix_stats_country', '(country, day)');
+        // v6: дати й версії біля кожного аналізу. Дата відбору бджіл = samples.date (як і було).
+        self::addColumn('wings', 'lm_at', "DATETIME NULL AFTER lm_source");        // коли поставлено точки, UTC
+        self::addColumn('wings', 'algo_ver', "VARCHAR(40) NULL AFTER lm_at");      // версія автоматичних точок; NULL = вручну або до v6
+        self::addColumn('samples', 'norms_ver', "VARCHAR(20) NULL");               // версія норм останнього розрахунку висновку
+        // Наявні крила: дата точок = остання зміна крила, з київського часу в UTC (літо -3 год, зима -2 год, приблизно).
+        DB::query("UPDATE wings SET lm_at = DATE_SUB(COALESCE(updated_at, created_at), INTERVAL IF(MONTH(COALESCE(updated_at, created_at)) BETWEEN 4 AND 10, 3, 2) HOUR)
+                   WHERE lm_at IS NULL AND landmarks IS NOT NULL");
         DB::query("REPLACE INTO meta (k, v) VALUES ('schema_version', ?)", [(string)self::VERSION]);
     }
 

@@ -94,6 +94,12 @@ class Settings
     /** Версія набору ознак у нормах: збережені адміном норми старішої версії доповнюються новими ознаками з типових. */
     public const NORMS_REV = 4;
 
+    /** Версія норм, з якими пораховано висновок: редакція типових норм + відбиток збережених (адміністратор міг змінити). */
+    public static function normsVersion(): string
+    {
+        return 'r' . self::NORMS_REV . '-' . substr(md5(json_encode(self::uaNorms())), 0, 6);
+    }
+
     public static function uaNorms(): array
     {
         $raw = self::all()['ua_norms'] ?? '';

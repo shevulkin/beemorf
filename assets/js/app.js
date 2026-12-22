@@ -44,6 +44,11 @@
   }
   function set(html) { $view.innerHTML = html; window.scrollTo(0, 0); }
   function qs(sel, root) { return (root || $view).querySelector(sel); }
+  /* Дати: у базі UTC, показуємо в часі пристрою; формат за мовою сайту. */
+  function utcDate(s) { return s ? new Date(String(s).replace(' ', 'T') + (/Z$|[+-]\d\d:?\d\d$/.test(s) ? '' : 'Z')) : null; }
+  function fmtDay(s) { var d = /^\d{4}-\d{2}-\d{2}$/.test(s || '') ? new Date(s + 'T12:00:00') : utcDate(s); return d && !isNaN(d) ? d.toLocaleDateString(LANG === 'en' ? 'en-GB' : 'uk-UA') : ''; }
+  function fmtWhen(s) { var d = s instanceof Date ? s : utcDate(s); return d && !isNaN(d) ? d.toLocaleString(LANG === 'en' ? 'en-GB' : 'uk-UA', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''; }
+  function localDay() { var d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
   function qsa(sel, root) { return Array.prototype.slice.call((root || $view).querySelectorAll(sel)); }
   function on(sel, ev, fn, root) { qsa(sel, root).forEach(function (el) { el.addEventListener(ev, fn); }); }
   function formData(form) {
@@ -532,7 +537,7 @@
   /* Анонімна статистика вимірів: один рядок на вимір, коли всі фото оброблено. Без фото, назв файлів, точок і IP.
      Ключ виміру випадковий (оновлення того самого виміру не множить рядки), хеш набору фото не дає повторному
      скануванню тих самих фото додати рядок. Вимикається на сторінці; помилки запису на аналіз не впливають. */
-  var STAT_VER = 'v40';
+  var STAT_VER = 'v41';
   function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
   function lsSet(k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} }
   function statOff() { return lsGet('bm-nostats') === '1'; }
@@ -571,6 +576,13 @@
         return BMApi.post('/stats', body);
       }).catch(function () {});
     } catch (e) {}
+  }
+  /* Коли зроблено аналіз і якими версіями: для порівняння з наступними вимірами. */
+  function qWhen(done) {
+    if (!done.length) return '';
+    if (!Q.at) Q.at = new Date();
+    var v = [S.algoVer && 'розпізнавання ' + S.algoVer, S.normsVer && 'норми ' + S.normsVer].filter(Boolean).join(', ');
+    return '<p class="q-when small muted">Аналіз: ' + esc(fmtWhen(Q.at)) + (v ? ' · версії: ' + esc(v) : '') + '</p>';
   }
   function statsBox() {
     if (S.statsOn === false) return '';
@@ -1093,7 +1105,7 @@
       '<div class="q-head"><h2>' + L('Результат', 'Results') + '</h2><div class="q-add">' +
       '<label for="q-file" class="btn sm primary">' + L('+ Додати фото', '+ Add photos') + '</label><label for="q-dir" class="btn sm">' + L('+ Папка', '+ Folder') + '</label>' +
       '<button class="btn sm" id="q-opts-t">' + L('Масштаб і код', 'Scale and code') + '</button><button class="btn sm danger" id="q-clear">' + L('Очистити', 'Clear') + '</button></div></div>' +
-      progress() + summary(done) + resTable(done) + statsBox() +
+      progress() + summary(done) + resTable(done) + qWhen(done) + statsBox() +
       (done.length ? '<div class="card q-exp"><b>' + L('Вивантажити:', 'Download:') + '</b> ' +
         '<button class="btn sm primary" id="q-xlsx">' + L('Excel за методикою', 'Excel (methodology template)') + '</button>' +
         '<button class="btn sm" id="q-csv">' + L('Координати CSV', 'Coordinates CSV') + '</button><button class="btn sm" id="q-tps">' + L('Координати TPS', 'Coordinates TPS') + '</button>' +
@@ -1138,7 +1150,7 @@
     b('q-clear', function () {
       if (!window.confirm(L('Прибрати всі крила зі сторінки?', 'Remove all wings from the page?'))) return;
       Q.items.forEach(function (x) { if (!x.demo) URL.revokeObjectURL(x.src); });
-      Q.items = []; Q.run = null; Q.statSig = null; qs('#q-edit').innerHTML = ''; render();
+      Q.items = []; Q.run = null; Q.statSig = null; Q.at = null; qs('#q-edit').innerHTML = ''; render();
     });
   }
 
@@ -1249,7 +1261,8 @@
       ci_alpatov_mean: col('ci_alpatov'), ci_goetze_mean: col('ci_goetze'),
       ds_pos_share: share(function (x) { return x.r.ds_sign > 0; }), ds_neg_share: share(function (x) { return x.r.ds_sign < 0; }),
       lineage: c ? c.lineage[0].name : '', breed_best: c ? sspName(c.subspecies[0].name) : '', p_best: c ? c.subspecies[0].p : '',
-      date: new Date().toISOString().slice(0, 10), notes: 'ci_a, ci_b у пікселях' + (ppm ? ' (масштаб ' + ppm + ' пікс/мм)' : '') + '; лінія й підвид: LDA BeeMorf на еталоні Nawrocka et al. 2018' }];
+      date: localDay(), sampled_on: localDay(), analyzed_at: (Q.at || new Date()).toISOString().slice(0, 16).replace('T', ' '),
+      algo_ver: S.algoVer || '', norms_ver: S.normsVer || '', notes: 'ci_a, ci_b у пікселях' + (ppm ? ' (масштаб ' + ppm + ' пікс/мм)' : '') + '; лінія й підвид: LDA BeeMorf на еталоні Nawrocka et al. 2018' }];
     // Додатковий аркуш: імовірності для кожного крила і для сімʼї за середньою формою.
     var cls = [];
     used.concat([null]).forEach(function (x) {
@@ -1559,12 +1572,12 @@
         '<h1>Сімʼя № ' + esc(c.code) + '</h1><p class="muted small">' + esc([c.breed_declared, c.breed_type].filter(Boolean).join(' · ')) + '</p>' +
         '<h2>Проби</h2>' + (d.items.length ? '<ul class="list">' + d.items.map(function (s) {
           return '<li><a href="#/sample/' + s.id + '"><div class="grow"><div class="title">' + esc(s.code) + ' <span class="badge ' + (s.purpose === 'P' ? 'p' : '') + '">' + s.purpose + '</span> ' +
-            badge(STATUS, s.status) + '</div><div class="small muted">' + esc(s.date || 'без дати') + ' · крил: ' + s.n_wings + '</div></div><span class="chev"></span></a></li>';
+            badge(STATUS, s.status) + '</div><div class="small muted">відбір ' + esc(s.date ? fmtDay(s.date) : fmtDay(String(s.created_at).slice(0, 10))) + (s.analyzed_at ? ' · аналіз ' + esc(fmtDay(s.analyzed_at)) : '') + ' · крил: ' + s.n_wings + '</div></div><span class="chev"></span></a></li>';
         }).join('') + '</ul>' : '<div class="empty">Ще немає проб.</div>') +
         '<div class="btns"><button class="btn primary" id="adds">+ Нова проба</button><button class="btn" id="edit">Змінити сімʼю</button></div><div id="form"></div>');
       qs('#adds').addEventListener('click', function () {
         var year = new Date().getFullYear();
-        sampleForm(qs('#form'), { colony_id: id, purpose: 'O', date: new Date().toISOString().slice(0, 10),
+        sampleForm(qs('#form'), { colony_id: id, purpose: 'O', date: localDay(),
           code: 'UA-' + year + '-' + String(c.code).replace(/\W+/g, '') + '-' + (d.items.length + 1) }, function (s) { location.hash = '#/sample/' + s.id; });
       });
       qs('#edit').addEventListener('click', function () { colonyForm(qs('#form'), c, function () { colony(id); }); });
@@ -1580,7 +1593,7 @@
       (isPro() ? selectField('purpose', byKey.purpose.label, s.purpose, { O: 'O - ознайомче (орієнтовна оцінка)', P: 'P - племінне (наказ 234, серпень, 50 бджіл)' },
                    { help: 'Дані P і O не змішуються (методика 4.4, 9.8).' })
                : '<input type="hidden" name="purpose" value="O">') +
-      field('date', byKey.date.label, s.date, { type: 'date' }) +
+      field('date', 'Дата відбору бджіл', s.date, { type: 'date', help: 'Коли бджіл зібрали з вулика. Якщо не вказати, буде дата створення проби. Порівняння сімʼї в часі йде за цією датою.' }) +
       field('n_bees', byKey.n_bees.label, s.n_bees, { type: 'number', help: 'P: ' + (S.limits.p_min_bees || 50) + ' бджіл; O: не менше 30.' }) +
       (full() ? dictField(byKey.caste, s.caste) + dictField(byKey.source_frame, s.source_frame) + dictField(byKey.fixation, s.fixation) +
                 field('collector', 'Хто відібрав', s.collector) : '') +
@@ -1604,6 +1617,20 @@
   }
 
   // ───────────────────────────────────────────── проба ───
+  /* Дата відбору, дата аналізу (останні точки) і версії, з якими пораховано: щоб порівнювати сімʼю в часі чесно. */
+  function sampleDates(d) {
+    var s = d.sample, last = null, algos = {};
+    (d.wings || []).forEach(function (w) {
+      if (w.lm_at && (!last || w.lm_at > last)) last = w.lm_at;
+      if (w.landmarks) algos[w.algo_ver || (w.lm_source ? 'до 22.12.2026' : 'вручну')] = 1;
+    });
+    var parts = ['Відбір бджіл: <b>' + esc(s.date ? fmtDay(s.date) : fmtDay(String(s.created_at).slice(0, 10)) + ' (дата створення)') + '</b>'];
+    if (last) parts.push('аналіз: <b>' + esc(fmtWhen(last)) + '</b>');
+    var a = Object.keys(algos);
+    var ver = (a.length ? 'розпізнавання ' + a.join(', ') : '') + (d.morph && d.morph.norms_ver ? (a.length ? '; ' : '') + 'норми ' + d.morph.norms_ver : '');
+    return '<p class="small muted s-dates">' + parts.join(' · ') + (ver ? '<br><span title="Версії, з якими пораховано. Якщо сайт оновить розпізнавання чи норми, буде видно, що змінились бджоли, а не сайт.">Версії: ' + esc(ver) + '</span>' : '') + '</p>';
+  }
+
   function sample(id, tab) {
     tab = tab || 'wings';
     BMApi.get('/samples/' + id).then(function (d) {
@@ -1615,7 +1642,7 @@
       tabs.push(['export', 'Друк і вивантаження']);
       set('<div class="crumbs"><a href="#/cabinet">Пасіки</a> › <a href="#/apiary/' + d.apiary.id + '">' + esc(d.apiary.name) + '</a> › ' +
         '<a href="#/colony/' + d.colony.id + '">сімʼя № ' + esc(d.colony.code) + '</a></div>' +
-        '<h1>Проба ' + esc(s.code) + ' <span class="badge ' + (s.purpose === 'P' ? 'p' : '') + '">' + (s.purpose === 'P' ? 'P племінне' : 'O ознайомче') + '</span> ' + badge(STATUS, s.status) + '</h1>' +
+        '<h1>Проба ' + esc(s.code) + ' <span class="badge ' + (s.purpose === 'P' ? 'p' : '') + '">' + (s.purpose === 'P' ? 'P племінне' : 'O ознайомче') + '</span> ' + badge(STATUS, s.status) + '</h1>' + sampleDates(d) +
         '<nav class="tabs">' + tabs.map(function (t) { return '<a href="#/sample/' + id + '/' + t[0] + '"' + (t[0] === tab ? ' class="on"' : '') + '>' + t[1] + '</a>'; }).join('') + '</nav>' +
         '<div id="tab"></div>');
       var host = qs('#tab');
@@ -2441,16 +2468,16 @@
       '</tbody></table></div>';
   }
   function docHistory(items) {
-    var rows = [['Пасіка', 'Сімʼя', 'Рік', 'Дата', 'Вид', 'Крил', 'КІ Гетце', 'КІ Алпатов, %', 'ДЗ +, %', 'ДЗ −, %', 'Хоботок, мм', 'T3, мм', 'S5 вигнутий, %', 'Висновок', 'ДНК']];
+    var rows = [['Пасіка', 'Сімʼя', 'Рік', 'Дата відбору', 'Дата аналізу', 'Вид', 'Крил', 'КІ Гетце', 'КІ Алпатов, %', 'ДЗ +, %', 'ДЗ −, %', 'Хоботок, мм', 'T3, мм', 'S5 вигнутий, %', 'Висновок', 'ДНК']];
     var sorted = items.slice().sort(function (a, b) {
-      return (a.passport.apiary + a.passport.colony).localeCompare(b.passport.apiary + b.passport.colony, 'uk', { numeric: true }) || String(a.passport.date).localeCompare(String(b.passport.date));
+      return (a.passport.apiary + a.passport.colony).localeCompare(b.passport.apiary + b.passport.colony, 'uk', { numeric: true }) || String(a.passport.date || a.conclusion.sampled_on).localeCompare(String(b.passport.date || b.conclusion.sampled_on));
     });
     sorted.forEach(function (it) {
-      var p = it.passport, c = it.conclusion;
-      rows.push([p.apiary, p.colony, p.date ? +String(p.date).slice(0, 4) : '', p.date || '', p.purpose, c.n_wings, c.ci_goetze_mean, c.ci_alpatov_mean, c.ds_pos_share, c.ds_neg_share,
+      var p = it.passport, c = it.conclusion, sd = p.date || c.sampled_on || '';
+      rows.push([p.apiary, p.colony, sd ? +String(sd).slice(0, 4) : '', sd, c.analyzed_at ? fmtDay(c.analyzed_at) : '', p.purpose, c.n_wings, c.ci_goetze_mean, c.ci_alpatov_mean, c.ds_pos_share, c.ds_neg_share,
                  c.proboscis_mean, c.t3_transverse_mean, c.wm5_curved_share, c.conclusion ? (CONCL[c.conclusion] || c.conclusion) : '', it.n_dna || '']);
     });
-    return { rows: rows, html: '<p class="small muted">Одна сімʼя за різні роки йде рядками поспіль. Дані P і O показано з позначкою виду: порівнювати між собою варто однаковий вид.</p>' + tableHtml(rows, 5) };
+    return { rows: rows, html: '<p class="small muted">Одна сімʼя за різні роки йде рядками поспіль. Дані P і O показано з позначкою виду: порівнювати між собою варто однаковий вид.</p>' + tableHtml(rows, 6) };
   }
   var CONCL = { breed: 'чистопородна', admixture: 'домішка', hybrid: 'гібрид' };
   function formHeader(title, d, apiary, extra) {
@@ -2610,7 +2637,7 @@
   function loadMe() {
     return BMApi.get('/me').then(function (d) {
       if (d.expired) toast('Сесію закрито через перерву в роботі або закінчення строку входу. Увійдіть ще раз.', true);
-      S.me = d.user; S.google = d.google; S.limits = d.limits || {}; S.notice = d.notice; S.norms = d.ua_norms || null; S.statsOn = d.stats_on !== false;
+      S.me = d.user; S.google = d.google; S.limits = d.limits || {}; S.notice = d.notice; S.norms = d.ua_norms || null; S.statsOn = d.stats_on !== false; S.algoVer = d.algo_ver || ''; S.normsVer = d.norms_ver || '';
       var n = document.getElementById('notice');
       if (S.notice) {
         if (!n) { n = document.createElement('div'); n.id = 'notice'; n.className = 'notice'; document.body.insertBefore(n, document.querySelector('main')); }

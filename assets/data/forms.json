@@ -1722,6 +1722,46 @@
      "basic": true
     },
     {
+     "key": "sampled_on",
+     "label": "Дата відбору бджіл",
+     "unit": "РРРР-ММ-ДД",
+     "example": "",
+     "note": "Заповнюється автоматично; для порівняння вимірів у часі.",
+     "type": "date",
+     "store": "computed",
+     "basic": false
+    },
+    {
+     "key": "analyzed_at",
+     "label": "Дата й час аналізу (UTC)",
+     "unit": "РРРР-ММ-ДД год:хв",
+     "example": "",
+     "note": "Заповнюється автоматично; для порівняння вимірів у часі.",
+     "type": "text",
+     "store": "computed",
+     "basic": false
+    },
+    {
+     "key": "algo_ver",
+     "label": "Версія автоматичного розпізнавання точок",
+     "unit": "текст",
+     "example": "",
+     "note": "Заповнюється автоматично; для порівняння вимірів у часі.",
+     "type": "text",
+     "store": "computed",
+     "basic": false
+    },
+    {
+     "key": "norms_ver",
+     "label": "Версія норм рас",
+     "unit": "текст",
+     "example": "",
+     "note": "Заповнюється автоматично; для порівняння вимірів у часі.",
+     "type": "text",
+     "store": "computed",
+     "basic": false
+    },
+    {
      "key": "notes",
      "label": "Примітки",
      "unit": "текст",

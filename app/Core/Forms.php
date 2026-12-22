@@ -163,6 +163,11 @@ class Forms
             'wm5_curved_share' => $share('wm5_shape', 'curved', $body),
             'proboscis_mean' => $mean('proboscis'), 't3_transverse_mean' => $mean('t3_transverse'),
             'tomentum_index_mean' => $mean('tomentum_index'), 'hair_t5_mean' => $mean('hair_t5'),
+            'sampled_on' => $s['date'] ?: substr((string)$s['created_at'], 0, 10),
+            'analyzed_at' => ($t = max(array_merge([''], array_filter(array_column($wings, 'lm_at'))))) ? substr($t, 0, 16) : null,
+            'algo_ver' => implode(', ', array_unique(array_map(fn($w) => $w['algo_ver'] ?: ($w['lm_source'] ? 'до 22.12.2026' : 'вручну'),
+                                                   array_filter($wings, fn($w) => $w['landmarks'] && !$w['excluded'])))) ?: null,
+            'norms_ver' => Settings::normsVersion(),
         ])];
         return $res;
     }

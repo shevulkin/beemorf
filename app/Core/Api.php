@@ -92,6 +92,7 @@ class Api
             'google' => GoogleAuth::configured(),
             'notice' => Settings::get('notice'),
             'stats_on' => Settings::get('stats_enabled') !== '0',
+            'algo_ver' => Wing::algoVersion(), 'norms_ver' => Settings::normsVersion(),
             'ua_norms' => Settings::uaNorms(),
             'limits' => ['max_upload_mb' => (int)Settings::get('max_upload_mb'),
                          'p_min_bees' => (int)Settings::get('p_min_bees'),
@@ -215,8 +216,9 @@ class Api
         $colony = self::own('colonies', $colonyId, $u);
         $apiary = DB::row('SELECT id, name FROM apiaries WHERE id = ?', [$colony['apiary_id']]);
         json_response(['ok' => true, 'colony' => $colony, 'apiary' => $apiary, 'items' => DB::all(
-            'SELECT s.*, (SELECT COUNT(*) FROM wings w WHERE w.sample_id = s.id) AS n_wings
-             FROM samples s WHERE s.colony_id = ? ORDER BY s.date DESC, s.id DESC', [$colonyId])]);
+            'SELECT s.*, (SELECT COUNT(*) FROM wings w WHERE w.sample_id = s.id) AS n_wings,
+                    (SELECT MAX(w.lm_at) FROM wings w WHERE w.sample_id = s.id) AS analyzed_at
+             FROM samples s WHERE s.colony_id = ? ORDER BY COALESCE(s.date, DATE(s.created_at)) DESC, s.id DESC', [$colonyId])]);
     }
 
     private static function sampleSave(int $id = 0): void
@@ -229,6 +231,9 @@ class Api
         }
         $date = str_in($in, 'date', 10);
         if ($date !== null && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) throw new InvalidArgumentException('Дата у форматі РРРР-ММ-ДД.');
+        if ($date !== null && $date > date('Y-m-d', time() + 86400)) throw new InvalidArgumentException('Дата відбору бджіл не може бути в майбутньому.');
+        // Дата відбору необовʼязкова: не вказали — вважаємо, що бджіл відібрали в день створення проби.
+        if ($date === null && !$id) $date = date('Y-m-d');
         $data = [
             'code'         => str_in($in, 'code', 60),
             'purpose'      => $purpose,
@@ -267,7 +272,7 @@ class Api
     {
         $u = Auth::require();
         $s = self::readable($id, $u);
-        $wings = DB::all('SELECT id, bee_no, side, file_name, orig_name, sha256, width, height, px_per_mm, landmarks, lm_source, ci_a, ci_b, ci_goetze,
+        $wings = DB::all('SELECT id, bee_no, side, file_name, orig_name, sha256, width, height, px_per_mm, landmarks, lm_source, lm_at, algo_ver, ci_a, ci_b, ci_goetze,
                           ci_alpatov, ds_sign, ds_angle, centroid_px, centroid_mm, status, excluded, notes, archive_path
                           FROM wings WHERE sample_id = ? ORDER BY bee_no, side', [$id]);
         foreach ($wings as &$w) $w['landmarks'] = $w['landmarks'] ? json_decode($w['landmarks'], true) : null;
@@ -510,8 +515,9 @@ class Api
             if (!Wing::valid($lm)) throw new InvalidArgumentException('Потрібно рівно 19 точок.');
             foreach ($lm as $p) if ($p[0] < 0 || $p[1] < 0 || $p[0] > $width || $p[1] > $height) throw new InvalidArgumentException('Точка поза межами фото.');
             $lm = array_map(fn($p) => [round((float)$p[0], 2), round((float)$p[1], 2)], $lm);
-            $row += ['landmarks' => json_encode($lm), 'status' => 'marked',
-                     'lm_source' => in_array($in['lm_source'] ?? null, ['auto', 'check'], true) ? $in['lm_source'] : null] + Wing::compute($lm, $ppm);
+            $src = in_array($in['lm_source'] ?? null, ['auto', 'check'], true) ? $in['lm_source'] : null;
+            $row += ['landmarks' => json_encode($lm), 'status' => 'marked', 'lm_source' => $src,
+                     'lm_at' => gmdate('Y-m-d H:i:s'), 'algo_ver' => $src ? Wing::algoVersion() : null] + Wing::compute($lm, $ppm);
         }
         $t = $_FILES['thumb'] ?? null;
         $thumb = cfg('wings_dir') . '/' . (int)$u['id'] . '/' . $sha . '-t.webp';
@@ -625,7 +631,7 @@ class Api
         if (array_key_exists('landmarks', $in)) {
             $lm = $in['landmarks'];
             if ($lm === null) {
-                $data += ['landmarks' => null, 'lm_source' => null, 'ci_a' => null, 'ci_b' => null, 'ci_goetze' => null, 'ci_alpatov' => null,
+                $data += ['landmarks' => null, 'lm_source' => null, 'lm_at' => null, 'algo_ver' => null, 'ci_a' => null, 'ci_b' => null, 'ci_goetze' => null, 'ci_alpatov' => null,
                           'ds_sign' => null, 'ds_angle' => null, 'centroid_px' => null, 'centroid_mm' => null, 'status' => 'new'];
             } else {
                 if (!Wing::valid($lm)) throw new InvalidArgumentException('Потрібно рівно 19 точок.');
@@ -638,6 +644,8 @@ class Api
                 $data['landmarks'] = json_encode($lm);
                 // Автоматика сама каже, чи надійно; будь-яке збереження з редактора = вручну/виправлено.
                 $data['lm_source'] = in_array($in['lm_source'] ?? null, ['auto', 'check'], true) ? $in['lm_source'] : null;
+                $data['lm_at'] = gmdate('Y-m-d H:i:s');
+                $data['algo_ver'] = $data['lm_source'] ? Wing::algoVersion() : null;
                 $data += Wing::compute($lm, $ppm);
                 // Будь-яка зміна точок скасовує перевірку експерта.
                 $data['status'] = 'marked';
