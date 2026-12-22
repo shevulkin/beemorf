@@ -370,3 +370,23 @@ canvas.thumb-pts { max-width: 100%; height: auto; border-radius: 8px; background
 .q-msgin { position: sticky; left: .6rem; max-width: min(640px, calc(100vw - 3.5rem)); white-space: normal; line-height: 1.45; font-size: .9rem; }
 .q-msgin .btn { margin: .4rem .4rem 0 0; min-height: 40px; }
 .restbl tr.q-fail td, .restbl tr.q-fail th { border-bottom: 0; }
+/* Телефон: таблиця файлів стає картками, без гортання вбік */
+@media (max-width: 600px) {
+  .restbl.compact, .restbl.compact tbody { display: block; width: 100%; }
+  .restbl.compact thead { display: none; }
+  .tbl-wrap:has(> .restbl.compact) { overflow-x: visible; }
+  .restbl.compact tr { display: grid; grid-template-columns: 64px 1fr; column-gap: .7rem; row-gap: .15rem; padding: .6rem .5rem; border-bottom: 1px solid var(--line); align-items: start; }
+  .restbl.compact tr > * { display: block; padding: 0 !important; border: 0 !important; background: none !important; text-align: left !important; white-space: normal !important; max-width: none !important; }
+  .restbl.compact tr > td:first-child { grid-row: 1 / span 6; }
+  .restbl.compact tr > :not(:first-child) { grid-column: 2; }
+  .restbl.compact tbody th { font-weight: 600; overflow-wrap: anywhere; overflow: visible; text-overflow: clip; }
+  .restbl.compact tr.q-row > td:nth-child(3)::before, .restbl.compact tr.avg > td:nth-child(3)::before { content: "Відповідає нормам: "; color: var(--muted); }
+  .restbl.compact tr.q-row > td:nth-child(4)::before, .restbl.compact tr.avg > td:nth-child(4)::before { content: "Кубітальний індекс: "; color: var(--muted); }
+  .restbl.compact tr.q-msg, .restbl.compact tr.q-det { display: block; padding: 0 .5rem .6rem; }
+  .restbl.compact tr.q-msg > td, .restbl.compact tr.q-det > td { padding: .5rem .6rem !important; border-radius: 8px; width: auto !important; min-width: 0; box-sizing: border-box; }
+  .restbl.compact tr.q-msg > td { background: color-mix(in srgb, var(--danger, #d33) 7%, transparent) !important; }
+  .restbl.compact tr.q-fail, .restbl.compact tr:has(+ .q-msg) { border-bottom: 0; }
+  .q-msgin { position: static; max-width: none; }
+  .restbl.compact .q-mini { width: 64px; }
+  .restbl.compact tr.avg { background: var(--card-2); }
+}
