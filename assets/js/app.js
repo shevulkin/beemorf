@@ -355,7 +355,8 @@
       '<li>' + L('Знімайте строго зверху, паралельно крилу, при рівному світлі без тіней і відблисків.', 'Shoot straight from above, parallel to the wing, in even light without shadows or glare.') + '</li>' +
       '<li>' + L('Крило має бути різким і великим: заповнює кадр або хоча б третину його ширини. Не використовуйте цифровий зум, краще підійдіть ближче або візьміть макролінзу.', 'The wing must be sharp and large: filling the frame or at least a third of its width. Avoid digital zoom; move closer or use a macro lens.') + '</li>' +
       '<li>' + L('Найточніше - сканер 1200–2400 dpi або камера мікроскопа. Фото крила на тілі бджоли розпізнається гірше і частіше потребує перевірки.', 'Most accurate: a 1200–2400 dpi scanner or a microscope camera. Photos of a wing still on the bee are recognised worse and more often need checking.') + '</li>' +
-      '</ul></details></div>' +
+      '<li>' + L('Під мікроскопом: усе крило, від основи до верхівки, має бути в кадрі. Якщо не вміщається - зменште збільшення (зазвичай вистачає 2–4×), а не знімайте частинами.', 'Under a microscope: the whole wing, from base to tip, must be in the frame. If it does not fit, lower the magnification (2–4× is usually enough) rather than shooting it in parts.') + '</li>' +
+      '</ul><figure class="q-good"><img src="' + BMApi.base + 'assets/demo/good_wing.webp" width="900" height="378" loading="lazy" alt="Приклад правильного фото крила"><figcaption>Крило цілком у кадрі, від основи до верхівки.</figcaption></figure></details></div>' +
       '<details class="small q-opts" id="q-opts"><summary>' + L('Масштаб і код проби (необовʼязково)', 'Scale and sample code (optional)') + '</summary><div class="form cols" style="margin-top:.5rem">' +
       '<div class="field"><label>' + L('Масштаб, пікселів на мм', 'Scale, pixels per mm') + '</label><input type="number" step="any" min="0" id="q-ppm" value="' + esc(Q.ppm) + '">' +
       '<div class="help">' + L('1200 dpi = 47,244; 2400 dpi = 94,488. Дає довжини в мм і SCALE у TPS; індекси від масштабу не залежать.', '1200 dpi = 47.244; 2400 dpi = 94.488. Gives lengths in mm and SCALE in TPS; indices do not depend on scale.') + '</div></div>' +
@@ -428,9 +429,37 @@
     });
     render(); run();
   }
+  /* Конкретні проблеми фото з самих точок: які точки біля краю кадру (крило може бути обрізане)
+     і які стоять незвично відносно типової форми крила (Прокрустове суміщення з еталонним крилом, з дзеркаленням). */
+  var SIDE_UK = { l: 'лівого', r: 'правого', t: 'верхнього', b: 'нижнього' };
+  function photoIssues(it) {
+    var L = it.landmarks, out = { pts: [], msgs: [] };
+    if (!L || L.length !== 19) return out;
+    if (it.w && it.h) {
+      var m = 0.02 * Math.min(it.w, it.h), sides = {};
+      L.forEach(function (p, i) {
+        var sd = p[0] < m ? 'l' : p[0] > it.w - m ? 'r' : p[1] < m ? 't' : p[1] > it.h - m ? 'b' : '';
+        if (sd) { (sides[sd] = sides[sd] || []).push(i + 1); out.pts.push(i); }
+      });
+      Object.keys(sides).forEach(function (sd) {
+        var a = sides[sd];
+        out.msgs.push((a.length === 1 ? 'Точка ' + a[0] + ' біля ' : 'Точки ' + a.join(', ') + ' біля ') + SIDE_UK[sd] + ' краю кадру: крило, ймовірно, обрізане. Зсуньте крило від цього краю (під мікроскопом зменште збільшення) і зніміть ще раз.');
+      });
+    }
+    // Погано розпізнані точки: auto.js віддасть їх як info.weakPts (номери 1–19), коли збіг шаблону в точці низький.
+    var wk = ((it.info || {}).weakPts || []).filter(function (k) { return out.pts.indexOf(k - 1) < 0; });
+    if (it.st === 'check' && wk.length) {
+      wk.forEach(function (k) { out.pts.push(k - 1); });
+      out.msgs.push((wk.length === 1 ? 'Точку ' + wk[0] : 'Точки ' + wk.join(', ')) + ' розпізнано погано (червоне коло на фото): жилка там нечітка. Натисніть на рядок і перетягніть ' + (wk.length === 1 ? 'її' : 'їх') + ' на перетин жилок.');
+    } else if (it.st === 'check' && !out.msgs.length) {
+      out.msgs.push('Жилки на фото нечіткі (розмите, дрібне або старе фото), тож частина точок може бути зсунута. Натисніть на рядок і перевірте, чи кожна точка стоїть на перетині жилок; неточну перетягніть. Або зніміть крило різкіше.');
+    }
+    return out;
+  }
   function calc(it) {
     it.r = it.landmarks ? BMWing.compute(it.landmarks, parseFloat(Q.ppm) || null) : null;
     it.cls = it.landmarks && !rough(it) ? classifyLm([it.landmarks]) : null;
+    it.iss = photoIssues(it);
     it.ind = null;
     if (it.landmarks && autoAvailable() && window.BMAuto.indices) { try { it.ind = window.BMAuto.indices(it.landmarks); } catch (e) { it.ind = null; } }
   }
@@ -439,10 +468,18 @@
     var v = fmt(it.r.ci_goetze, 2), d = it.ind;
     return d && d.ci_lo != null && d.ci_hi != null && it.st !== 'fixed' ? v + ' <span class="muted">(' + fmt(d.ci_lo, 2) + '–' + fmt(d.ci_hi, 2) + ')</span>' : v;
   }
-  function stTxt(it) {
-    return it.st === 'fixed' ? '<span class="ok-t">✓ ' + L('виправлено', 'edited') + '</span>' : it.st === 'ok' ? '<span class="ok-t">✓ ' + L('авто', 'auto') + '</span>' + (it.warn ? ' <span class="warn-t">' + esc(reasonTxt(it.warn)) + '</span>' : '')
-      : '<span class="warn-t">⚠ ' + L('перевірити точки', 'check points') + (it.warn ? ': ' + esc(reasonTxt(it.warn)) : '') + '</span>';
+  /* Попередження для фото: конкретно, що не так і що зробити. Показуємо окремим рядком на всю ширину під фото. */
+  function stMsgs(it) {
+    if (it.st === 'fixed') return [];
+    var m = (it.iss && it.iss.msgs.slice()) || [];
+    if (it.warn && !/частина точок непевна/.test(it.warn)) m.push(reasonTxt(it.warn));
+    return m;
   }
+  function stTxt(it) {
+    if (it.st === 'fixed') return '<span class="ok-t">✓ ' + L('виправлено', 'edited') + '</span>';
+    return it.st === 'ok' && !stMsgs(it).length ? '<span class="ok-t">✓ ' + L('авто', 'auto') + '</span>' : '<span class="bad-t">⚠ орієнтовно</span>';
+  }
+  function msgRow(cls, html, nc) { return '<tr class="q-msg ' + cls + '"><td colspan="' + nc + '"><div class="q-msgin">' + html + '</div></td></tr>'; }
   var running = false;
   /* Етапи аналізу одного фото з частками загальної шкали. Етапи всередині розпізнавання
      (пошук крила, точки, перевірка) приходять від модуля BMAuto через onProgress, якщо він їх повідомляє;
@@ -485,7 +522,7 @@
       return tick().then(function () { setStage(it, 'search', 0); return autoDetect(img, function (stage, f) { real = true; setStage(it, stage, f); }); })
         .then(function (r) { clearInterval(timer); setStage(it, 'classify', 0); return autoAvailable() && window.BMAuto.ready ? window.BMAuto.ready().then(function () { return r; }, function () { return r; }) : r; });
     }).then(function (r) {
-      if (r && r.landmarks) { it.landmarks = r.landmarks; it.st = r.reliable ? 'ok' : 'check'; it.info = r.info; it.warn = r.warning; it.noRace = !r.raceOk; it.raceNote = r.raceNote; } else { it.st = 'need'; it.reason = r && r.reason; }
+      if (r && r.landmarks) { it.landmarks = r.landmarks; it.st = r.reliable ? 'ok' : 'check'; it.info = r.info; it.warn = r.warning; it.noRace = !r.raceOk; it.raceNote = r.raceNote; } else { it.st = 'need'; it.reason = r && r.reason; it.info = r && r.info; }
       calc(it); it.pct = 100;
     }).catch(function () { it.st = 'need'; it.bad = true; })
       .then(function () { clearInterval(timer); running = false; render(); run(); });
@@ -732,8 +769,8 @@
       '<div class="btns"><button class="btn sm" data-z="' + it.id + '">' + L('Збільшити і зберегти PNG', 'Enlarge and save PNG') + '</button><button class="btn sm" data-q="' + it.id + '">' + L('Виправити точки', 'Correct points') + '</button></div>' +
       '</div></div></td></tr>';
   }
-  function stdCell(it) {
-    var E = normEval([it]); if (!E || !E.rows.length) return '<td></td>';
+  function stdCell(list) {
+    var E = normEval(list); if (!E || !E.rows.length) return '<td></td>';
     var h = E.hits.map(function (o) { return raceUk(o.rc).toLowerCase(); });
     return '<td>' + (h.length ? esc(h.length > 3 ? h.slice(0, 3).join(', ') + ' та ще ' + (h.length - 3) : h.join(', ')) : '<span class="muted">жодній</span>') + '</td>';
   }
@@ -743,7 +780,7 @@
     return '<td>' + esc(ukName(t.name)) + (low ? ' <span class="warn-t" title="Низька впевненість">?</span>' : '') + '</td><td class="num">' + fmt(t.p * 100, 0) + '</td>';
   }
   function resTable(done) {
-    var full = !!Q.full, nc = full ? 12 : 4, cells = full ? clsCells : function (c, it) { return stdCell(it); };
+    var full = !!Q.full, nc = full ? 12 : 4, cells = full ? clsCells : function (c, it) { return stdCell(it ? [it] : done); };
     var head = !full ? '<tr><th></th><th>Файл</th><th>Відповідає нормам</th><th>КІ a/b</th><th>' + L('ДЗ, °', 'DS, °') + '</th><th>' + L('Статус', 'Status') + '</th></tr>' : '<tr><th></th><th>' + L('Файл', 'File') + '</th><th>' + L('Лінія', 'Lineage') + '</th><th>%</th><th>' + L('Підвид', 'Subspecies') + ' 1</th><th>%</th><th>' + L('Підвид', 'Subspecies') + ' 2</th><th>%</th><th>' + L('Підвид', 'Subspecies') + ' 3</th><th>%</th>' +
       '<th>' + L('КІ a/b (90 % межі)', 'CI a/b (90 % range)') + '</th><th>' + L('Алпатов, %', 'Alpatov, %') + '</th><th>' + L('ДЗ, °', 'DS, °') + '</th><th>' + L('Статус', 'Status') + '</th></tr>';
     var dsv = function (a) { return a == null ? '' : (a > 0.05 ? '+' : a < -0.05 ? '−' : '') + fmt(Math.abs(a), 1); };
@@ -751,18 +788,19 @@
       var r = it.r;
       if (it.st === 'run') return '<tr><td><canvas class="q-mini" data-t="' + it.id + '"></canvas></td><th>' + esc(it.file) + '</th><td colspan="' + nc + '">' +
         '<div class="q-bar sm"><i id="pb-' + it.id + '" style="width:' + Math.round(it.pct || 0) + '%"></i></div><span class="small" id="ps-' + it.id + '">' + (STAGES[it.stage] ? STAGES[it.stage][0] : '') + '</span></td></tr>';
-      if (it.bad || it.st === 'need') return '<tr class="q-fail"><td><canvas class="q-mini" data-t="' + it.id + '"></canvas></td><th>' + esc(it.file) + '</th><td colspan="' + nc + '"><div class="q-failin">' +
-        '<span class="bad-t">✗ ' + (it.bad ? 'не вдалося відкрити фото' : esc(reasonTxt(it.reason) || NOWING)) + ' <span class="muted">Не входить у результат.</span></span>' +
-        '<button type="button" class="btn sm q-del" data-del="' + it.id + '">✕ Видалити</button></div></td></tr>';
-      if (r && rough(it)) return '<tr class="q-fail"><td><canvas class="q-mini" data-t="' + it.id + '"></canvas></td><th>' + esc(it.file) + '</th><td colspan="' + nc + '"><div class="q-failin">' +
-        '<span class="warn-t">⚠ ' + esc(it.raceNote || 'Фото надто нечітке, щоб визначити расу й кубітальний індекс.') + ' <span class="muted">Не входить у результат, доки точки не виправлено.</span></span>' +
-        '<span class="btns"><button type="button" class="btn sm" data-q="' + it.id + '">Виправити точки</button><button type="button" class="btn sm q-del" data-del="' + it.id + '">✕ Видалити</button></span></div></td></tr>';
+      if (it.bad || it.st === 'need') { var fw = it.bad ? { t: 'Не вдалося відкрити фото: файл пошкоджений або це не JPG/PNG.', a: '' } : failWhy(it);
+        return '<tr class="q-fail"><td><canvas class="q-mini" data-t="' + it.id + '"></canvas></td><th>' + esc(it.file) + '</th><td colspan="' + nc + '"><span class="bad-t">✗ не розпізнано</span></td></tr>' +
+        msgRow('bad', '<span class="bad-t">✗ ' + esc(fw.t) + '</span>' + (fw.a ? ' ' + esc(fw.a) : '') + ' <span class="muted">Не входить у результат.</span> <button type="button" class="btn sm q-del" data-del="' + it.id + '">✕ Видалити</button>', nc + 2); }
+      if (r && rough(it)) return '<tr class="q-fail"><td><canvas class="q-mini" data-t="' + it.id + '"></canvas></td><th>' + esc(it.file) + '</th><td colspan="' + nc + '"><span class="bad-t">⚠ дуже розмите</span></td></tr>' +
+        msgRow('bad', '<span class="bad-t">⚠ Фото дуже розмите: крило знайдено, точки поставлено приблизно (видно на мініатюрі). Расу й кубітальний індекс за ним не рахуємо, бо за такими точками вони часто хибні.</span> <span class="muted">Виправте точки або зніміть різкіше, тоді крило ввійде в результат.</span>' +
+        ' <span class="btns"><button type="button" class="btn sm" data-q="' + it.id + '">Виправити точки</button><button type="button" class="btn sm q-del" data-del="' + it.id + '">✕ Видалити</button></span>', nc + 2);
       if (!r) return '<tr><td><canvas class="q-mini" data-t="' + it.id + '"></canvas></td><th>' + esc(it.file) + '</th><td colspan="' + (nc - 1) + '"></td><td class="' + (it.st === 'need' || it.bad ? 'bad-t' : 'muted') + '">' +
         (it.bad ? L('не вдалося відкрити фото', 'could not open the photo') : it.st === 'need' ? '✗ ' + esc(reasonTxt(it.reason) || NOWING) :
           it.st === 'run' ? '<div class="q-bar sm"><i id="pb-' + it.id + '" style="width:' + Math.round(it.pct || 0) + '%"></i></div><span class="small" id="ps-' + it.id + '">' + (STAGES[it.stage] ? STAGES[it.stage][0] : '') + '</span>' :
           AUTO_ST[it.st] ? AUTO_ST[it.st][0] : '') + '</td></tr>';
       return '<tr class="q-row' + (Q.open[it.id] ? ' open' : '') + '" data-row="' + it.id + '" title="' + L('Натисніть, щоб побачити точки й виміри', 'Click to see landmarks and measurements') + '"><td><canvas class="q-mini" data-t="' + it.id + '" title="' + L('Збільшити', 'Enlarge') + '"></canvas></td><th>' + esc(it.file) + '</th>' + cells(it.cls, it) + '<td class="num">' + (full ? ciTxt(it) + '</td><td class="num">' + fmt(r.ci_alpatov, 1) : fmt(r.ci_goetze, 2)) +
-        '</td><td class="num">' + dsv(r.ds_angle) + '</td><td>' + stTxt(it) + '</td></tr>' + (Q.open[it.id] ? detailRow(it) : '');
+        '</td><td class="num">' + dsv(r.ds_angle) + '</td><td>' + stTxt(it) + '</td></tr>' +
+        (stMsgs(it).length ? msgRow('bad', '<span class="bad-t">⚠ Результат орієнтовний.</span> ' + esc(stMsgs(it).join(' ')), nc + 2) : '') + (Q.open[it.id] ? detailRow(it) : '');
     }).join('');
     if (done.length > 1) {
       var mean = function (k) { return stats(done.map(function (x) { return x.r[k]; })).mean; };
@@ -770,7 +808,36 @@
         '<td class="num">' + fmt(mean('ci_goetze'), 2) + '</td>' + (full ? '<td class="num">' + fmt(mean('ci_alpatov'), 1) + '</td>' : '') + '<td class="num">' + dsv(mean('ds_angle')) + '</td><td></td></tr>';
     }
     return '<div class="tbl-wrap"><table class="tbl restbl' + (full ? '' : ' compact') + '"><thead>' + head + '</thead><tbody>' + rows + '</tbody></table></div>' +
-      '<button type="button" class="btn sm" id="q-full">' + (full ? 'Сховати зайві стовпці' : 'Усі стовпці (для фахівців)') + '</button>';
+      '<button type="button" class="btn sm" id="q-full">' + (full ? 'Сховати зайві стовпці' : 'Усі стовпці (для фахівців)') + '</button>' + failHelp();
+  }
+  /* Чому фото не розпізнано: проста причина з відповіді розпізнавання (info.reason) і порада.
+     Причину не вигадуємо: якщо вона невідома, failHelp() дає перелік найчастіших. */
+  function failWhy(it) {
+    var inf = it.info || {}, r = it.reason || '';
+    // Місце для майбутнього розпізнавання неповного крила: auto.js поверне info.partial = {found:[…], missing:[…]}.
+    if (inf.partial) return { k: 'partial', t: 'Крило в кадрі не повністю.',
+      a: 'Порахували: ' + ((inf.partial.found || []).join(', ') || 'нічого') + '. Не вистачає: ' + ((inf.partial.missing || []).join(', ') || 'частини крила') + '. Зніміть крило цілком, від основи до верхівки.' };
+    if (/^На фото не знайдено жилкування/.test(r)) return { k: 'veins', t: 'На фото не видно жилок крила.',
+      a: 'Перевірте, що на фото саме крило, воно різке і займає хоча б третину кадру.' };
+    if (/^Знайдено щось схоже на крило/.test(r)) return { k: 'shape', t: 'Крило знайдено, але не вдалося знайти всі 19 точок.',
+      a: 'Найчастіше частина крила (верхівка чи основа) за краєм кадру, крило розмите або дрібне, або це заднє крило.' };
+    if (/^На фото не знайдено переднього крила/.test(r)) return { k: 'none', t: 'На фото не знайдено переднього крила бджоли.', a: '' };
+    return { k: 'unknown', t: 'Фото не вдалося розпізнати.', a: '' };
+  }
+  function failHelp() {
+    var fails = Q.items.filter(function (x) { return x.st === 'need' && !x.bad; });
+    if (!fails.length) return '';
+    var why = {}; fails.forEach(function (x) { var w = failWhy(x); if (w.a) why[w.a] = 1; });
+    var tips = Object.keys(why);
+    return '<div class="q-help"><h4>' + (fails.length === 1 ? 'Одне фото не розпізнано' : 'Не розпізнано фото: ' + fails.length) + '. Сайт працює, справа в самому фото.</h4>' +
+      (tips.length ? '<ul>' + tips.map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ul>' : '') +
+      '<p><b>Найчастіші причини:</b></p><ul>' +
+      '<li>Крило не вміщається в кадр: обрізана верхівка або основа. Під мікроскопом зменште збільшення.</li>' +
+      '<li>Фото розмите або крило дрібне (менше третини ширини кадру).</li>' +
+      '<li>Тінь, відблиск, складка, крила накладаються одне на одне.</li>' +
+      '<li>Це заднє крило або крило іншої комахи.</li></ul>' +
+      '<figure class="q-good"><img src="' + BMApi.base + 'assets/demo/good_wing.webp" width="900" height="378" loading="lazy" alt="Приклад правильного фото крила"><figcaption>Так правильно: крило цілком у кадрі, від основи до верхівки, різке, на світлому тлі.</figcaption></figure>' +
+      '<p class="small muted">Сфотографуйте крило ще раз і додайте фото знову. Або видаліть це фото: на результат інших крил воно не впливає.</p></div>';
   }
   /* Таблиця координат 19 точок (y від низу, як у CSV/TPS) з мініатюрою крила. */
   function coordTable(done) {
@@ -1043,6 +1110,8 @@
       line(P(1), P(2), '#0a84ff', 3); // b
       var fs = Math.round(10 * k);
       x.font = '600 ' + fs + 'px -apple-system, Segoe UI, Roboto, sans-serif'; x.textBaseline = 'middle';
+      var bad = (it.iss && it.st !== 'fixed' && !it.demo) ? it.iss.pts : [];
+      bad.forEach(function (i) { var q = [L[i][0] * s, L[i][1] * s]; x.beginPath(); x.arc(q[0], q[1], Math.max(9, 0.035 * Math.max(c.width, c.height)), 0, 7); x.lineWidth = 2.5 * k; x.strokeStyle = '#ff2d20'; x.stroke(); });
       L.forEach(function (p, i) {
         var q = [p[0] * s, p[1] * s];
         x.beginPath(); x.arc(q[0], q[1], 3.2 * k, 0, 7); x.fillStyle = i === 4 ? '#ff3b30' : '#ffd60a'; x.fill();

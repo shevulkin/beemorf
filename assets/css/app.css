@@ -356,3 +356,17 @@ canvas.thumb-pts { max-width: 100%; height: auto; border-radius: 8px; background
   .q-tabs a { padding: .55rem .9rem; }
   .restbl.compact td:nth-child(5), .restbl.compact th:nth-child(5) { display: none; }
 }
+/* Фото не розпізнано: пояснення і приклад правильного фото */
+.q-help { margin: 1rem 0; padding: .9rem 1rem; border-radius: 12px; background: var(--card-2, #f6f7f9); border: 1px solid var(--line); }
+.q-help h4 { margin: 0 0 .5rem; font-size: 1rem; }
+.q-help ul { margin: .3rem 0 .6rem; padding-left: 1.2rem; }
+.q-help li { margin: .25rem 0; }
+.q-good { margin: .6rem 0; }
+.q-good img { width: 100%; max-width: 560px; height: auto; display: block; border-radius: 8px; background: #fff; }
+.q-good figcaption { font-size: .85rem; color: #15803d; font-weight: 600; margin-top: .3rem; }
+@media (max-width: 600px) { .q-failin { max-width: 80vw; } .q-failin .btn { min-height: 40px; } }
+/* Попередження під фото: рядок на всю ширину, текст не стискається у вузький стовпець */
+.restbl tr.q-msg td { padding: .35rem .6rem .7rem; background: color-mix(in srgb, var(--danger, #d33) 6%, transparent); border-top: 0; }
+.q-msgin { position: sticky; left: .6rem; max-width: min(640px, calc(100vw - 3.5rem)); white-space: normal; line-height: 1.45; font-size: .9rem; }
+.q-msgin .btn { margin: .4rem .4rem 0 0; min-height: 40px; }
+.restbl tr.q-fail td, .restbl tr.q-fail th { border-bottom: 0; }
