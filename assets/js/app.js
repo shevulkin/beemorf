@@ -537,7 +537,7 @@
   /* Анонімна статистика вимірів: один рядок на вимір, коли всі фото оброблено. Без фото, назв файлів, точок і IP.
      Ключ виміру випадковий (оновлення того самого виміру не множить рядки), хеш набору фото не дає повторному
      скануванню тих самих фото додати рядок. Вимикається на сторінці; помилки запису на аналіз не впливають. */
-  var STAT_VER = 'v43';
+  var STAT_VER = 'v44';
   function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
   function lsSet(k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} }
   function statOff() { return lsGet('bm-nostats') === '1'; }
@@ -557,7 +557,7 @@
   /* Сирі дані (методика 09, 12.1.3): 19 точок кожного крила, розміри, масштаб, SHA-256 і назва файлу.
      Фото не надсилається. Кожен новий набір точок (автоматичний чи виправлений) - окремий запис. */
   function rawSend() {
-    if (S.rawOn === false) return;
+    if (S.rawOn === false || !S.me) return; // гість: сирі дані лишаються в браузері й у файлі вивантаження
     try {
       Q.rawSent = Q.rawSent || {};
       var items = Q.items.filter(function (x) { return !x.demo && x.landmarks && x.w && x.h && /^[0-9a-f]{64}$/.test(x.hash || ''); }).map(function (x) {
@@ -604,10 +604,11 @@
     return '<p class="q-when small muted">Аналіз: ' + esc(fmtWhen(Q.at)) + (v ? ' · версії: ' + esc(v) : '') + '</p>';
   }
   function statsBox() {
-    var raw = S.rawOn === false ? '' : 'Координати 19 точок кожного крила, розмір і назва файлу зберігаються на сервері: за методикою сирі дані мають бути завжди, щоб результат можна було перерахувати. Саме фото не надсилається. ';
+    var raw = S.rawOn === false ? '' : S.me ? 'Координати 19 точок кожного крила, розмір і назва файлу зберігаються у вашому кабінеті: за методикою сирі дані мають бути завжди, щоб результат можна було перерахувати. Саме фото не надсилається. '
+      : 'Координати точок лишаються у вашому браузері та у файлах вивантаження (Excel, CSV, TPS) - збережіть їх, щоб потім перерахувати. ';
     if (S.statsOn === false) return raw ? '<div class="q-stat small muted">' + raw + '</div>' : '';
     return '<div class="q-stat small muted">' + raw + (statOff() ? 'Анонімну статистику вимкнено. <button type="button" class="linkbtn" id="q-nostat">Увімкнути</button>'
-      : 'Збираємо анонімну статистику: дата, країна (за часовим поясом пристрою), кількість фото, результат. Без фото, пошти й IP. <button type="button" class="linkbtn" id="q-nostat">Вимкнути</button>') + '</div>';
+      : 'Збираємо анонімну статистику: дата, країна (за часовим поясом пристрою), кількість фото, результат. Без фото, назв файлів, пошти й IP. <button type="button" class="linkbtn" id="q-nostat">Вимкнути</button>') + '</div>';
   }
   function qDone() { return Q.items.filter(function (x) { return x.r && !rough(x); }); }
   function qUsed() { return qDone().filter(function (x) { return !x.excl; }); }

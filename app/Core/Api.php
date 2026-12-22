@@ -165,6 +165,7 @@ class Api
         self::own('apiaries', $id, $u);
         self::deleteFilesWhere('s.colony_id IN (SELECT id FROM colonies WHERE apiary_id = ?)', [$id]);
         DB::query('DELETE FROM apiaries WHERE id = ?', [$id]);
+        RawLog::markDeleted((int)$u['id']);
         json_response(['ok' => true]);
     }
 
@@ -249,6 +250,7 @@ class Api
         self::own('colonies', $id, $u);
         self::deleteFilesWhere('s.colony_id = ?', [$id]);
         DB::query('DELETE FROM colonies WHERE id = ?', [$id]);
+        RawLog::markDeleted((int)$u['id']);
         json_response(['ok' => true]);
     }
 
@@ -350,6 +352,7 @@ class Api
         if ($s['status'] === 'approved') throw new InvalidArgumentException('Затверджену пробу видаляє лише адміністратор.');
         self::deleteFilesWhere('s.id = ?', [$id]);
         DB::query('DELETE FROM samples WHERE id = ?', [$id]);
+        RawLog::markDeleted((int)$u['id']);
         json_response(['ok' => true]);
     }
 
@@ -736,6 +739,7 @@ class Api
         RawLog::wing(DB::row('SELECT * FROM wings WHERE id = ?', [$id]), 'delete');
         self::deleteFilesWhere('w.id = ?', [$id], true);
         DB::query('DELETE FROM wings WHERE id = ?', [$id]);
+        RawLog::markDeleted((int)$u['id']);
         Morph::invalidate((int)$w['sample_id']);
         json_response(['ok' => true]);
     }
@@ -865,9 +869,11 @@ class Api
     /** Сирі координати зі сторінки «Крило»: зберігаються завжди, коли сайт це дозволяє (налаштування raw_enabled). */
     private static function rawRecord(): void
     {
-        if (Settings::get('raw_enabled') === '0' || !Schema::ready()) json_response(['ok' => true, 'saved' => 0]);
+        // Лише для зареєстрованих: у гостя сирі дані лишаються в браузері й у файлі вивантаження.
+        $u = Auth::user();
+        if (!$u || Settings::get('raw_enabled') === '0' || !Schema::ready()) json_response(['ok' => true, 'saved' => 0]);
         Stats::rateLimit();
-        json_response(['ok' => true, 'saved' => RawLog::quick(input())]);
+        json_response(['ok' => true, 'saved' => RawLog::quick(input(), (int)$u['id'])]);
     }
 
     private static function adminRawCsv(): void

@@ -7,9 +7,20 @@ declare(strict_types=1);
  * версія розпізнавання й походження точок. Журнал лише доповнюється: автоматичні й виправлені точки
  * зберігаються окремими записами, видалення крила точок не стирає. З цього журналу можна будь-коли
  * перерахувати індекси новими формулами чи нормами. Оригінали фото не зберігаються: вони лишаються в людини.
+ *
+ * Чиї це дані: журнал веде лише для зареєстрованих (кабінет і сторінка «Крило» після входу). У гостя сирі дані
+ * лишаються в його браузері й у файлі вивантаження. Назва файлу й шлях можуть містити імʼя чи місце пасіки,
+ * тому в загальному CSV адміністратора шляху немає.
+ *
+ * Видалення (тимчасове правило до рішення Євгена, міняється тут): людина видалила крило, пробу, сімʼю чи пасіку -
+ * у неї воно зникає одразу, координати в журналі позначаються і через RETENTION_DAYS днів стираються назавжди.
+ * Видалення акаунта стирає все (purgeUser).
  */
 class RawLog
 {
+    /** Скільки днів журнал тримає координати видаленого (поки можна відновити), потім стирає. */
+    public const RETENTION_DAYS = 30;
+
     public static function createTable(): void
     {
         DB::query("CREATE TABLE IF NOT EXISTS lm_log (
@@ -31,11 +42,34 @@ class RawLog
             lm_source VARCHAR(8) NULL,
             algo_ver VARCHAR(40) NULL,
             rejected VARCHAR(16) NULL,
+            deleted_at DATETIME NULL,
             KEY ix_lm_sha (sha256),
             KEY ix_lm_wing (wing_id),
             KEY ix_lm_run (run_key),
             KEY ix_lm_at (at)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+    }
+
+    /** Після будь-якого видалення в кабінеті: позначити записи крил, яких більше немає, і стерти прострочені. */
+    public static function markDeleted(int $userId): void
+    {
+        try {
+            DB::query("UPDATE lm_log l LEFT JOIN wings w ON w.id = l.wing_id SET l.deleted_at = UTC_TIMESTAMP()
+                       WHERE l.user_id = ? AND l.src = 'cabinet' AND l.wing_id IS NOT NULL AND l.deleted_at IS NULL AND w.id IS NULL", [$userId]);
+            self::purge();
+        } catch (Throwable $e) { error_log('lm_log: ' . $e->getMessage()); }
+    }
+
+    /** Стерти назавжди координати, видалені понад RETENTION_DAYS днів тому. */
+    public static function purge(): int
+    {
+        return DB::query('DELETE FROM lm_log WHERE deleted_at IS NOT NULL AND deleted_at < UTC_TIMESTAMP() - INTERVAL ' . self::RETENTION_DAYS . ' DAY')->rowCount();
+    }
+
+    /** Видалення акаунта: усе, що людина зберегла, стирається одразу. */
+    public static function purgeUser(int $userId): void
+    {
+        DB::query('DELETE FROM lm_log WHERE user_id = ?', [$userId]);
     }
 
     /** Запис із кабінету: знімок крила після зміни (або перед видаленням). */
@@ -55,7 +89,7 @@ class RawLog
     }
 
     /** Записи зі сторінки «Крило» (гості й зареєстровані, без привʼязки до людини). */
-    public static function quick(array $in): int
+    public static function quick(array $in, int $userId): int
     {
         $run = preg_match('/^[0-9a-f]{32}$/', (string)($in['run'] ?? '')) ? $in['run'] : null;
         $items = is_array($in['items'] ?? null) ? array_slice($in['items'], 0, 200) : [];
@@ -75,9 +109,9 @@ class RawLog
             $action = $src ? 'auto' : 'edit';
             $lmJson = json_encode($lm);
             // Той самий набір точок того самого фото в цьому вимірі вдруге не пишемо.
-            if ($run && DB::val('SELECT 1 FROM lm_log WHERE run_key = ? AND sha256 = ? AND landmarks = ? LIMIT 1', [$run, $sha, $lmJson])) continue;
+            if ($run && DB::val('SELECT 1 FROM lm_log WHERE run_key = ? AND user_id = ? AND sha256 = ? AND landmarks = ? LIMIT 1', [$run, $userId, $sha, $lmJson])) continue;
             $clean = fn($s, $len) => ($s = trim(str_replace(["\0", "\r", "\n"], '', (string)$s))) === '' ? null : mb_substr($s, 0, $len);
-            DB::insert('lm_log', ['at' => gmdate('Y-m-d H:i:s'), 'src' => 'quick', 'action' => $action, 'run_key' => $run,
+            DB::insert('lm_log', ['at' => gmdate('Y-m-d H:i:s'), 'src' => 'quick', 'action' => $action, 'run_key' => $run, 'user_id' => $userId,
                 'sha256' => $sha, 'file_name' => $clean(basename(str_replace('\\', '/', (string)($it['file'] ?? ''))), 255),
                 'rel_path' => $clean(ltrim(str_replace('\\', '/', (string)($it['rel'] ?? '')), '/'), 500),
                 'width' => $w, 'height' => $h, 'px_per_mm' => $ppm, 'landmarks' => $lmJson, 'lm_source' => $src,
@@ -88,17 +122,17 @@ class RawLog
         return $n;
     }
 
-    /** Вивантаження для адміністратора: CSV з усіма записами (y від верху фото, як у базі сайту). */
+    /** Вивантаження для адміністратора: CSV з усіма записами (y від верху фото, як у базі сайту), без шляхів до файлів. */
     public static function csv(?string $from, ?string $to): string
     {
-        $w = ['1=1']; $p = [];
+        $w = ['deleted_at IS NULL']; $p = [];
         if ($from && preg_match('/^\d{4}-\d{2}-\d{2}$/', $from)) { $w[] = 'at >= ?'; $p[] = $from . ' 00:00:00'; }
         if ($to && preg_match('/^\d{4}-\d{2}-\d{2}$/', $to)) { $w[] = 'at <= ?'; $p[] = $to . ' 23:59:59'; }
         $fh = fopen('php://temp', 'w+');
-        $h = ['id', 'at_utc', 'src', 'action', 'wing_id', 'sample_id', 'run_key', 'sha256', 'file_name', 'rel_path', 'width', 'height', 'px_per_mm', 'lm_source', 'algo_ver', 'rejected'];
+        $h = ['id', 'at_utc', 'src', 'action', 'wing_id', 'sample_id', 'run_key', 'sha256', 'file_name', 'width', 'height', 'px_per_mm', 'lm_source', 'algo_ver', 'rejected'];
         for ($i = 1; $i <= 19; $i++) { $h[] = "x$i"; $h[] = "y$i"; }
         fputcsv($fh, $h);
-        $st = DB::query('SELECT id, at, src, action, wing_id, sample_id, run_key, sha256, file_name, rel_path, width, height, px_per_mm, lm_source, algo_ver, rejected, landmarks
+        $st = DB::query('SELECT id, at, src, action, wing_id, sample_id, run_key, sha256, file_name, width, height, px_per_mm, lm_source, algo_ver, rejected, landmarks
                          FROM lm_log WHERE ' . implode(' AND ', $w) . ' ORDER BY id', $p);
         while ($r = $st->fetch()) {
             $lm = json_decode((string)$r['landmarks'], true) ?: [];

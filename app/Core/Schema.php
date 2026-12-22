@@ -215,6 +215,8 @@ class Schema
         Family::createTable();
         // v8: журнал сирих даних крил (методика 09, 12.1.3): точки ніколи не губляться; відносний шлях фото в доданій папці.
         RawLog::createTable();
+        self::addColumn('lm_log', 'deleted_at', "DATETIME NULL AFTER rejected");
+        RawLog::purge();
         self::addColumn('wings', 'rel_path', "VARCHAR(500) NULL AFTER orig_name");
         // Наявні крила з точками: перший запис журналу, щоб історія починалась з поточного стану.
         if (!DB::val("SELECT 1 FROM lm_log WHERE src = 'cabinet' LIMIT 1")) {
