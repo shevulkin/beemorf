@@ -262,7 +262,7 @@ class Api
     {
         $u = Auth::require();
         $s = self::readable($id, $u);
-        $wings = DB::all('SELECT id, bee_no, side, file_name, orig_name, width, height, px_per_mm, landmarks, lm_source, ci_a, ci_b, ci_goetze,
+        $wings = DB::all('SELECT id, bee_no, side, file_name, orig_name, sha256, width, height, px_per_mm, landmarks, lm_source, ci_a, ci_b, ci_goetze,
                           ci_alpatov, ds_sign, ds_angle, centroid_px, centroid_mm, status, excluded, notes, archive_path
                           FROM wings WHERE sample_id = ? ORDER BY bee_no, side', [$id]);
         foreach ($wings as &$w) $w['landmarks'] = $w['landmarks'] ? json_decode($w['landmarks'], true) : null;
@@ -488,6 +488,9 @@ class Api
         if ($bee < 1) $bee = (int)DB::val('SELECT COALESCE(MAX(bee_no), 0) + 1 FROM wings WHERE sample_id = ? AND side = ?', [$sampleId, $side]);
         $ppm = num_in($in, 'px_per_mm');
         if ($ppm !== null && ($ppm < 1 || $ppm > 100000)) throw new InvalidArgumentException('Масштаб поза межами.');
+        // Те саме фото (за вмістом, SHA-256) у пробі вдруге не додаємо: дубль спотворив би середні.
+        $dup = DB::row('SELECT bee_no, side FROM wings WHERE sample_id = ? AND sha256 = ? LIMIT 1', [$sampleId, $sha]);
+        if ($dup) throw new InvalidArgumentException('Це фото вже є в пробі (бджола ' . (int)$dup['bee_no'] . ', ' . ($dup['side'] === 'L' ? 'ліве' : 'праве') . ' крило).');
 
         // Назва файлу за методикою: <проба>-<рік>-<бджола>-<бік>.<розш>
         $year = $s['date'] ? substr($s['date'], 0, 4) : date('Y');

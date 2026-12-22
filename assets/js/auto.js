@@ -84,9 +84,17 @@
   function refl(i, n) { if (n === 1) return 0; while (i < 0 || i >= n) { if (i < 0) i = -i; if (i >= n) i = 2 * n - 2 - i; } return i; }
   function gaussK(sigma, r) { var k = new Float32Array(2 * r + 1), s = 0; for (var i = -r; i <= r; i++) { k[i + r] = Math.exp(-i * i / (2 * sigma * sigma)); s += k[i + r]; } for (i = 0; i < k.length; i++) k[i] /= s; return k; }
   function blur(im, sigma, r) {
-    var k = gaussK(sigma, r), w = im.w, h = im.h, t = new Float32Array(w * h), o = new Img(w, h), x, y, i, s;
-    for (y = 0; y < h; y++) for (x = 0; x < w; x++) { s = 0; for (i = -r; i <= r; i++) s += im.d[y * w + refl(x + i, w)] * k[i + r]; t[y * w + x] = s; }
-    for (y = 0; y < h; y++) for (x = 0; x < w; x++) { s = 0; for (i = -r; i <= r; i++) s += t[refl(y + i, h) * w + x] * k[i + r]; o.d[y * w + x] = s; }
+    // Без refl() у внутрішньому циклі; ядро симетричне, тож множень удвічі менше (різниця з прямою сумою ~1e-12).
+    var k = gaussK(sigma, r), w = im.w, h = im.h, t = new Float32Array(w * h), o = new Img(w, h), x, y, i, s, n = 2 * r + 1, d = im.d, od = o.d;
+    var ix = new Int32Array(w + 2 * r), iy = new Int32Array(h + 2 * r), row = new Float64Array(w + 2 * r), col = new Float64Array(h + 2 * r);
+    for (i = 0; i < w + 2 * r; i++) ix[i] = refl(i - r, w);
+    for (i = 0; i < h + 2 * r; i++) iy[i] = refl(i - r, h);
+    for (y = 0; y < h; y++) { var yw = y * w;
+      for (i = 0; i < w + 2 * r; i++) row[i] = d[yw + ix[i]];
+      for (x = 0; x < w; x++) { s = row[x + r] * k[r]; for (i = 0; i < r; i++) s += (row[x + i] + row[x + n - 1 - i]) * k[i]; t[yw + x] = s; } }
+    for (x = 0; x < w; x++) {
+      for (i = 0; i < h + 2 * r; i++) col[i] = t[iy[i] * w + x];
+      for (y = 0; y < h; y++) { s = col[y + r] * k[r]; for (i = 0; i < r; i++) s += (col[y + i] + col[y + n - 1 - i]) * k[i]; od[y * w + x] = s; } }
     return o;
   }
 
@@ -151,7 +159,7 @@
     var b = new Uint8Array(w * h);
     if (!robust) { var th = otsu(d.d); for (i = 0; i < w * h; i++) b[i] = d.d[i] > th ? 1 : 0; }
     else {
-      // Фото живої бджоли: темне тіло «з'їдає» поріг Оцу, і тонкі бліді жилки зникають.
+      // Фото бджоли на тлі тіла: темне тіло «з'їдає» поріг Оцу, і тонкі бліді жилки зникають.
       // Поріг рахуємо лише по світлих ділянках (фон світліший за 40-й перцентиль): медіана + 4·σ (за MAD).
       var bgs = Array.prototype.slice.call(bg.d).sort(function (x, y) { return x - y; }), bgt = bgs[Math.floor(0.4 * bgs.length)], dv = [];
       for (i = 0; i < w * h; i++) if (bg.d[i] > bgt) dv.push(d.d[i]);
@@ -269,8 +277,8 @@
     for (var i = 0; i < g.d.length; i++) o.d[i] = bg.d[i] - g.d[i];
     return blur(o, 1.0, 4);
   }
-  function refine(g, pts) {
-    var f = prepF(g), HP = MODEL.HP, SR = MODEL.SR, N = 2 * HP + 1, W = 2 * SR + 1, out = [], ncc = [], w = g.w, h = g.h;
+  function refine(g, pts, f0) {
+    var f = f0 || prepF(g), HP = MODEL.HP, SR = MODEL.SR, N = 2 * HP + 1, W = 2 * SR + 1, out = [], ncc = [], w = g.w, h = g.h;
     for (var k = 0; k < 19; k++) {
       var x = Math.round(pts[k][0]), y = Math.round(pts[k][1]), r = HP + SR, T = MODEL.tplF[k];
       if (!(x >= r && x < w - r && y >= r && y < h - r)) { out.push(pts[k].slice()); ncc.push(0); continue; }
@@ -331,10 +339,10 @@
       if (r.P) starts.push(r.P);
     }
     starts.push(MODEL.mean.map(function (p) { return [p[0] * CANW + 80, p[1] * CANW + 80]; })); // так рамку будує detect (tgt)
-    var best = null;
+    var best = null, fpre = prepF(g); // одне зображення для обох стартів — рахуємо раз
     starts.forEach(function (st) {
       var cur = C.length >= 6 ? fitFrom(st, C) : st;
-      var rf = refine(g, cur), m = rf.ncc.reduce(function (a, b) { return a + b; }, 0) / 19;
+      var rf = refine(g, cur, fpre), m = rf.ncc.reduce(function (a, b) { return a + b; }, 0) / 19;
       if (!best || m > best.m + 1e-9) best = { rf: rf, m: m };
     });
     var rf = best.rf, n2 = rf.ncc.slice().sort(function (a, b) { return a - b; })[1], sd = shapeDist(rf.pts);
@@ -483,11 +491,13 @@
       var maxY = 0; MODEL.mean.forEach(function (p) { if (p[1] > maxY) maxY = p[1]; });
       var tgt = base.map(function (p) { return [p[0] + 80, p[1] + 80]; }), wings = [];
       var prog = function (stage, fr) { if (typeof opts.onProgress === 'function') { try { opts.onProgress(stage, Math.max(0, Math.min(1, fr))); } catch (e) { /* колбек не має ламати розрахунок */ } } };
+      var candCache = {}; // кандидати першого проходу не змінюються — другий прохід бере їх звідси
       function runPass(robust) {
         var hyps = [], jobs = [];
         prog('search', 0);
         [false, true].forEach(function (flip) {
-          var gi = flip ? flipX(g) : g, CA = candidates(gi), CB = candidatesBH(gi), C = mergeC(CA, CB);
+          var cc0 = candCache[flip] || (candCache[flip] = (function () { var gg = flip ? flipX(g) : g; return { gi: gg, CA: candidates(gg), CB: candidatesBH(gg) }; })());
+          var gi = cc0.gi, CA = cc0.CA, CB = cc0.CB, C = mergeC(CA, CB);
           if (robust) { // другий прохід: додаємо жилки з порогом по світлих ділянках
             var CR = candidates(gi, true), mk = new Uint8Array(gi.w * gi.h);
             for (var ii = 0; ii < mk.length; ii++) mk[ii] = CA.mask[ii] || CR.mask[ii] ? 1 : 0;
@@ -503,11 +513,22 @@
         });
         prog('search', 1);
         hyps.sort(function (u, v) { return u.s - v.s; });
-        var hsel = hyps.slice(0, opts.maxCandidates || 8);
+        var hsel = hyps.slice(0, robust ? Math.min(4, opts.maxCandidates || 8) : (opts.maxCandidates || 8)); // у другому проході вдалою завжди була 1-ша гіпотеза (тест 22.12.2026), тож беремо 4
         prog('landmarks', 0);
+        var stop = false;
         hsel.forEach(function (hy, hi) {
           var flip = hy.flip;
-          {
+          // Рання зупинка: надійне праве крило вже є (його й обираємо) — далі не шукаємо.
+          // Гіпотези на тому ж місці, де вже є надійне крило, пропускаємо (це те саме крило, інше крило лежить деінде).
+          var skip = false;
+          if (opts.earlyStop !== false) {
+            if (wings.some(function (w) { return w.valid && w.mirrored; })) stop = true;
+            var hx = 0, hyy = 0; hy.P.forEach(function (p) { hx += p[0] / 19; hyy += p[1] / 19; });
+            if (flip) hx = g.w - 1 - hx; hx = (hx + 0.5) / fs - 0.5; hyy = (hyy + 0.5) / fs - 0.5;
+            skip = wings.some(function (w) { if (!w.valid) return false; var cx = 0, cy = 0; w.landmarks.forEach(function (p) { cx += p[0] / 19; cy += p[1] / 19; });
+              return Math.hypot(cx - hx, cy - hyy) < 0.5 * w.wingLengthPx; });
+          }
+          if (!stop && !skip) {
             // точки гіпотези в координатах оригіналу (дзеркального, якщо flip)
             var Po = hy.P.map(function (p) { return [(p[0] + 0.5) / fs - 0.5, (p[1] + 0.5) / fs - 0.5]; });
             var n = 19, ma = [0, 0], mb = [0, 0], q; for (q = 0; q < n; q++) { ma[0] += Po[q][0] / n; ma[1] += Po[q][1] / n; mb[0] += tgt[q][0] / n; mb[1] += tgt[q][1] / n; }
@@ -537,7 +558,7 @@
       }
       runPass(false);
       var good = function (w) { return w.valid || (w.nccMean >= UNCERTAIN.nccm && w.ncc2 >= UNCERTAIN.ncc2 && w.shapeDist <= UNCERTAIN.sd); };
-      // Другий прохід (лише якщо перший нічого не дав): поріг жилок по світлих ділянках — для фото живої бджоли на тлі тіла.
+      // Другий прохід (лише якщо перший нічого не дав): поріг жилок по світлих ділянках — для фото бджоли на тлі тіла.
       if (!wings.some(good) && opts.robustPass !== false) { runPass(true); }
       prog('check', 0);
       var ok = wings.filter(function (w) { return w.valid; });
@@ -552,7 +573,8 @@
         info.side = sideOf(w.mirrored);
         info.mirrored = w.mirrored; info.rotationDeg = w.rotationDeg; info.ncc2 = w.ncc2; info.shapeDist = w.shapeDist; info.wingLengthPx = w.wingLengthPx;
         if (w.wingLengthPx < 250) info.warning = 'Крило дрібне на фото (' + Math.round(w.wingLengthPx) + ' пікс.), індекси орієнтовні. Краще сфотографувати ближче.';
-        return done({ landmarks: w.landmarks, reliable: w.reliable && w.wingLengthPx >= 250, info: info });
+        info.raceOk = true;
+        return done({ landmarks: w.landmarks, reliable: w.reliable && w.wingLengthPx >= 250, raceOk: true, info: info });
       }
       // Проміжний рівень: шаблони точок загалом збігаються (у інших комах на 1051 фото nccMean не вище 0,42),
       // але одна-дві точки непевні. Повертаємо точки з позначкою «перевірити», а не відмову.
@@ -564,14 +586,16 @@
         info.mirrored = u.mirrored; info.rotationDeg = u.rotationDeg; info.ncc2 = u.ncc2; info.shapeDist = u.shapeDist; info.wingLengthPx = u.wingLengthPx;
         info.uncertain = true; info.wingsFound = 1;
         info.warning = 'Крило знайдено, але частина точок непевна (нечітке або старе фото). Перевірте точки й за потреби перетягніть.';
-        return done({ landmarks: u.landmarks, reliable: false, info: info });
+        info.raceOk = true; info.raceNote = 'Раса й CI орієнтовні: частина точок непевна.';
+        return done({ landmarks: u.landmarks, reliable: false, raceOk: true, info: info });
       }
       var reject = function () {
         var bestW = wings.slice().sort(function (a, b) { return b.nccMean - a.nccMean; })[0];
         info.reason = !wings.length ? 'На фото не знайдено жилкування крила. Завантажте фото крила медоносної бджоли.' :
           (bestW.nccMean >= 0.45 && bestW.shapeDist <= 12 ? 'Знайдено щось схоже на крило, але воно не проходить перевірку крила медоносної бджоли (можлива інша комаха, заднє крило, розмите чи дрібне фото).' :
           'На фото не знайдено переднього крила медоносної бджоли.');
-        return done({ landmarks: null, reliable: false, info: info });
+        info.raceOk = false;
+        return done({ landmarks: null, reliable: false, raceOk: false, info: info });
       };
       if (opts.nn === false) return reject();
       // Запасний шлях: нейромережа для розмитих малих фото з телефона (якщо файл мережі доступний).
@@ -586,8 +610,13 @@
         info.shapeDist = r.sd; info.wingLengthPx = r.spanPx;
         var Qm = MODEL.mean, aP = Math.atan2(r.pts[16][1] - r.pts[18][1], r.pts[16][0] - r.pts[18][0]), aQ = Math.atan2(Qm[16][1] - Qm[18][1], Qm[16][0] - Qm[18][0]);
         info.rotationDeg = (((aP - aQ) * 180 / Math.PI) % 360 + 540) % 360 - 180;
-        info.warning = 'Крило знайдено на нечіткому фото (нейромережа). Перевірте точки й за потреби перетягніть.';
-        return done({ landmarks: r.pts, reliable: false, info: info });
+        // Расу й CI з цих точок не визначаємо: перевірка 22.12.2026 на 86 прийнятих «фото з телефона» з тестових сімей —
+        // гілка збіглася з визначеною за точними точками лише в 47 % випадків, похибка CI у середньому 34 % (медіана).
+        // Жоден поріг якості (peakMean, sdFix, peak2) не піднімав збіг вище 56 %.
+        info.raceOk = false;
+        info.raceNote = 'Фото надто нечітке, щоб визначити расу й кубітальний індекс. Сфотографуйте крило ближче й різкіше (крило має займати більшу частину кадру).';
+        info.warning = 'Крило знайдено на нечіткому фото, точки приблизні. ' + info.raceNote;
+        return done({ landmarks: r.pts, reliable: false, raceOk: false, info: info });
       }, function () { return reject(); });
     });
   }
@@ -812,7 +841,7 @@
   }
   function analyze(imageData) {
     return detect(imageData).then(function (r) {
-      if (r.landmarks) { r.indices = indices(r.landmarks); r.classification = classify(r.landmarks); }
+      if (r.landmarks && r.raceOk) { r.indices = indices(r.landmarks); r.classification = classify(r.landmarks); }
       return r;
     });
   }

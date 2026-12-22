@@ -291,7 +291,9 @@
     return detectData(x.getImageData(0, 0, c.width, c.height), prog).then(function (r) {
       var info = (r && r.info) || {};
       if (!r || !r.landmarks || r.landmarks.length !== BMWing.N) return { landmarks: null, reliable: false, info: info, reason: info.reason || NOWING };
-      return { landmarks: r.landmarks.map(function (p) { return [+(+p[0]).toFixed(2), +(+p[1]).toFixed(2)]; }), reliable: !!r.reliable, info: info, warning: info.warning || '' };
+      return { landmarks: r.landmarks.map(function (p) { return [+(+p[0]).toFixed(2), +(+p[1]).toFixed(2)]; }), reliable: !!r.reliable, info: info, warning: info.warning || '',
+        // raceOk=false: крило знайдено, але точки надто приблизні (нечітке фото), тож расу й КІ не показуємо, поки точки не виправлено вручну.
+        raceOk: r.raceOk !== false && info.raceOk !== false, raceNote: info.raceNote || '' };
     }).catch(function () { return { landmarks: null, reliable: false, info: {}, reason: NOWING }; });
   }
   /* Лінія й підвид: LDA модуля BMAuto на еталоні Nawrocka et al. 2018 (як в IdentiFly/DeepWings).
@@ -359,12 +361,26 @@
       '<div class="help">' + L('1200 dpi = 47,244; 2400 dpi = 94,488. Дає довжини в мм і SCALE у TPS; індекси від масштабу не залежать.', '1200 dpi = 47.244; 2400 dpi = 94.488. Gives lengths in mm and SCALE in TPS; indices do not depend on scale.') + '</div></div>' +
       '<div class="field"><label>' + L('Код проби', 'Sample code') + '</label><input id="q-sample" value="' + esc(Q.sample || '') + '" placeholder="UA-ZK-0001"><div class="help">' + L('Піде в колонку sample вивантаження.', 'Goes to the sample column of the export.') + '</div></div></div></details>' +
       '<div id="q-out"></div><div id="q-edit"></div>');
+    /* Те саме фото вдруге не скануємо: впізнаємо за вмістом (SHA-256), а не за назвою, бо назви різних крил
+       можуть збігатися. Видалене зі списку фото можна додати знову. */
     function add(files) {
-      Array.prototype.slice.call(files || []).forEach(function (f) {
-        if (!/^image\//.test(f.type) && !/\.(jpe?g|png|tiff?|bmp|webp)$/i.test(f.name)) return;
-        Q.items.push({ id: ++Q.seq, file: f.name, src: URL.createObjectURL(f), st: 'wait' });
+      var list = Array.prototype.slice.call(files || []).filter(function (f) { return /^image\//.test(f.type) || /\.(jpe?g|png|tiff?|bmp|webp)$/i.test(f.name); });
+      if (!list.length) return;
+      var dups = [];
+      Promise.all(list.map(function (f) {
+        return sha256(f).catch(function () { return 'n:' + f.name + ':' + f.size + ':' + f.lastModified; });
+      })).then(function (hs) {
+        var have = {};
+        Q.items.forEach(function (x) { if (x.hash) have[x.hash] = x; });
+        list.forEach(function (f, i) {
+          var old = have[hs[i]];
+          if (old) { dups.push(f.name === old.file ? f.name : f.name + ' = ' + old.file); return; }
+          var it = { id: ++Q.seq, file: f.name, src: URL.createObjectURL(f), st: 'wait', hash: hs[i] };
+          have[hs[i]] = it; Q.items.push(it);
+        });
+        if (dups.length) toast((dups.length === 1 ? 'Це фото вже є в списку, пропущено: ' : 'Вже є в списку, пропущено ' + dups.length + ' фото: ') + dups.slice(0, 3).join('; ') + (dups.length > 3 ? '…' : ''), true);
+        render(); run();
       });
-      render(); run();
     }
     qs('#q-file').addEventListener('change', function () { add(this.files); this.value = ''; });
     qs('#q-dir').addEventListener('change', function () {
@@ -414,7 +430,7 @@
   }
   function calc(it) {
     it.r = it.landmarks ? BMWing.compute(it.landmarks, parseFloat(Q.ppm) || null) : null;
-    it.cls = it.landmarks ? classifyLm([it.landmarks]) : null;
+    it.cls = it.landmarks && !rough(it) ? classifyLm([it.landmarks]) : null;
     it.ind = null;
     if (it.landmarks && autoAvailable() && window.BMAuto.indices) { try { it.ind = window.BMAuto.indices(it.landmarks); } catch (e) { it.ind = null; } }
   }
@@ -469,12 +485,14 @@
       return tick().then(function () { setStage(it, 'search', 0); return autoDetect(img, function (stage, f) { real = true; setStage(it, stage, f); }); })
         .then(function (r) { clearInterval(timer); setStage(it, 'classify', 0); return autoAvailable() && window.BMAuto.ready ? window.BMAuto.ready().then(function () { return r; }, function () { return r; }) : r; });
     }).then(function (r) {
-      if (r && r.landmarks) { it.landmarks = r.landmarks; it.st = r.reliable ? 'ok' : 'check'; it.info = r.info; it.warn = r.warning; } else { it.st = 'need'; it.reason = r && r.reason; }
+      if (r && r.landmarks) { it.landmarks = r.landmarks; it.st = r.reliable ? 'ok' : 'check'; it.info = r.info; it.warn = r.warning; it.noRace = !r.raceOk; it.raceNote = r.raceNote; } else { it.st = 'need'; it.reason = r && r.reason; }
       calc(it); it.pct = 100;
     }).catch(function () { it.st = 'need'; it.bad = true; })
       .then(function () { clearInterval(timer); running = false; render(); run(); });
   }
-  function qDone() { return Q.items.filter(function (x) { return x.r; }); }
+  // Точки з нечіткого фото без ручного виправлення: у результат і середні не входять.
+  function rough(x) { return !!x.noRace && x.st !== 'fixed'; }
+  function qDone() { return Q.items.filter(function (x) { return x.r && !rough(x); }); }
   function qUsed() { return qDone().filter(function (x) { return !x.excl; }); }
   var REJECT = { wrong: 'неправильно визначені точки', damaged: 'пошкоджене крило', photo: 'погане фото', left: 'ліве крило', other: 'інша причина' };
   var dsTxt = function (r) { return r.ds_sign > 0 ? '+' : r.ds_sign < 0 ? '−' : '0'; };
@@ -600,6 +618,9 @@
       if (it.bad || it.st === 'need') return '<tr class="q-fail"><td><canvas class="q-mini" data-t="' + it.id + '"></canvas></td><th>' + esc(it.file) + '</th><td colspan="' + nc + '"><div class="q-failin">' +
         '<span class="bad-t">✗ ' + (it.bad ? 'не вдалося відкрити фото' : esc(reasonTxt(it.reason) || NOWING)) + ' <span class="muted">Не входить у результат.</span></span>' +
         '<button type="button" class="btn sm q-del" data-del="' + it.id + '">✕ Видалити</button></div></td></tr>';
+      if (r && rough(it)) return '<tr class="q-fail"><td><canvas class="q-mini" data-t="' + it.id + '"></canvas></td><th>' + esc(it.file) + '</th><td colspan="' + nc + '"><div class="q-failin">' +
+        '<span class="warn-t">⚠ ' + esc(it.raceNote || 'Фото надто нечітке, щоб визначити расу й кубітальний індекс.') + ' <span class="muted">Не входить у результат, доки точки не виправлено.</span></span>' +
+        '<span class="btns"><button type="button" class="btn sm" data-q="' + it.id + '">Виправити точки</button><button type="button" class="btn sm q-del" data-del="' + it.id + '">✕ Видалити</button></span></div></td></tr>';
       if (!r) return '<tr><td><canvas class="q-mini" data-t="' + it.id + '"></canvas></td><th>' + esc(it.file) + '</th><td colspan="' + (nc - 1) + '"></td><td class="' + (it.st === 'need' || it.bad ? 'bad-t' : 'muted') + '">' +
         (it.bad ? L('не вдалося відкрити фото', 'could not open the photo') : it.st === 'need' ? '✗ ' + esc(reasonTxt(it.reason) || NOWING) :
           it.st === 'run' ? '<div class="q-bar sm"><i id="pb-' + it.id + '" style="width:' + Math.round(it.pct || 0) + '%"></i></div><span class="small" id="ps-' + it.id + '">' + (STAGES[it.stage] ? STAGES[it.stage][0] : '') + '</span>' :
@@ -1347,7 +1368,7 @@
     }).then(function (r) {
       URL.revokeObjectURL(url);
       out.thumb = r[0];
-      if (r[1] && r[1].landmarks) { out.landmarks = r[1].landmarks; out.reliable = r[1].reliable; }
+      if (r[1] && r[1].landmarks) { out.landmarks = r[1].landmarks; out.reliable = r[1].reliable; out.raceOk = r[1].raceOk; }
       LOCAL[out.sha256] = f;
       return out;
     }, function (e) { URL.revokeObjectURL(url); throw e; });
@@ -1387,20 +1408,31 @@
     function upload(files) {
       files = Array.prototype.slice.call(files || []);
       if (!files.length) return;
-      var st = qs('#upst'), i = 0, okN = 0, arch = qs('#f-arch').value.trim();
+      var st = qs('#upst'), i = 0, okN = 0, dupN = 0, roughN = 0, arch = qs('#f-arch').value.trim();
+      var have = {}; d.wings.forEach(function (w) { if (w.sha256) have[w.sha256] = w; });
       localStorage.setItem('bm-arch-' + id, arch);
       function next() {
-        if (i >= files.length) { toast('Додано: ' + okN); sample(id, 'wings'); return; }
+        if (i >= files.length) { toast('Додано: ' + okN + (dupN ? '; вже були в пробі, пропущено: ' + dupN : '') + (roughN ? '; на нечітких фото точки треба поставити вручну: ' + roughN : ''), !!(dupN || roughN) && !okN); sample(id, 'wings'); return; }
         var f = files[i++];
         st.innerHTML = '<div class="small">' + i + ' з ' + files.length + ': ' + esc(f.name) + ', розставляю точки…</div><div class="progress"><i></i></div>';
-        wingFromFile(f, function (p) { var b = qs('.progress i', st); if (b) b.style.width = Math.round(p * 100) + '%'; }).then(function (w) {
+        // Те саме фото (за вмістом) у пробі вдруге не розпізнаємо й не надсилаємо.
+        sha256(f).catch(function () { return ''; }).then(function (h) {
+          if (h && have[h]) { dupN++; return null; }
+          if (h) have[h] = { sha256: h };
+          return wingFromFile(f, function (p) { var b = qs('.progress i', st); if (b) b.style.width = Math.round(p * 100) + '%'; });
+        }).then(function (w) {
+          if (!w) return;
           var fd = new FormData();
           fd.append('thumb', w.thumb, 'thumb.webp');
           ['sha256', 'width', 'height', 'mime'].forEach(function (k) { fd.append(k, w[k]); });
           fd.append('orig_name', f.name); fd.append('side', qs('#f-side').value); fd.append('px_per_mm', qs('#f-ppm').value);
           if (arch) fd.append('archive_path', arch.replace(/[\\/]+$/, '') + (arch.indexOf('\\') >= 0 ? '\\' : '/') + f.name);
-          if (w.landmarks) { fd.append('landmarks', JSON.stringify(w.landmarks)); fd.append('lm_source', w.reliable ? 'auto' : 'check'); }
-          return BMApi.upload('/samples/' + id + '/wings', fd).then(function () { okN++; });
+          if (w.landmarks && w.raceOk !== false) { fd.append('landmarks', JSON.stringify(w.landmarks)); fd.append('lm_source', w.reliable ? 'auto' : 'check'); }
+          else if (w.landmarks) roughN++;
+          return BMApi.upload('/samples/' + id + '/wings', fd).then(function (res) {
+            okN++;
+            if (w.landmarks && w.raceOk === false && res && res.wing && res.wing.id) sessionStorage.setItem('bm-nolm-' + res.wing.id, '1');
+          });
         }).catch(function (e) { toast(f.name + ': ' + e.message, true); }).then(next);
       }
       next();
@@ -1414,7 +1446,7 @@
         var w = todo[k];
         if (st0) st0.innerHTML = '<div class="small">Розпізнаю крила: ' + (k + 1) + ' з ' + todo.length + '…</div>';
         loadImage(BMApi.url('/wings/' + w.id + '/image')).then(autoDetect).then(function (r) {
-          if (!r || !r.landmarks) { sessionStorage.setItem('bm-nolm-' + w.id, '1'); return; }
+          if (!r || !r.landmarks || !r.raceOk) { sessionStorage.setItem('bm-nolm-' + w.id, '1'); return; }
           return BMApi.post('/wings/' + w.id, { landmarks: r.landmarks, lm_source: r.reliable ? 'auto' : 'check' });
         }).catch(function () { sessionStorage.setItem('bm-nolm-' + w.id, '1'); }).then(function () { step(k + 1); });
       })(0);
@@ -1797,14 +1829,18 @@
         qs('#ed').innerHTML = '<div class="empty">Розпізнаю крило…</div>';
         loadImage(src).then(autoDetect).then(function (r) {
           if (!r || !r.landmarks) { qs('#ed').innerHTML = '<div class="empty">' + esc((r && r.reason) || NOWING) + '</div>'; return; }
+          // Нечітке фото: приблизні точки не зберігаємо, а відкриваємо в редакторі, щоб людина їх виправила й зберегла сама.
+          if (!r.raceOk) { toast(r.raceNote || 'Фото нечітке: точки приблизні, виправте їх і збережіть.', true); openEd(r.landmarks); return; }
           return BMApi.post('/wings/' + id, { landmarks: r.landmarks, lm_source: r.reliable ? 'auto' : 'check' }).then(function () { wingPage(id); });
         }).catch(fail);
-      } else
-      editorUi(qs('#ed'), { src: src, file: w.file_name, points: w.landmarks || [], pxPerMm: w.px_per_mm,
+      } else openEd(w.landmarks || []);
+      function openEd(pts) {
+      editorUi(qs('#ed'), { src: src, file: w.file_name, points: pts, pxPerMm: w.px_per_mm,
         wing: w, canEdit: d.can_edit, onCancel: function () { location.hash = '#/sample/' + w.sample_id; }, onSave: function () { BMApi.get('/samples/' + w.sample_id).then(function (s) {
           var next = s.wings.filter(function (x) { return !x.landmarks && !+x.excluded; })[0];
           if (next && window.confirm('Збережено. Перейти до наступного нерозміченого крила (бджола ' + next.bee_no + ')?')) location.hash = '#/wing/' + next.id;
         }); } });
+      }
       var b;
       if ((b = qs('#chk'))) b.addEventListener('click', function () { BMApi.post('/wings/' + id + '/check').then(function () { toast('Перевірено'); wingPage(id); }).catch(fail); });
       if ((b = qs('#excl'))) b.addEventListener('click', function () { BMApi.post('/wings/' + id, { excluded: +w.excluded ? 0 : 1 }).then(function () { wingPage(id); }).catch(fail); });
