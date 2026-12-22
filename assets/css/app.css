@@ -339,3 +339,20 @@ canvas.thumb-pts { max-width: 100%; height: auto; border-radius: 8px; background
 .sc-axis .sc-track span { position: absolute; transform: translateX(-50%); font-size: .72rem; color: var(--muted); }
 .sc-res { font-size: .85rem; }
 @media (max-width: 560px) { .sc-row { grid-template-columns: 1fr 4.6rem; } .sc-track { grid-column: 1 / -1; grid-row: 2; } .sc-res { grid-row: 1; grid-column: 2; text-align: right; } .sc-axis .sc-lab, .sc-axis .sc-res, .sc-you .sc-res { display: none; } }
+/* Перший екран результату: список рас з позначками */
+.q-races h4 { margin: .9rem 0 .4rem; font-size: 1rem; }
+.race-list { list-style: none; margin: 0; padding: 0; }
+.race-list li { display: grid; grid-template-columns: 1fr auto 6.5rem; gap: .6rem; align-items: center; padding: .55rem .2rem; border-bottom: 1px solid var(--line); font-size: .95rem; color: var(--muted); }
+.race-list li.on { color: var(--ink); font-weight: 600; }
+.race-list li.half { color: var(--ink); }
+.race-list .rl-d { letter-spacing: .12em; color: #9ca3af; font-size: .85rem; }
+.race-list li.on .rl-d { color: #15803d; }
+.race-list li.half .rl-d { color: #a16207; }
+.race-list .rl-t { text-align: right; font-size: .85rem; }
+@media (max-width: 600px) {
+  .q-verdict h3 { font-size: 1.15rem; }
+  .race-list li { grid-template-columns: 1fr auto; }
+  .race-list .rl-t { grid-column: 1 / -1; text-align: left; margin-top: -.3rem; }
+  .q-tabs a { padding: .55rem .9rem; }
+  .restbl.compact td:nth-child(5), .restbl.compact th:nth-child(5) { display: none; }
+}

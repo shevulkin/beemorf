@@ -564,46 +564,64 @@
     var rows = [], byRace = {};
     N.sources.filter(function (x) { return x.enabled; }).forEach(function (src) {
       N.races.forEach(function (rc) {
-        var g = (src.ranges || {})[rc.id]; if (!g || (g.ci_min == null && g.ci_max == null)) return;
+        var g = (src.ranges || {})[rc.id]; if (!g) return;
+        var hasCi = g.ci_min != null || g.ci_max != null, hasDs = g.pos_min != null || g.pos_max != null || g.neg_min != null || g.neg_max != null;
+        if (!hasCi && !hasDs) return;
         var v = src.scale === 'goe' ? goe.mean : alp.mean, e = 1e-9;
-        var ciOk = (g.ci_min == null || v >= g.ci_min - e) && (g.ci_max == null || v <= g.ci_max + e);
-        var hasDs = g.pos_min != null || g.pos_max != null || g.neg_min != null || g.neg_max != null;
-        var dsOk = dsOkN(g, pos, neg);
-        var row = { rc: rc, src: src, g: g, scale: src.scale, ciOk: ciOk, hasDs: hasDs, dsOk: dsOk, ok: ciOk && dsOk };
+        var ciOk = !hasCi || ((g.ci_min == null || v >= g.ci_min - e) && (g.ci_max == null || v <= g.ci_max + e));
+        var dsOk = !hasDs || dsOkN(g, pos, neg);
+        var row = { rc: rc, src: src, g: g, scale: src.scale, hasCi: hasCi, hasDs: hasDs, ciOk: ciOk, dsOk: dsOk, ok: ciOk && dsOk };
         rows.push(row);
         (byRace[rc.id] = byRace[rc.id] || { rc: rc, rows: [] }).rows.push(row);
       });
     });
-    var races = Object.keys(byRace).map(function (k) { var o = byRace[k]; o.ok = o.rows.some(function (r) { return r.ok; }); o.ci = o.rows.some(function (r) { return r.ciOk; }); return o; });
+    /* Раса «відповідає», лише якщо не порушено жодної її відомої норми кубітального індексу (усі джерела).
+       Дискоїдальне зміщення у висновок поки не входить: джерела по-різному описують його опорну точку
+       (методика 09, п. 8.3.6), тож його показуємо лише в «Детальніше» з позначкою «попередньо». */
+    var races = Object.keys(byRace).map(function (k) {
+      var o = byRace[k], c = 0, t = 0;
+      o.rows.forEach(function (r) { if (r.hasCi) { t++; if (r.ciOk) c++; } });
+      o.met = c; o.total = t; o.ok = t > 0 && c === t;
+      return o;
+    }).filter(function (o) { return o.total > 0; }).sort(function (a, b) { return (b.met / b.total) - (a.met / a.total) || ((a.rc.group || 'ua') === 'ua' ? -1 : 1) - ((b.rc.group || 'ua') === 'ua' ? -1 : 1) || b.total - a.total; });
     return { n: n, goe: goe, alp: alp, dsa: dsa, pos: pos, neg: neg, rows: rows, races: races,
       hits: races.filter(function (o) { return o.ok; }), check: done.some(function (x) { return x.st === 'check'; }) };
   }
   function listUk(a) { return a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' і ' + a[a.length - 1]; }
+  function dsWord(E) { return E.n === 1 ? (E.pos ? 'вправо' : E.neg ? 'вліво' : 'не зміщена') : 'вправо в ' + fmt(E.pos, 0) + ' % бджіл'; }
+  /* Перший екран: одна відповідь, наскільки їй вірити, що робити далі, і проста схема по расах. Без скорочень. */
   function stdVerdict(done) {
     var E = normEval(done);
     if (!E || !E.rows.length) return '';
-    var hitsUa = E.hits.filter(function (o) { return (o.rc.group || 'ua') === 'ua'; }), hitsIn = E.hits.filter(function (o) { return o.rc.group === 'intl'; });
-    var names = function (a) { return a.map(function (o) { return raceUk(o.rc).toLowerCase(); }); };
+    var nm = function (o) { return raceUk(o.rc).toLowerCase(); }, best = E.races[0];
     var k, badge, title;
-    if (!E.hits.length) { k = 'low'; badge = 'Раса не визначена'; title = 'Не відповідає нормам жодної раси'; }
-    else if (E.hits.length === 1) { k = E.check || E.n < 20 ? 'mid' : 'ok'; badge = E.n < 20 ? 'Орієнтовно' : 'Відповідає нормі'; title = 'Відповідає нормам: ' + names(E.hits)[0]; }
-    else { k = 'mid'; badge = 'Кілька рас'; title = 'Підходить під норми кількох рас'; }
-    var text = 'Кубітальний індекс <b>' + fmt(E.goe.mean, 2) + '</b> (за Алпатовим ' + fmt(E.alp.mean, 1) + ' %), дискоїдальне зміщення <b>' +
-      (E.n === 1 ? (E.pos ? 'додатне' : E.neg ? 'відʼємне' : 'нульове') + ' (' + (E.dsa.mean > 0 ? '+' : '') + fmt(E.dsa.mean, 1) + '°)' : 'додатне в ' + fmt(E.pos, 0) + ' % бджіл') + '</b>.';
-    if (E.hits.length > 1) text += ' У межі норм потрапляють: ' + (hitsUa.length ? 'українські раси - ' + esc(listUk(names(hitsUa))) : '') +
-      (hitsUa.length && hitsIn.length ? '; ' : '') + (hitsIn.length ? 'міжнародні - ' + esc(listUk(names(hitsIn))) : '') + '. Діапазони рас перекриваються, тому за самим крилом їх не розрізнити.';
-    if (!E.hits.length) text += ' Значення не потрапляє в діапазон жодної раси з норм, які ми маємо (з джерелами).';
-    var advice = (E.check ? 'Частина точок непевна: спершу перевірте їх (натисніть на рядок у таблиці). ' : '') +
-      (E.n < 20 ? (E.n === 1 ? 'Це одне крило. ' : 'Пораховано крил: ' + E.n + '. ') + 'Норми задані для середнього по 20–30 бджолах однієї сімʼї, тож висновок лише орієнтовний. ' : '') +
-      'За фото крила не виміряти хоботок, тергіти й опушення, які теж входять у норми рас.';
-    return '<div class="q-verdict ' + k + '"><span class="q-badge">' + badge + '</span><h3>' + esc(title) + '</h3><p>' + text + '</p><p class="small muted">' + advice + '</p></div>';
+    if (E.hits.length === 1) { title = 'Крило відповідає нормам раси: ' + nm(E.hits[0]); k = 'ok'; }
+    else if (E.hits.length > 1) { title = 'Крило відповідає нормам кількох рас: ' + listUk(E.hits.map(nm)); k = 'mid'; }
+    else { title = 'Расу визначити не вдалося'; k = 'low'; }
+    if (E.check || E.n < 20) k = k === 'ok' ? 'mid' : k;
+    badge = E.check ? 'Спершу перевірте точки' : E.n < 20 ? 'Орієнтовно: ' + (E.n === 1 ? 'одне крило' : E.n + ' крил') : E.hits.length ? 'Надійно' : 'Не відповідає нормам';
+    var why = !E.hits.length ? 'Крило повністю не збігається з нормами жодної раси, які ми маємо. Найближче: <b>' + esc(nm(best)) + '</b> (збігається ' + best.met + ' з ' + best.total + ' норм).'
+      : E.hits.length > 1 ? 'Норми цих рас частково перекриваються, тому за самим крилом їх не розрізнити.' : '';
+    var next = E.check ? 'Натисніть на фото в таблиці нижче й перевірте, чи точки стоять на перетинах жилок.' + (E.n < 20 ? ' Потім сфотографуйте ще ' + (20 - E.n) + ' крил бджіл з цього вулика: норми задані для середнього по 20–30 бджолах.' : '')
+      : E.n < 20 ? 'Норми рас задані для середнього по 20–30 бджолах однієї сімʼї. Сфотографуйте ще ' + (20 - E.n) + ' крил бджіл з цього вулика, і висновок стане надійним.'
+      : 'Для повного висновку за нормами потрібні ще довжина хоботка, ширина тергітів і опушення: їх за фото крила не виміряти.';
+    var dots = function (o) { var s = ''; for (var i = 0; i < o.total; i++) s += i < o.met ? '●' : '○'; return s; };
+    var list = E.races.map(function (o) {
+      return '<li class="' + (o.ok ? 'on' : o.met ? 'half' : '') + '"><span class="rl-n">' + esc(raceUk(o.rc)) + '</span><span class="rl-d" aria-hidden="true">' + dots(o) + '</span>' +
+        '<span class="rl-t">' + (o.ok ? '✓ ' + (o.total === 1 ? 'збігається' : 'збігаються всі ' + o.total) : o.met + ' з ' + o.total) + '</span></li>';
+    }).join('');
+    return '<div class="q-verdict ' + k + '"><span class="q-badge">' + esc(badge) + '</span><h3>' + esc(title) + '</h3>' + (why ? '<p>' + why + '</p>' : '') +
+      '<p class="small"><b>Що далі:</b> ' + esc(next) + '</p></div>' +
+      '<div class="q-races"><h4>Скільки норм кожної раси збігається з вашим крилом</h4><ul class="race-list">' + list + '</ul>' +
+      '<p class="small muted">Порівнюємо <b>кубітальний індекс</b>: у скільки разів один відрізок жилки на крилі довший за сусідній (у вас ' + fmt(E.goe.mean, 2) + '). ' +
+      'Для кожної раси норм кілька, бо їх дають різні джерела: ● - норма збігається, ○ - ні. Раса «відповідає», лише коли збігаються всі її норми.</p></div>';
   }
-  /* Схема: для кожної шкали КІ - смуга норми кожної раси й одна вертикальна лінія «ваше крило». */
+  /* «Детальніше»: шкали з нормою кожної раси за кожним джерелом і лінія «ваше крило». */
   function stdScheme(done) {
     var E = normEval(done);
     if (!E || !E.rows.length) return '<p class="muted">Немає ввімкнених норм.</p>';
     var block = function (scale) {
-      var rows = E.rows.filter(function (r) { return r.scale === scale; });
+      var rows = E.rows.filter(function (r) { return r.scale === scale && r.hasCi; });
       if (!rows.length) return '';
       var st = scale === 'goe' ? E.goe : E.alp, v = st.mean, d = scale === 'goe' ? 2 : 0, u = scale === 'goe' ? '' : ' %';
       var lo = Math.min.apply(null, rows.map(function (r) { return r.g.ci_min != null ? r.g.ci_min : r.g.ci_max; }).concat([v - (st.sd || 0)]));
@@ -618,21 +636,38 @@
         '<em class="sc-val" style="left:' + X(v).toFixed(2) + '%">' + fmt(v, d) + u + '</em></span><span class="sc-res"></span></div>';
       var body = rows.map(function (r) {
         var a = r.g.ci_min != null ? X(r.g.ci_min) : 0, b = r.g.ci_max != null ? X(r.g.ci_max) : 100;
-        var res = r.ok ? '<span class="ok-t">✓ так</span>' : r.ciOk ? '<span class="warn-t">КІ так, ДЗ ні</span>' : '<span class="muted">✗ ні</span>';
-        return '<div class="sc-row' + (r.ok ? ' on' : r.ciOk ? ' half' : '') + '"><span class="sc-lab">' + esc(raceUk(r.rc)) + '<small>' + esc(r.src.name) + '</small></span>' +
+        var res = r.ciOk ? '<span class="ok-t">✓ так</span>' : '<span class="muted">✗ ні</span>';
+        return '<div class="sc-row' + (r.ciOk ? ' on' : '') + '"><span class="sc-lab">' + esc(raceUk(r.rc)) + '<small>' + esc(r.src.name) + '</small></span>' +
           '<span class="sc-track"><i class="sc-bar' + (r.g.ci_min == null ? ' open-l' : '') + (r.g.ci_max == null ? ' open-r' : '') + '" style="left:' + a.toFixed(2) + '%;width:' + Math.max(0.8, b - a).toFixed(2) + '%"></i>' + line + '</span>' +
           '<span class="sc-res">' + res + '</span></div>';
       }).join('');
       return '<div class="sc"><h4>' + (scale === 'goe' ? 'Кубітальний індекс a/b (за Гетце)' : 'Кубітальний індекс за Алпатовим, %') + '</h4>' + head + body +
         '<div class="sc-row sc-axis"><span class="sc-lab"></span><span class="sc-track">' + ticks + '</span><span class="sc-res"></span></div></div>';
     };
+    // Дискоїдальне зміщення: частка бджіл зі зміщенням управо, 0–100 %.
+    var dsRows = E.rows.filter(function (r) { return r.hasDs; });
+    var dsBlock = !dsRows.length ? '' : (function () {
+      var X = function (x) { return Math.max(0, Math.min(100, x)); }, line = '<i class="sc-v" style="left:' + X(E.pos).toFixed(2) + '%"></i>';
+      var body = dsRows.map(function (r) {
+        var g = r.g, a = g.pos_min != null ? g.pos_min : 0, b = g.pos_max != null ? g.pos_max : 100;
+        if (g.neg_min != null) b = Math.min(b, 100 - g.neg_min);
+        if (g.neg_max != null) a = Math.max(a, 100 - g.neg_max);
+        return '<div class="sc-row' + (r.dsOk ? ' on' : '') + '"><span class="sc-lab">' + esc(raceUk(r.rc)) + '<small>' + esc(r.src.name) + '</small></span>' +
+          '<span class="sc-track"><i class="sc-bar" style="left:' + X(a).toFixed(2) + '%;width:' + Math.max(0.8, X(b) - X(a)).toFixed(2) + '%"></i>' + line + '</span>' +
+          '<span class="sc-res">' + (r.dsOk ? '<span class="ok-t">✓ так</span>' : '<span class="muted">✗ ні</span>') + '</span></div>';
+      }).join('');
+      var ticks = [0, 25, 50, 75, 100].map(function (t) { return '<span style="left:' + t + '%">' + t + ' %</span>'; }).join('');
+      return '<div class="sc"><h4>Дискоїдальне зміщення: частка бджіл зі зміщенням управо <span class="badge warn">попередньо</span></h4>' +
+        '<p class="small muted">У висновок не входить: джерела по-різному описують, від якої точки його міряти (методика 09, п. 8.3.6), тож знак може не збігатися з тим, як міряли автори норм.</p>' +
+        '<div class="sc-row sc-you"><span class="sc-lab"><b>Ваше крило' + (E.n > 1 ? ' (' + E.n + ')' : '') + '</b></span><span class="sc-track">' + line + '<em class="sc-val" style="left:' + X(E.pos).toFixed(2) + '%">' + fmt(E.pos, 0) + ' %</em></span><span class="sc-res"></span></div>' +
+        body + '<div class="sc-row sc-axis"><span class="sc-lab"></span><span class="sc-track">' + ticks + '</span><span class="sc-res"></span></div></div>';
+    })();
     var src = {}; E.rows.forEach(function (r) { src[r.src.name] = r.src; });
-    return block('goe') + block('alp') +
-      '<p class="small muted">Смуга - діапазон норми раси за джерелом, вертикальна лінія - ваше значення. «✓ так» - у нормі і кубітальний індекс, і дискоїдальне зміщення (ваше: ' +
-      (E.n === 1 ? (E.pos ? 'додатне' : E.neg ? 'відʼємне' : 'нульове') : 'додатне в ' + fmt(E.pos, 0) + ' % бджіл') + '). ' +
-      'Шкали Гетце й Алпатова показано окремо: джерела дають норми в різних шкалах, і прямо перераховувати одну в одну не можна.</p>' +
-      '<details class="small"><summary>Точні норми і джерела</summary><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Раса</th><th>Джерело</th><th>Норма</th><th>Ваше</th></tr></thead><tbody>' +
-      E.rows.map(function (r) { return '<tr><td>' + esc(raceUk(r.rc)) + '</td><td>' + esc(r.src.name) + '</td><td>' + esc(normTxt(r.g, r.scale, true)) + '</td><td>' + (r.ok ? '✓' : r.ciOk ? 'КІ ✓, ДЗ ✗' : '✗') + '</td></tr>'; }).join('') +
+    return '<p class="small">Кожен рядок - норма однієї раси за одним джерелом (смуга), червона лінія - ваше крило. Зелена смуга - ваше значення в межах норми.</p>' +
+      block('goe') + block('alp') + dsBlock +
+      '<p class="small muted">Кубітальний індекс подано у двох шкалах: «a/b» (за Гетце) і у відсотках (за Алпатовим). Джерела дають норми в різних шкалах, а прямо перераховувати одну в одну не можна, тому кожна шкала окремо.</p>' +
+      '<details class="small"><summary>Точні норми і джерела</summary><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Раса</th><th>Джерело</th><th>Норма</th><th>Кубітальний індекс</th><th>Зміщення</th></tr></thead><tbody>' +
+      E.rows.map(function (r) { return '<tr><td>' + esc(raceUk(r.rc)) + '</td><td>' + esc(r.src.name) + '</td><td>' + esc(normTxt(r.g, r.scale, true)) + '</td><td>' + (r.hasCi ? (r.ciOk ? '✓' : '✗') : 'норми немає') + '</td><td>' + (r.hasDs ? (r.dsOk ? '✓' : '✗') : 'норми немає') + '</td></tr>'; }).join('') +
       '</tbody></table></div><ul>' + Object.keys(src).map(function (k) { return '<li><b>' + esc(k) + '</b>: ' + esc(src[k].cite || '') + '</li>'; }).join('') +
       '</ul><p>Buckfast - селекційна гібридна лінія, офіційного морфологічного стандарту для неї немає, тому в нормах її немає.</p></details>';
   }
@@ -768,16 +803,17 @@
   function ukName(n) { var u = SSP_UK[n]; return u ? u.charAt(0).toUpperCase() + u.slice(1) : sspName(n); }
   /* Словесна оцінка: відсоток - це схожість форми крила з еталоном, а не «частка крові». */
   function sure(p) { return p >= 0.9 ? { k: 'ok', t: 'Висока впевненість' } : p >= 0.7 ? { k: 'mid', t: 'Середня впевненість' } : { k: 'low', t: 'Низька впевненість' }; }
-  var TABS = [['std', 'Відповідність нормам'], ['ci', 'Кубітальний індекс'], ['prob', 'Для фахівців: форма крила'], ['cv', 'Діаграма CV'], ['xy', 'Координати']];
+  var TABS = [['std', 'Шкали норм'], ['ci', 'Кубітальний індекс'], ['prob', 'Для фахівців: форма крила'], ['cv', 'Діаграма CV'], ['xy', 'Координати']];
   function summary(done) {
     if (!done.length) return '';
     var c = classifyLm(done.map(function (x) { return x.landmarks; }));
-    var tab = Q.tab && TABS.some(function (t) { return t[0] === Q.tab; }) ? Q.tab : 'std', n = done.length;
+    // Вкладки «Детальніше» згорнуті, доки людина сама не відкриє одну: перший екран - лише висновок і схема по расах.
+    var tab = Q.tab && TABS.some(function (t) { return t[0] === Q.tab; }) ? Q.tab : null, n = done.length;
     var head = stdVerdict(done);
-    var body = tab === 'cv' ? cvPlot(done, c) : tab === 'ci' ? ciHist(done) : tab === 'xy' ? coordTable(done) : tab === 'prob' ? probBars(c, n) + uaHint(done) : stdScheme(done);
+    var body = tab === 'cv' ? cvPlot(done, c) : tab === 'ci' ? ciHist(done) : tab === 'xy' ? coordTable(done) : tab === 'prob' ? probBars(c, n) + uaHint(done) : tab === 'std' ? stdScheme(done) : '';
     return '<div class="card q-sum">' + head +
-      '<nav class="tabs q-tabs">' + TABS.map(function (t) { return '<a role="button" tabindex="0" data-tab="' + t[0] + '"' + (t[0] === tab ? ' class="on"' : '') + '>' + t[1] + '</a>'; }).join('') + '</nav>' +
-      '<div class="q-panel">' + body + '</div></div>';
+      '<p class="small muted" style="margin:.8rem 0 0">Детальніше (для фахівців):</p><nav class="tabs q-tabs">' + TABS.map(function (t) { return '<a role="button" tabindex="0" data-tab="' + t[0] + '"' + (t[0] === tab ? ' class="on"' : '') + '>' + t[1] + '</a>'; }).join('') + '</nav>' +
+      (body ? '<div class="q-panel">' + body + '</div>' : '') + '</div>';
   }
   function verdict(c, done) {
     var n = done.length, t = c.subspecies[0], t2 = c.subspecies[1], s = sure(t.p), check = done.some(function (x) { return x.st === 'check'; });
@@ -948,7 +984,7 @@
       var rows = [hd.join('\t')].concat(used.map(function (x) { var o = xyCols(x); return [x.file, x.w, x.h, o.scale_px_per_mm].concat(x.landmarks.map(function (p, i) { return o['x' + (i + 1)] + '\t' + o['y' + (i + 1)]; })).join('\t'); }));
       navigator.clipboard.writeText(rows.join('\n')).then(function () { toast('Скопійовано: вставте в Excel'); }, function () { toast('Не вдалося скопіювати'); });
     });
-    qsa('[data-tab]', host).forEach(function (t) { t.addEventListener('click', function (e) { e.preventDefault(); Q.tab = t.getAttribute('data-tab'); render(); }); });
+    qsa('[data-tab]', host).forEach(function (t) { t.addEventListener('click', function (e) { e.preventDefault(); var k = t.getAttribute('data-tab'); Q.tab = Q.tab === k ? null : k; render(); }); });
     function b0(id, fn) { var el = qs('#' + id, host); if (el) el.addEventListener('click', fn); }
     function b(id, fn) { var el = qs('#' + id, host); if (el) el.addEventListener('click', fn); }
     b('q-full', function () { Q.full = !Q.full; render(); });
