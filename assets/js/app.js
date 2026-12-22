@@ -1358,18 +1358,22 @@
     if (!it || !it.landmarks) return;
     var host = qs('#q-edit');
     var orig = { landmarks: it.landmarks.slice(), st: it.st };
-    host.innerHTML = '<h2>Виправлення: ' + esc(it.file) + '</h2><div id="q-ed"></div><div class="btns"><button class="btn primary" id="q-ed-done">Готово</button><button class="btn" id="q-ed-cancel">Скасувати</button></div>';
+    host.innerHTML = '<h2>Виправлення: ' + esc(it.file) + '</h2><p class="small muted" id="q-ed-live">Результат перераховується сам, щойно ви пересунете точку.</p><div id="q-ed"></div><div class="btns"><button class="btn primary" id="q-ed-done">Готово</button><button class="btn" id="q-ed-cancel">Скасувати</button></div>';
     editorUi(qs('#q-ed', host), { src: it.src, file: it.file, points: it.landmarks ? it.landmarks.slice() : [], pxPerMm: parseFloat(Q.ppm) || null, asp: it.asp, local: true, fixOnly: true,
       onPoints: function (pts, changed) {
         if (!changed) return;
         if (pts.length === BMWing.N) { it.landmarks = pts.slice(); it.st = 'fixed'; }
         calc(it); render();
+        // Показуємо, що перераховано: точки 5 і 19 на КІ не впливають, тож КІ може лишитись тим самим.
+        var lv = qs('#q-ed-live', host), r = it.r;
+        if (lv && r) lv.innerHTML = '<b class="ok-t">✓ Перераховано автоматично.</b> Кубітальний індекс ' + fmt(r.ci_goetze, 2) + ' (рахується з точок 1, 2 і 4), ' +
+          'дискоїдальне зміщення ' + (r.ds_sign == null ? '–' : dsTxt(r) + fmt(Math.abs(r.ds_angle), 1) + '°') + ' (з точок 3, 5, 7 і 19). Висновок угорі вже оновлено.';
       } });
     qs('#q-ed-cancel', host).addEventListener('click', function () {
       it.landmarks = orig.landmarks; it.st = orig.st; calc(it); render();
       host.innerHTML = ''; if (S.editor) { S.editor.destroy(); S.editor = null; } qs('#q-out').scrollIntoView({ behavior: 'smooth' });
     });
-    qs('#q-ed-done', host).addEventListener('click', function () { host.innerHTML = ''; if (S.editor) { S.editor.destroy(); S.editor = null; } qs('#q-out').scrollIntoView({ behavior: 'smooth' }); });
+    qs('#q-ed-done', host).addEventListener('click', function () { if (it.st === 'fixed') toast('Збережено й перераховано'); host.innerHTML = ''; if (S.editor) { S.editor.destroy(); S.editor = null; } qs('#q-out').scrollIntoView({ behavior: 'smooth' }); });
     host.scrollIntoView({ behavior: 'smooth' });
   }
 
