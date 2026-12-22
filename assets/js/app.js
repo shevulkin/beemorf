@@ -634,7 +634,9 @@
   function verTag(extra) {
     var V = S.versions || {}; if (!V.site) return '';
     var v = [S.algoVer && 'розпізнавання ' + verShort(S.algoVer), V.formulas && 'формули ' + V.formulas, S.normsVer && 'норми ' + S.normsVer].filter(Boolean).join(', ');
-    return '<details class="ver-tag"><summary>v' + esc(V.site) + '</summary>' + (extra ? esc(extra) + '. ' : '') + 'Версії: ' + esc(v) + '. Перша цифра змінюється, коли змінюються результати.</details>';
+    // Версія двигуна розпізнавання видна без натискання (Євген: щоб була на скріншотах); решта - за натисканням.
+    var rec = S.algoVer ? verShort(S.algoVer) : V.recognition;
+    return '<details class="ver-tag"><summary>розпізнавання ' + esc(rec) + ' · сайт ' + esc(V.site) + '</summary>' + (extra ? esc(extra) + '. ' : '') + 'Версії: ' + esc(v) + '. Перша цифра змінюється, коли змінюються результати.</details>';
   }
   function verShort(v) { return String(v || '').split('+')[0]; }
   function qWhen(done) {
@@ -778,7 +780,7 @@
         '<span class="rl-t">' + (o.ok ? '✓ ' + (o.total === 1 ? 'збігається' : 'збігаються всі ' + o.total) : o.met + ' з ' + o.total) + '</span></li>';
     }).join('');
     return '<div class="q-verdict ' + k + '"><span class="q-badge">' + esc(badge) + '</span><h3>' + esc(title) + '</h3>' + (why ? '<p>' + why + '</p>' : '') +
-      '<p class="small"><b>Що далі:</b> ' + esc(next) + '</p></div>' +
+      '<p class="small"><b>Що далі:</b> ' + esc(next) + '</p>' + verTag() + '</div>' +
       '<div class="q-races"><h4>Скільки норм кожної раси збігається з вашим крилом</h4><ul class="race-list">' + list + '</ul>' +
       '<p class="small muted">Порівнюємо <b>кубітальний індекс</b>: у скільки разів один відрізок жилки на крилі довший за сусідній (у вас ' + fmt(E.goe.mean, 2) + '). ' +
       'Для кожної раси норм кілька, бо їх дають різні джерела: ● - норма збігається, ○ - ні. Раса «відповідає», лише коли збігаються всі її норми.</p></div>';
@@ -1785,7 +1787,7 @@
     if (last) parts.push('аналіз: <b>' + esc(fmtWhen(last)) + '</b>');
     var a = Object.keys(algos);
     var ver = (a.length ? 'розпізнавання ' + a.join(', ') : '') + (d.morph && d.morph.norms_ver ? (a.length ? '; ' : '') + 'норми ' + d.morph.norms_ver : '');
-    return '<div class="small muted s-dates">' + parts.join(' · ') + (ver ? ' <details class="ver-tag"><summary>версії</summary>' + esc(ver) + '. Якщо сайт оновить розпізнавання чи норми, буде видно, що змінились бджоли, а не сайт.</details>' : '') + '</div>';
+    return '<div class="small muted s-dates">' + parts.join(' · ') + (ver ? ' <details class="ver-tag"><summary>' + esc(a.length ? 'розпізнавання ' + a.join(', ') : 'версії') + '</summary>' + esc(ver) + '. Якщо сайт оновить розпізнавання чи норми, буде видно, що змінились бджоли, а не сайт.</details>' : '') + '</div>';
   }
 
   function sample(id, tab) {

@@ -425,7 +425,8 @@ canvas.thumb-pts { max-width: 100%; height: auto; border-radius: 8px; background
 @media (max-width: 600px) { .fam-races { columns: 1; } }
 /* Позначка версії: дрібно, складові за натисканням */
 .ver-tag { display: inline; font-size: 11px; color: var(--muted); }
-.ver-tag summary { display: inline; margin-right: .4em; cursor: pointer; list-style: none; opacity: .7; }
+.ver-tag summary { display: inline; margin-right: .4em; cursor: pointer; list-style: none; }
+.q-verdict .ver-tag { display: block; margin-top: .35rem; }
 .ver-tag summary::-webkit-details-marker { display: none; }
 .ver-tag[open] { display: block; margin-top: .2rem; }
 .q-msgl { margin: .3rem 0 0; padding-left: 1.1rem; }
