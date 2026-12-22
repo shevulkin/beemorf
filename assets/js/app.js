@@ -537,7 +537,7 @@
   /* Анонімна статистика вимірів: один рядок на вимір, коли всі фото оброблено. Без фото, назв файлів, точок і IP.
      Ключ виміру випадковий (оновлення того самого виміру не множить рядки), хеш набору фото не дає повторному
      скануванню тих самих фото додати рядок. Вимикається на сторінці; помилки запису на аналіз не впливають. */
-  var STAT_VER = 'v44';
+  var STAT_VER = 'v45';
   function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
   function lsSet(k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} }
   function statOff() { return lsGet('bm-nostats') === '1'; }
@@ -584,7 +584,7 @@
       var E = done.length ? normEval(done) : null, mean = function (k) { return done.length ? stats(done.map(function (x) { return x.r[k]; })).mean : null; };
       var body = { n_photos: real.length, n_ok: done.length, n_check: done.filter(function (x) { return x.st === 'check'; }).length,
         n_fail: real.length - done.length, fails: fails, ci: mean('ci_goetze'), alp: mean('ci_alpatov'),
-        races: E ? E.hits.map(function (o) { return o.rc.id; }) : [], tz: (function () { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { return ''; } })(), device: deviceKind(), ver: STAT_VER };
+        races: E ? E.hits.map(function (o) { return o.rc.id; }) : [], tz: (function () { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { return ''; } })(), device: deviceKind(), ver: ((S.versions && S.versions.site) || STAT_VER) };
       var sig = JSON.stringify(body) + real.map(function (x) { return x.hash; }).sort().join();
       if (sig === Q.statSig) return;
       var hs = real.map(function (x) { return x.hash; }).sort().join('|');
@@ -597,11 +597,13 @@
     } catch (e) {}
   }
   /* Коли зроблено аналіз і якими версіями: для порівняння з наступними вимірами. */
+  function verShort(v) { return String(v || '').split('+')[0]; }
   function qWhen(done) {
     if (!done.length) return '';
     if (!Q.at) Q.at = new Date();
-    var v = [S.algoVer && 'розпізнавання ' + S.algoVer, S.normsVer && 'норми ' + S.normsVer].filter(Boolean).join(', ');
-    return '<p class="q-when small muted">Аналіз: ' + esc(fmtWhen(Q.at)) + (v ? ' · версії: ' + esc(v) : '') + '</p>';
+    var V = S.versions || {};
+    var v = [S.algoVer && 'розпізнавання ' + verShort(S.algoVer), V.formulas && 'формули ' + V.formulas, S.normsVer && 'норми ' + S.normsVer].filter(Boolean).join(', ');
+    return '<p class="q-when small muted">Аналіз: ' + esc(fmtWhen(Q.at)) + (v ? ' · <span title="' + esc((S.algoVer || '') + ' · ' + (V.rule || '')) + '">версії: ' + esc(v) + '</span>' : '') + '</p>';
   }
   function statsBox() {
     var raw = S.rawOn === false ? '' : S.me ? 'Координати 19 точок кожного крила, розмір і назва файлу зберігаються у вашому кабінеті: за методикою сирі дані мають бути завжди, щоб результат можна було перерахувати. Саме фото не надсилається. '
@@ -1717,7 +1719,7 @@
     var s = d.sample, last = null, algos = {};
     (d.wings || []).forEach(function (w) {
       if (w.lm_at && (!last || w.lm_at > last)) last = w.lm_at;
-      if (w.landmarks) algos[w.algo_ver || (w.lm_source ? 'до 22.12.2026' : 'вручну')] = 1;
+      if (w.landmarks) algos[w.algo_ver ? verShort(w.algo_ver) : (w.lm_source ? 'до 22.12.2026' : 'вручну')] = 1;
     });
     var parts = ['Відбір бджіл: <b>' + esc(s.date ? fmtDay(s.date) : fmtDay(String(s.created_at).slice(0, 10)) + ' (дата створення)') + '</b>'];
     if (last) parts.push('аналіз: <b>' + esc(fmtWhen(last)) + '</b>');
@@ -2377,7 +2379,7 @@
         [s.samples_submitted, 'На рецензії'], [s.samples_approved, 'Затверджено'], [s.wings, 'Фото крил'], [s.wings_marked, 'Розмічено'], [fmt(s.storage_mb, 1) + ' МБ', 'Фото на диску']
       ].map(function (k) { return kpi(k[0], k[1]); }).join('') + '</div>' +
         '<h2>Сервер</h2><div class="tbl-wrap"><table class="tbl"><tbody>' + [
-          ['PHP', y.php], ['База', y.db], ['Схема бази', y.schema], ['upload_max_filesize', y.upload_max_filesize], ['post_max_size', y.post_max_size],
+          ['Версія сайту', (S.versions || {}).site], ['Розпізнавання', S.algoVer], ['Формули індексів', (S.versions || {}).formulas], ['Норми рас', S.normsVer], ['PHP', y.php], ['База', y.db], ['Схема бази', y.schema], ['upload_max_filesize', y.upload_max_filesize], ['post_max_size', y.post_max_size],
           ['curl (потрібен для Google)', y.curl ? 'так' : 'НІ'], ['Адреса повернення Google', y.google_redirect_uri]
         ].map(function (r) { return '<tr><th>' + esc(r[0]) + '</th><td style="white-space:normal;overflow-wrap:anywhere">' + esc(r[1]) + '</td></tr>'; }).join('') + '</tbody></table></div>';
     }).catch(fail);
@@ -2735,7 +2737,7 @@
   function loadMe() {
     return BMApi.get('/me').then(function (d) {
       if (d.expired) toast('Сесію закрито через перерву в роботі або закінчення строку входу. Увійдіть ще раз.', true);
-      S.me = d.user; S.google = d.google; S.limits = d.limits || {}; S.notice = d.notice; S.norms = d.ua_norms || null; S.statsOn = d.stats_on !== false; S.rawOn = d.raw_on !== false; S.algoVer = d.algo_ver || ''; S.normsVer = d.norms_ver || '';
+      S.me = d.user; S.google = d.google; S.limits = d.limits || {}; S.notice = d.notice; S.norms = d.ua_norms || null; S.statsOn = d.stats_on !== false; S.rawOn = d.raw_on !== false; S.algoVer = d.algo_ver || ''; S.normsVer = d.norms_ver || ''; S.versions = d.versions || {};
       var n = document.getElementById('notice');
       if (S.notice) {
         if (!n) { n = document.createElement('div'); n.id = 'notice'; n.className = 'notice'; document.body.insertBefore(n, document.querySelector('main')); }

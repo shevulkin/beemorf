@@ -97,7 +97,7 @@ class Api
             'google' => GoogleAuth::configured(),
             'notice' => Settings::get('notice'),
             'stats_on' => Settings::get('stats_enabled') !== '0', 'raw_on' => Settings::get('raw_enabled') !== '0',
-            'algo_ver' => Wing::algoVersion(), 'norms_ver' => Settings::normsVersion(),
+            'algo_ver' => Wing::algoVersion(), 'norms_ver' => Settings::normsVersion(), 'versions' => Wing::versions(),
             'ua_norms' => Settings::uaNorms(),
             'limits' => ['max_upload_mb' => (int)Settings::get('max_upload_mb'),
                          'p_min_bees' => (int)Settings::get('p_min_bees'),

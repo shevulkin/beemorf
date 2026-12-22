@@ -98,7 +98,11 @@ class Settings
     /** Версія норм, з якими пораховано висновок: редакція типових норм + відбиток збережених (адміністратор міг змінити). */
     public static function normsVersion(): string
     {
-        return 'r' . self::NORMS_REV . '-' . substr(md5(json_encode(self::uaNorms())), 0, 6);
+        // Номер версії типових норм; якщо адміністратор змінив норми на сайті, додається відбиток зміненої таблиці.
+        $cur = self::uaNorms(); unset($cur['rev']);
+        $def = self::UA_NORMS_DEFAULT; unset($def['rev']);
+        $same = json_encode($cur['sources'] ?? null) === json_encode($def['sources'] ?? null);
+        return Wing::versions()['norms'] . ($same ? '' : '+змін.' . substr(md5(json_encode($cur)), 0, 6));
     }
 
     public static function uaNorms(): array

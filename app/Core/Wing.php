@@ -19,6 +19,14 @@ class Wing
 
     /** Версія модуля автоматичних точок (шаблон + нейромережа), з якою поставлено точки. Зберігається біля крила,
      *  щоб виміри до й після оновлення розпізнавання можна було чесно порівнювати. */
+    /** Версії модулів (assets/data/versions.json, правило MAJOR.MINOR.PATCH описане в CHANGELOG.md). */
+    public static function versions(): array
+    {
+        static $v = null;
+        if ($v === null) $v = (json_decode((string)@file_get_contents(BEEMORF_ROOT . '/assets/data/versions.json'), true) ?: []) + ['site' => '?', 'recognition' => '?', 'formulas' => '?', 'norms' => '?'];
+        return $v;
+    }
+
     public static function algoVersion(): string
     {
         static $v = null;
@@ -29,7 +37,8 @@ class Wing
             $head = (string)fread($h, 200); fclose($h);
             return preg_match('/"version"\s*:\s*"([^"]{1,20})"/', $head, $m) ? $m[1] : '?';
         };
-        return $v = 't' . $get('wing_model.json') . '/n' . $get('wing_nn.json');
+        // Номер версії + дати моделей (як «збірка»): 1.0.0+t2026-12-21.n2026-12-22
+        return $v = self::versions()['recognition'] . '+t' . $get('wing_model.json') . '.n' . $get('wing_nn.json');
     }
 
     /** @param array $lm [[x,y], ...] 19 пар у пікселях */
