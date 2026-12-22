@@ -105,7 +105,7 @@ class Forms
         foreach ($bees as $b) {
             $w = $byBee[$b] ?? null;
             $wv = $w ? [
-                'wing_file' => $w['file_name'], 'wing_side' => $w['side'],
+                'wing_file' => $w['file_name'], 'orig_file' => $w['orig_name'], 'orig_path' => $w['rel_path'] ?? $w['archive_path'], 'wing_side' => $w['side'],
                 'scale' => $w['px_per_mm'] ? round((float)$w['px_per_mm'], 3) . ' пікс/мм' : null,
                 'ci_a' => $w['ci_a'], 'ci_b' => $w['ci_b'], 'ci_goetze' => $w['ci_goetze'], 'ci_alpatov' => $w['ci_alpatov'],
                 'ds_sign' => $w['ds_sign'] === null ? null : ['-1' => '-', '0' => '0', '1' => '+'][(string)$w['ds_sign']],

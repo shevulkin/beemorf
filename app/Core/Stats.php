@@ -130,7 +130,7 @@ class Stats
 
     /** Обмеження частоти: 120 записів на годину з однієї адреси. IP у базу не пишемо:
      *  лише лічильник у файлі під солоним хешем, який змінюється щодня, файли старші за добу видаляються. */
-    private static function rateLimit(): void
+    public static function rateLimit(): void
     {
         $dir = BEEMORF_ROOT . '/storage/ratelimit';
         if (!is_dir($dir)) @mkdir($dir, 0775, true);

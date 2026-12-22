@@ -69,6 +69,8 @@ class Api
         ['GET',  '/admin/stats/rows',           'adminStatsRows'],
         ['POST', '/admin/stats/clear',          'adminStatsClear'],
         ['POST', '/stats',                      'statsRecord'],
+        ['POST', '/raw',                        'rawRecord'],
+        ['GET',  '/admin/raw\.csv',             'adminRawCsv'],
     ];
 
     public static function dispatch(string $method, string $path): void
@@ -94,7 +96,7 @@ class Api
             'expired' => Auth::$expiredNow,
             'google' => GoogleAuth::configured(),
             'notice' => Settings::get('notice'),
-            'stats_on' => Settings::get('stats_enabled') !== '0',
+            'stats_on' => Settings::get('stats_enabled') !== '0', 'raw_on' => Settings::get('raw_enabled') !== '0',
             'algo_ver' => Wing::algoVersion(), 'norms_ver' => Settings::normsVersion(),
             'ua_norms' => Settings::uaNorms(),
             'limits' => ['max_upload_mb' => (int)Settings::get('max_upload_mb'),
@@ -550,7 +552,9 @@ class Api
         $row = ['sample_id' => $sampleId, 'user_id' => $u['id'], 'bee_no' => $bee, 'side' => $side,
                 'file_name' => $name, 'orig_name' => mb_substr(basename(str_replace('\\', '/', (string)($in['orig_name'] ?? ''))), 0, 190) ?: null,
                 'mime' => $mime, 'width' => $width, 'height' => $height, 'sha256' => $sha,
-                'px_per_mm' => $ppm, 'archive_path' => self::archivePath($in['archive_path'] ?? ''), 'created_at' => now()];
+                'px_per_mm' => $ppm, 'archive_path' => self::archivePath($in['archive_path'] ?? ''),
+                'rel_path' => ($rp = trim(ltrim(str_replace('\\', '/', (string)($in['rel_path'] ?? '')), '/'))) === '' ? null : mb_substr($rp, 0, 500),
+                'created_at' => now()];
 
         $lm = isset($in['landmarks']) && $in['landmarks'] !== '' ? json_decode((string)$in['landmarks'], true) : null;
         if ($lm !== null) {
@@ -567,6 +571,7 @@ class Api
         try {
             $id = DB::insert('wings', $row);
             Morph::invalidate($sampleId);
+            if (!empty($row['landmarks'])) RawLog::wing(['id' => $id] + $row, 'auto');
         } catch (PDOException $e) {
             if ($e->getCode() === '23000') throw new InvalidArgumentException("Бджола № $bee ($side) у цій пробі вже має фото.");
             throw $e;
@@ -704,6 +709,8 @@ class Api
             throw $e;
         }
         $row = DB::row('SELECT * FROM wings WHERE id = ?', [$id]);
+        // Кожна зміна точок іде в журнал сирих даних окремим записом: попередні точки не губляться.
+        if (array_key_exists('landmarks', $in)) RawLog::wing($row, $row['landmarks'] ? ($row['lm_source'] ? 'auto' : 'edit') : 'clear');
         $row['landmarks'] = $row['landmarks'] ? json_decode($row['landmarks'], true) : null;
         unset($row['sha256']);
         Morph::invalidate((int)$w['sample_id']);
@@ -725,6 +732,8 @@ class Api
         $u = Auth::require();
         $w = self::wingRow($id, $u);
         if ((int)$w['user_id'] !== (int)$u['id']) api_error('Видаляти може лише власник.', 403);
+        // Знімок перед видаленням: координати лишаються в журналі сирих даних.
+        RawLog::wing(DB::row('SELECT * FROM wings WHERE id = ?', [$id]), 'delete');
         self::deleteFilesWhere('w.id = ?', [$id], true);
         DB::query('DELETE FROM wings WHERE id = ?', [$id]);
         Morph::invalidate((int)$w['sample_id']);
@@ -851,6 +860,21 @@ class Api
         if (Settings::get('stats_enabled') === '0' || !Schema::ready() || !DB::val("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'stats_runs'")) json_response(['ok' => true]);
         Stats::record(input());
         json_response(['ok' => true]);
+    }
+
+    /** Сирі координати зі сторінки «Крило»: зберігаються завжди, коли сайт це дозволяє (налаштування raw_enabled). */
+    private static function rawRecord(): void
+    {
+        if (Settings::get('raw_enabled') === '0' || !Schema::ready()) json_response(['ok' => true, 'saved' => 0]);
+        Stats::rateLimit();
+        json_response(['ok' => true, 'saved' => RawLog::quick(input())]);
+    }
+
+    private static function adminRawCsv(): void
+    {
+        self::admin();
+        self::audit('raw.export');
+        self::download('beemorf-raw-landmarks-' . date('Y-m-d') . '.csv', 'text/csv', RawLog::csv($_GET['from'] ?? null, $_GET['to'] ?? null));
     }
 
     private static function statsQuery(): array

@@ -381,7 +381,7 @@
         list.forEach(function (f, i) {
           var old = have[hs[i]];
           if (old) { dups.push(f.name === old.file ? f.name : f.name + ' = ' + old.file); return; }
-          var it = { id: ++Q.seq, file: f.name, src: URL.createObjectURL(f), st: 'wait', hash: hs[i] };
+          var it = { id: ++Q.seq, file: f.name, rel: f.webkitRelativePath || f._rel || '', src: URL.createObjectURL(f), st: 'wait', hash: hs[i] };
           have[hs[i]] = it; Q.items.push(it);
         });
         if (dups.length) toast((dups.length === 1 ? 'Це фото вже є в списку, пропущено: ' : 'Вже є в списку, пропущено ' + dups.length + ' фото: ') + dups.slice(0, 3).join('; ') + (dups.length > 3 ? '…' : ''), true);
@@ -402,7 +402,7 @@
     // Перетягнута папка: обходимо її (з підпапками) через FileSystemEntry.
     function walk(entry, out) {
       if (!entry) return Promise.resolve();
-      if (entry.isFile) return new Promise(function (res) { entry.file(function (f) { out.push(f); res(); }, function () { res(); }); });
+      if (entry.isFile) return new Promise(function (res) { entry.file(function (f) { try { f._rel = String(entry.fullPath || '').replace(/^\//, ''); } catch (e) {} out.push(f); res(); }, function () { res(); }); });
       if (!entry.isDirectory) return Promise.resolve();
       var rd = entry.createReader(), all = [];
       return new Promise(function (res) {
@@ -537,7 +537,7 @@
   /* Анонімна статистика вимірів: один рядок на вимір, коли всі фото оброблено. Без фото, назв файлів, точок і IP.
      Ключ виміру випадковий (оновлення того самого виміру не множить рядки), хеш набору фото не дає повторному
      скануванню тих самих фото додати рядок. Вимикається на сторінці; помилки запису на аналіз не впливають. */
-  var STAT_VER = 'v42';
+  var STAT_VER = 'v43';
   function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
   function lsSet(k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} }
   function statOff() { return lsGet('bm-nostats') === '1'; }
@@ -548,9 +548,28 @@
   }
   function statsKick() {
     clearTimeout(Q.statT);
-    if (statOff() || S.statsOn === false || !window.crypto || !crypto.subtle) return;
     if (Q.items.some(function (x) { return x.st === 'run' || x.st === 'wait'; })) return;
-    Q.statT = setTimeout(statsSend, 4000);
+    Q.statT = setTimeout(function () {
+      rawSend();
+      if (!statOff() && S.statsOn !== false && window.crypto && crypto.subtle) statsSend();
+    }, 4000);
+  }
+  /* Сирі дані (методика 09, 12.1.3): 19 точок кожного крила, розміри, масштаб, SHA-256 і назва файлу.
+     Фото не надсилається. Кожен новий набір точок (автоматичний чи виправлений) - окремий запис. */
+  function rawSend() {
+    if (S.rawOn === false) return;
+    try {
+      Q.rawSent = Q.rawSent || {};
+      var items = Q.items.filter(function (x) { return !x.demo && x.landmarks && x.w && x.h && /^[0-9a-f]{64}$/.test(x.hash || ''); }).map(function (x) {
+        return { key: x.hash + JSON.stringify(x.landmarks) + (x.excl || ''), o: { sha256: x.hash, file: x.file, rel: x.rel || '', width: x.w, height: x.h,
+          px_per_mm: parseFloat(Q.ppm) || null, landmarks: x.landmarks, lm_source: x.st === 'ok' ? 'auto' : x.st === 'check' ? 'check' : null, rejected: x.excl || null } };
+      }).filter(function (it) { return !Q.rawSent[it.key]; });
+      if (!items.length) return;
+      var run = Q.run || (Q.run = hex(32));
+      BMApi.post('/raw', { run: run, items: items.map(function (it) { return it.o; }) }).then(function () {
+        items.forEach(function (it) { Q.rawSent[it.key] = 1; });
+      }).catch(function () {});
+    } catch (e) {}
   }
   function statsSend() {
     try {
@@ -585,9 +604,10 @@
     return '<p class="q-when small muted">Аналіз: ' + esc(fmtWhen(Q.at)) + (v ? ' · версії: ' + esc(v) : '') + '</p>';
   }
   function statsBox() {
-    if (S.statsOn === false) return '';
-    return '<div class="q-stat small muted">' + (statOff() ? 'Анонімну статистику вимкнено. <button type="button" class="linkbtn" id="q-nostat">Увімкнути</button>'
-      : 'Збираємо анонімну статистику: дата, країна (за часовим поясом пристрою), кількість фото, результат. Без фото, назв файлів, пошти й IP. <button type="button" class="linkbtn" id="q-nostat">Вимкнути</button>') + '</div>';
+    var raw = S.rawOn === false ? '' : 'Координати 19 точок кожного крила, розмір і назва файлу зберігаються на сервері: за методикою сирі дані мають бути завжди, щоб результат можна було перерахувати. Саме фото не надсилається. ';
+    if (S.statsOn === false) return raw ? '<div class="q-stat small muted">' + raw + '</div>' : '';
+    return '<div class="q-stat small muted">' + raw + (statOff() ? 'Анонімну статистику вимкнено. <button type="button" class="linkbtn" id="q-nostat">Увімкнути</button>'
+      : 'Збираємо анонімну статистику: дата, країна (за часовим поясом пристрою), кількість фото, результат. Без фото, пошти й IP. <button type="button" class="linkbtn" id="q-nostat">Вимкнути</button>') + '</div>';
   }
   function qDone() { return Q.items.filter(function (x) { return x.r && !rough(x); }); }
   function qUsed() { return qDone().filter(function (x) { return !x.excl; }); }
@@ -957,22 +977,7 @@
       '<p class="small muted" style="margin:.8rem 0 0">Детальніше (для фахівців):</p><nav class="tabs q-tabs">' + TABS.map(function (t) { return '<a role="button" tabindex="0" data-tab="' + t[0] + '"' + (t[0] === tab ? ' class="on"' : '') + '>' + t[1] + '</a>'; }).join('') + '</nav>' +
       (body ? '<div class="q-panel">' + body + '</div>' : '') + '</div>';
   }
-  function verdict(c, done) {
-    var n = done.length, t = c.subspecies[0], t2 = c.subspecies[1], s = sure(t.p), check = done.some(function (x) { return x.st === 'check'; });
-    // Два розрахунки (за групою і за підвидом) не збігаються - це теж ознака невпевненості.
-    var clash = c.lineage[0].name !== SSP_LIN[t.name];
-    if (clash || check) s = sure(0);
-    var pct = function (p) { return fmt(p * 100, 0) + ' %'; };
-    var nm = ukName(t.name).toLowerCase();
-    var title = s.k === 'low' ? 'Найближче: ' + nm + ', ' + pct(t.p)
-      : (s.k === 'ok' ? 'Це ' : 'Найімовірніше це ') + (t.name === 'carnica' ? 'карніка' : t.name === 'ligustica' ? 'італійська бджола' : nm + ' бджола');
-    var text = s.k === 'low' ? 'Але цього замало, щоб стверджувати: крило не схоже впевнено на жодну расу.'
-      : 'Форма крила на ' + pct(t.p) + ' збігається з еталоном <i>' + sspName(t.name) + '</i>.';
-    var advice = check ? 'Спершу перевірте точки на фото: натисніть на рядок у таблиці.'
-      : n < 20 ? (n === 1 ? 'Це лише одна бджола.' : 'Пораховано крил: ' + n + '.') + ' Щоб зробити висновок про сімʼю, додайте фото 20–30 крил бджіл з одного вулика.'
-      : 'Результат за середньою формою ' + n + ' крил.';
-    return '<div class="q-verdict ' + s.k + '"><span class="q-badge">' + s.t + '</span><h3>' + esc(title) + '</h3><p>' + text + '</p><p class="small muted">' + advice + '</p></div>';
-  }
+
   function probBars(c, n) {
     n = n || 1;
     if (!c) return '<p class="muted">Класифікація недоступна.</p>';
@@ -1247,7 +1252,7 @@
     var ppm = parseFloat(Q.ppm) || null, smp = Q.sample || '', all = qDone(), used = qUsed();
     var sgn = function (r) { return r.ds_sign > 0 ? '+' : r.ds_sign < 0 ? '-' : '0'; };
     var body = all.map(function (x, i) {
-      return { sample: smp, bee: i + 1, instrument: '', scale: ppm ? ppm + ' пікс/мм' : '', wing_file: x.file, wing_side: 'R',
+      return { sample: smp, bee: i + 1, instrument: '', scale: ppm ? ppm + ' пікс/мм' : '', wing_file: x.file, orig_file: x.file, orig_path: x.rel || '', wing_side: 'R',
         ci_a: x.r.ci_a, ci_b: x.r.ci_b, ci_goetze: x.r.ci_goetze, ci_alpatov: x.r.ci_alpatov, ds_sign: sgn(x.r), ds_angle: x.r.ds_angle,
         excluded: x.excl ? 'yes' : 'no', notes: (x.excl ? 'брак: ' + REJECT[x.excl] + '; ' : '') + 'точки: BeeMorf автоматично' + (x.st === 'fixed' ? ', відредаговано' : x.st === 'check' ? ', перевірити точки' : '') };
     }).map(function (o, i) { return Object.assign(o, xyCols(all[i])); }); // первинні дані: координати 19 точок у тому самому рядку
@@ -1792,6 +1797,7 @@
         field('ppm', 'Масштаб для всіх фото', '', { type: 'number', step: 'any', unit: 'пікс/мм', help: '1200 dpi = 47,244; 2400 dpi = 94,488. Можна задати пізніше.' }) +
         field('arch', 'Тека з оригіналами в архіві', localStorage.getItem('bm-arch-' + id) || '', { help: 'Необовʼязково. Сайт оригінали фото не зберігає: лише точки, мініатюру й хеш. Вкажіть, де вони лежатимуть (мережева тека чи диск), щоб потім знайти файл.' }) +
         '</div><div class="btns" style="justify-content:center"><label class="btn primary">Додати фото крил<input type="file" accept="image/jpeg,image/png,image/webp" multiple id="up" hidden></label>' +
+        '<label class="btn">Папка<input type="file" webkitdirectory multiple id="updir" hidden></label>' +
         '<label class="btn">Зняти камерою<input type="file" accept="image/*" capture="environment" id="cam" hidden></label></div>' +
         '<div class="small muted">Кожне фото = одна бджола, номер присвоюється по порядку. Точки ставляться на цьому пристрої; на сервер іде лише мініатюра, точки і хеш файлу.</div><div id="upst"></div></div>' : '') +
       (d.wings.length ? '<div class="wings" style="margin-top:1rem">' + d.wings.map(function (w) {
@@ -1821,7 +1827,7 @@
           var fd = new FormData();
           fd.append('thumb', w.thumb, 'thumb.webp');
           ['sha256', 'width', 'height', 'mime'].forEach(function (k) { fd.append(k, w[k]); });
-          fd.append('orig_name', f.name); fd.append('side', qs('#f-side').value); fd.append('px_per_mm', qs('#f-ppm').value);
+          fd.append('orig_name', f.name); fd.append('rel_path', f.webkitRelativePath || ''); fd.append('side', qs('#f-side').value); fd.append('px_per_mm', qs('#f-ppm').value);
           if (arch) fd.append('archive_path', arch.replace(/[\\/]+$/, '') + (arch.indexOf('\\') >= 0 ? '\\' : '/') + f.name);
           if (w.landmarks && w.raceOk !== false) { fd.append('landmarks', JSON.stringify(w.landmarks)); fd.append('lm_source', w.reliable ? 'auto' : 'check'); }
           else if (w.landmarks) roughN++;
@@ -1849,6 +1855,7 @@
     }
     if (edit) {
       qs('#up').addEventListener('change', function () { upload(this.files); });
+      var ud = qs('#updir'); if (ud) ud.addEventListener('change', function () { upload(Array.prototype.filter.call(this.files, function (f) { return /\.(jpe?g|png|webp|tiff?)$/i.test(f.name); })); this.value = ''; });
       qs('#cam').addEventListener('change', function () { upload(this.files); });
     }
   }
@@ -2320,7 +2327,8 @@
         '<label>Країна<select name="country">' + opt('', 'усі', SF.country) + (d.countries || []).filter(function (x) { return x.country; }).map(function (x) { return opt(x.country, countryName(x.country), SF.country); }).join('') + '</select></label>' +
         '<label>Пристрій<select name="device">' + opt('', 'усі', SF.device) + Object.keys(DEV_UK).map(function (k) { return opt(k, DEV_UK[k], SF.device); }).join('') + '</select></label>' +
         '<label>Хто<select name="who">' + opt('', 'усі', SF.who) + opt('guest', 'гості', SF.who) + opt('user', 'зареєстровані', SF.who) + '</select></label>' +
-        '<button class="btn sm primary">Показати</button><button type="button" class="btn sm" id="sx">Excel (XLSX)</button></form>' +
+        '<button class="btn sm primary">Показати</button><button type="button" class="btn sm" id="sx">Excel (XLSX)</button>' +
+        '<a class="btn sm" href="' + esc(BMApi.url('/admin/raw.csv') + '?from=' + encodeURIComponent(SF.from || '') + '&to=' + encodeURIComponent(SF.to || '')) + '" title="Усі збережені набори точок крил (сторінка «Крило» й кабінет), з назвою файлу й версією розпізнавання">Сирі координати (CSV)</a></form>' +
         '<div class="grid">' + [[t.runs || 0, 'Вимірів'], [t.photos || 0, 'Фото'], [pct(+t.ok, +t.photos), 'Фото увійшли в результат'], [pct(+t.fail, +t.photos), 'Фото не розпізнано'],
           [t.ci != null ? fmt(+t.ci, 2) : '–', 'Середній кубітальний індекс']].map(function (k) { return kpi(k[0], k[1]); }).join('') + '</div>' +
         '<div class="an-grid">' +
@@ -2726,7 +2734,7 @@
   function loadMe() {
     return BMApi.get('/me').then(function (d) {
       if (d.expired) toast('Сесію закрито через перерву в роботі або закінчення строку входу. Увійдіть ще раз.', true);
-      S.me = d.user; S.google = d.google; S.limits = d.limits || {}; S.notice = d.notice; S.norms = d.ua_norms || null; S.statsOn = d.stats_on !== false; S.algoVer = d.algo_ver || ''; S.normsVer = d.norms_ver || '';
+      S.me = d.user; S.google = d.google; S.limits = d.limits || {}; S.notice = d.notice; S.norms = d.ua_norms || null; S.statsOn = d.stats_on !== false; S.rawOn = d.raw_on !== false; S.algoVer = d.algo_ver || ''; S.normsVer = d.norms_ver || '';
       var n = document.getElementById('notice');
       if (S.notice) {
         if (!n) { n = document.createElement('div'); n.id = 'notice'; n.className = 'notice'; document.body.insertBefore(n, document.querySelector('main')); }

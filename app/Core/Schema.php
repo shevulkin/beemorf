@@ -10,7 +10,7 @@ declare(strict_types=1);
  */
 class Schema
 {
-    public const VERSION = 7;
+    public const VERSION = 8;
 
     public static function createAll(): void
     {
@@ -213,6 +213,16 @@ class Schema
         self::addColumn('colonies', 'queen_name', "VARCHAR(120) NULL AFTER queen_beebreed");
         self::addColumn('colonies', 'queen_since', "DATE NULL AFTER queen_name");
         Family::createTable();
+        // v8: журнал сирих даних крил (методика 09, 12.1.3): точки ніколи не губляться; відносний шлях фото в доданій папці.
+        RawLog::createTable();
+        self::addColumn('wings', 'rel_path', "VARCHAR(500) NULL AFTER orig_name");
+        // Наявні крила з точками: перший запис журналу, щоб історія починалась з поточного стану.
+        if (!DB::val("SELECT 1 FROM lm_log WHERE src = 'cabinet' LIMIT 1")) {
+            DB::query("INSERT INTO lm_log (at, src, action, wing_id, sample_id, user_id, sha256, file_name, rel_path, width, height, px_per_mm, landmarks, lm_source, algo_ver, rejected)
+                       SELECT COALESCE(lm_at, UTC_TIMESTAMP()), 'cabinet', IF(lm_source IS NULL, 'edit', 'auto'), id, sample_id, user_id, sha256, COALESCE(orig_name, file_name), rel_path,
+                              width, height, px_per_mm, landmarks, lm_source, algo_ver, IF(excluded = 1, 'excluded', NULL)
+                       FROM wings WHERE landmarks IS NOT NULL");
+        }
         DB::query("REPLACE INTO meta (k, v) VALUES ('schema_version', ?)", [(string)self::VERSION]);
     }
 

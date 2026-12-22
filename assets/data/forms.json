@@ -518,6 +518,26 @@
      "basic": false
     },
     {
+     "key": "orig_file",
+     "label": "Оригінальна назва файлу фото",
+     "unit": "текст",
+     "example": "",
+     "note": "Заповнюється автоматично: за цим можна знайти оригінал у своєму архіві.",
+     "type": "text",
+     "store": "computed",
+     "basic": false
+    },
+    {
+     "key": "orig_path",
+     "label": "Шлях до фото в доданій папці",
+     "unit": "текст",
+     "example": "",
+     "note": "Заповнюється автоматично: за цим можна знайти оригінал у своєму архіві.",
+     "type": "text",
+     "store": "computed",
+     "basic": false
+    },
+    {
      "key": "wing_side",
      "label": "Крило",
      "unit": "R / L",
