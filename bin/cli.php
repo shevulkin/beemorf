@@ -9,6 +9,8 @@ declare(strict_types=1);
  *   php bin/cli.php grant <пошта> <роль>    роль: amateur | pro | expert | admin
  *                                           (якщо людини ще немає, вона додається і отримає роль при першому вході через Google)
  *   php bin/cli.php login-link <пошта>      одноразове посилання входу на 15 хв
+ *   php bin/cli.php recompute               перерахувати індекси всіх крил і середні проб із сирих точок
+ *                                           (після зміни формул чи норм; сирі дані не змінюються)
  *                                           (поки Google не налаштовано, або для аварійного доступу)
  */
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
@@ -54,6 +56,24 @@ try {
             if ($id) DB::update('users', ['role' => $role, 'ui_mode' => $role === 'amateur' ? 'simple' : 'full'], 'id = ?', [$id]);
             else $id = DB::insert('users', ['email' => $email, 'role' => $role, 'ui_mode' => $role === 'amateur' ? 'simple' : 'full', 'created_at' => now()]);
             echo "$email → $role (id $id)\n";
+            break;
+
+        case 'recompute':
+            // Сирі дані (точки, розміри, масштаб) - джерело правди. Усе похідне в wings і summary_cache - лише кеш.
+            $n = 0; $last = 0;
+            do {
+                $rows = DB::all('SELECT id, landmarks, px_per_mm FROM wings WHERE id > ? AND landmarks IS NOT NULL ORDER BY id LIMIT 1000', [$last]);
+                foreach ($rows as $w) {
+                    $last = (int)$w['id'];
+                    $lm = json_decode((string)$w['landmarks'], true);
+                    if (!Wing::valid($lm)) continue;
+                    DB::update('wings', Wing::compute($lm, $w['px_per_mm'] !== null ? (float)$w['px_per_mm'] : null), 'id = ?', [$w['id']]);
+                    $n++;
+                }
+            } while ($rows);
+            DB::query('UPDATE samples SET summary_cache = NULL');
+            DB::query('DELETE FROM stats_daily WHERE day < CURDATE()');
+            echo "Перераховано крил: $n. Середні проб і підсумки статистики порахуються заново при відкритті.\n";
             break;
 
         case 'login-link':
