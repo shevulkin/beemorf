@@ -8,7 +8,7 @@
  *
  * Змінили список SHELL чи логіку - піднімайте VERSION.
  */
-const VERSION = 'beemorf-v75';
+const VERSION = 'beemorf-v76';
 const SHELL = ['./', 'manifest.webmanifest', 'assets/css/app.css', 'assets/js/wing.js', 'assets/js/api.js', 'assets/js/editor.js',
   'assets/js/xlsx.js', 'assets/js/app.js', 'assets/data/forms.json', 'assets/icons/icon-192.png', 'assets/brand/logo-inline.svg', 'assets/brand/logo-inline-dark.svg', 'assets/brand/logo.svg', 'assets/brand/logo-dark.svg', 'assets/fonts/Montserrat-cyr.woff2', 'assets/fonts/Montserrat-lat.woff2',
   'assets/demo/AT-0001-031-003678-R.png', 'assets/demo/landmarks.webp', 'assets/demo/good_wing.webp'];

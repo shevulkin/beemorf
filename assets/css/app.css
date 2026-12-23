@@ -108,7 +108,7 @@ footer.foot { text-align: center; color: var(--muted); font-size: .8rem; padding
 .btn.sm { min-height: 34px; padding: .3rem .85rem; font-size: .88rem; }
 .btn[disabled] { opacity: .4; pointer-events: none; }
 .btns { display: flex; flex-wrap: wrap; gap: .5rem; margin: .8rem 0; }
-.btn-google { background: #fff; border: 1px solid #dadce0; color: #3c4043; font-weight: 500; min-height: 50px; }
+.btn-google { min-height: 50px; }
 .btn-google svg { width: 20px; height: 20px; }
 
 /* форми */
@@ -574,3 +574,10 @@ main h2::after { content: ""; display: block; width: 2.4rem; height: 2px; border
 .hero h2::after { margin-left: auto; margin-right: auto; }
 .tbl th { letter-spacing: .02em; }
 .btn.primary { font-weight: 600; }
+
+/* кнопка «Увійти через Google»: біла, тонка чорна рамка, чорний текст, кольорова емблема; однакова в обох темах */
+.btn.g-btn, .btn.btn-google { background: #fff; color: #1a1a1a; border: 1px solid #1a1a1a; font-weight: 600; filter: none; }
+.btn.g-btn:hover, .btn.btn-google:hover { background: #f4f2ee; filter: none; box-shadow: 0 0 0 1px #1a1a1a inset; }
+.btn.g-btn:focus-visible, .btn.btn-google:focus-visible { outline: 3px solid #e08b00; outline-offset: 2px; }
+.btn.g-btn .g-ic { background: none; padding: 0; }
+.btn.g-btn .g-ic svg { width: 20px; height: 20px; }
