@@ -4,15 +4,28 @@ declare(strict_types=1);
 /**
  * Облікові записи й ролі (концепція, розд. 3). Вхід лише через Google, паролів немає.
  *   гість    - без входу: розрахунок свого фото в браузері, нічого не зберігається;
- *   amateur  - аматор: пасіки, сім'ї, проби, крила; простий інтерфейс;
- *   pro      - професіонал: повний протокол (класичні ознаки, проби P), подання в базу;
- *   expert   - експерт: бачить подані проби всіх, перевіряє точки, затверджує;
- *   admin    - адміністратор: усе, плюс меню «Адміністрування».
+ *   amateur   - Користувач / User: пасіки, сім'ї, проби, крила; простий інтерфейс;
+ *   pro       - Селекціонер / Breeder: повний протокол (класичні ознаки, проби P), подання в базу;
+ *   scientist - Науковець / Researcher: як селекціонер для своїх даних, плюс виконує призначені йому замовлення висновку
+ *               (міряє, готує висновок); не підтверджує і не бачить чужих проб поза замовленнями;
+ *   expert    - Керівник / Supervisor: бачить подані проби всіх, перевіряє точки, підтверджує або повертає з поясненням,
+ *               приймає проби до еталонної бази (код 'expert' лишився з перших версій);
+ *   admin     - Адміністратор / Administrator: усе, плюс меню «Адміністрування».
  */
 class Auth
 {
-    public const ROLES = ['amateur', 'pro', 'expert', 'admin'];
-    public const ROLE_NAMES = ['amateur' => 'Аматор', 'pro' => 'Професіонал', 'expert' => 'Експерт', 'admin' => 'Адміністратор'];
+    public const ROLES = ['amateur', 'pro', 'scientist', 'expert', 'admin'];
+    // Видимі назви ролей: лише тут (сайт бере їх з /me і /admin/users). Внутрішні коди не змінюються.
+    public const ROLE_NAMES = ['amateur' => 'Користувач', 'pro' => 'Селекціонер', 'scientist' => 'Науковець', 'expert' => 'Керівник', 'admin' => 'Адміністратор'];
+    public const ROLE_NAMES_EN = ['amateur' => 'User', 'pro' => 'Breeder', 'scientist' => 'Researcher', 'expert' => 'Supervisor', 'admin' => 'Administrator'];
+    /** Хто працює з чужими даними (строки сесії коротші, доступ під час закритого тесту завжди). */
+    public const STAFF = ['scientist', 'expert', 'admin'];
+    /** Повний протокол для своїх даних: проби P, подання в базу. */
+    public const FULL = ['pro', 'scientist', 'expert', 'admin'];
+    public static function roleName(string $role, string $lang = 'uk'): string
+    {
+        return ($lang === 'en' ? self::ROLE_NAMES_EN : self::ROLE_NAMES)[$role] ?? $role;
+    }
     private static ?array $user = null;
     private static bool $loaded = false;
     /** Сесію щойно закрито за строком: фронтенд покаже пояснення замість мовчазного виходу */
@@ -21,7 +34,7 @@ class Auth
     /*
      * Строк сесії, як у Медоїжці. Дві межі про різне: перерва (idle) закриває забутий
      * відкритий кабінет, загальний строк (absolute) обмежує вкрадену куку, навіть якщо
-     * нею користуються постійно. Експерт і адмін бачать чужі дані й змінюють налаштування,
+     * нею користуються постійно. Науковець, керівник і адмін бачать чужі дані й змінюють налаштування,
      * тому їм строки коротші. Роль береться з бази на кожному запиті, тож зниження ролі
      * чи блокування діють одразу, а не після перезаходу.
      */
@@ -36,7 +49,7 @@ class Auth
         $started = (int)($_SESSION['auth_started'] ?? 0);
         $seen = (int)($_SESSION['auth_seen'] ?? 0);
         if ($started === 0) { $_SESSION['auth_started'] = $_SESSION['auth_seen'] = $now; return false; }
-        $staff = in_array($u['role'], ['expert', 'admin'], true);
+        $staff = in_array($u['role'], self::STAFF, true);
         if ($now - $seen > ($staff ? self::STAFF_IDLE : self::IDLE)) return true;
         if ($now - $started > ($staff ? self::STAFF_ABSOLUTE : self::ABSOLUTE)) return true;
         $_SESSION['auth_seen'] = $now;
@@ -76,12 +89,12 @@ class Auth
     /** Під час закритого тесту гість може перевірити одне крило (налаштування guest_single). */
     public static function guestSingle(): bool { return self::closed() && Settings::get('guest_single') === '1'; }
 
-    /** Чи можна користуватися інструментами. Експерт і адмін мають доступ завжди. */
+    /** Чи можна користуватися інструментами. Науковець, керівник і адмін мають доступ завжди. */
     public static function hasAccess(): bool
     {
         if (!self::closed()) return true;
         $u = self::user();
-        return $u !== null && ($u['access'] === 'approved' || in_array($u['role'], ['expert', 'admin'], true));
+        return $u !== null && ($u['access'] === 'approved' || in_array($u['role'], self::STAFF, true));
     }
 
     public static function requireAccess(): void
@@ -92,7 +105,9 @@ class Auth
             : ($u['access'] === 'rejected' ? 'Запит на доступ відхилено.' : 'Сайт у закритому тестуванні. Доступ відкриється, щойно адміністратор схвалить ваш запит.'), 403);
     }
 
+    /** Керівник (код expert) або адмін: рецензії, підтвердження, еталонна база. */
     public static function isExpert(): bool { return self::is('expert', 'admin'); }
+    public static function isFull(): bool { return self::is(...self::FULL); }
     public static function isAdmin(): bool { return self::is('admin'); }
 
     public static function startSession(int $userId): void

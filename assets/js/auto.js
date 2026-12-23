@@ -16,7 +16,7 @@
   var MODEL = null, loading = null;
   // Версія модуля (MAJOR.MINOR.PATCH). MAJOR — змінилися точки чи визначення раси (старі й нові виміри не порівнювати без перерахунку);
   // MINOR — додано можливість без зміни попередніх результатів; PATCH — дрібне виправлення. Історія — CHANGELOG.md.
-  var VERSION = '3.0.0';
+  var VERSION = '4.0.0';
   function versions() { return { auto: VERSION, model: MODEL && MODEL.semver || null, nn: NN && NN.semver || null, ref: REF && REF.semver || null }; }
   var CANW = 900, FIXWEAK = !(global.BMAuto && global.BMAuto.noFixWeak);
 
@@ -502,6 +502,106 @@
     return { pts: L, move: maxMove, vein: ratio };
   }
 
+  function refineNet(g, P, N) {
+    var J = N.J, K = J.points.map(function (p) { return p - 1; }), i, k;
+    for (i = 0; i < 19; i++) if (!P[i]) return null;
+    var cx = 0, cy = 0; P.forEach(function (p) { cx += p[0] / 19; cy += p[1] / 19; });
+    var sxx = 0, sxy = 0, syy = 0; P.forEach(function (p) { var dx = p[0] - cx, dy = p[1] - cy; sxx += dx * dx; sxy += dx * dy; syy += dy * dy; });
+    var cs = Math.sqrt(sxx + syy), th = 0.5 * Math.atan2(2 * sxy, sxx - syy), ax = [Math.cos(th), Math.sin(th)];
+    if (ax[0] * (P[15][0] - P[0][0]) + ax[1] * (P[15][1] - P[0][1]) < 0) ax = [-ax[0], -ax[1]];
+    var ey = [-ax[1], ax[0]], v1 = [P[0][0] - cx, P[0][1] - cy];
+    if (ax[0] * v1[1] - ax[1] * v1[0] < 0) ey = [-ey[0], -ey[1]]; // дзеркальне крило: дивимось на ділянку дзеркально, як у навчанні
+    var st = J.SP * cs, PS = J.PS, sig = Math.max(J.blurMin, cs * J.blurK), rb = Math.round(4 * sig);
+    // фон (сильне розмиття) мінус зображення — лише на ділянці навколо трьох точок
+    var reach = (PS + 1) * st * 1.5 + J.iters * J.clip * st * 1.5 + rb + 2, x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    K.forEach(function (k) { x0 = Math.min(x0, P[k][0]); y0 = Math.min(y0, P[k][1]); x1 = Math.max(x1, P[k][0]); y1 = Math.max(y1, P[k][1]); });
+    x0 = Math.max(0, Math.floor(x0 - reach)); y0 = Math.max(0, Math.floor(y0 - reach)); x1 = Math.min(g.w - 1, Math.ceil(x1 + reach)); y1 = Math.min(g.h - 1, Math.ceil(y1 + reach));
+    if (x1 - x0 < 8 || y1 - y0 < 8) return null;
+    var cw = x1 - x0 + 1, ch = y1 - y0 + 1, crop = new Img(cw, ch);
+    for (var yy = 0; yy < ch; yy++) for (var xx = 0; xx < cw; xx++) crop.d[yy * cw + xx] = g.d[(yy + y0) * g.w + xx + x0];
+    // межі ділянки, що не є межами фото, дають інше розмиття лише в смузі rb, а точки звідти не беремо
+    var bg = blur(crop, sig, Math.min(rb, Math.floor(Math.min(cw, ch) / 2) - 1)), f = new Img(cw, ch);
+    for (i = 0; i < f.d.length; i++) f.d[i] = bg.d[i] - crop.d[i];
+    var L = P.map(function (p) { return p.slice(); }), q = new Float32Array(33 * 33), qq = new Float32Array(32 * 32);
+    for (var it = 0; it < J.iters; it++) {
+      var moves = K.map(function (k, ki) {
+        var bx = L[k][0] - x0 - PS * (ax[0] + ey[0]) * st, by = L[k][1] - y0 - PS * (ax[1] + ey[1]) * st, m = 0, s2 = 0, a, b;
+        for (b = 0; b < 33; b++) for (a = 0; a < 33; a++) { var v = bilin(f, bx + (a * ax[0] + b * ey[0]) * st, by + (a * ax[1] + b * ey[1]) * st); q[b * 33 + a] = v; m += v; }
+        m /= 1089; for (i = 0; i < 1089; i++) s2 += (q[i] - m) * (q[i] - m);
+        var sd = Math.sqrt(s2 / 1089) + 1e-6;
+        for (b = 0; b < 32; b++) for (a = 0; a < 32; a++) qq[b * 32 + a] = (q[b * 33 + a] - m) / sd;
+        return N.J.ch ? p3Forward(N, qq) : ciForward(N, qq, N.J.row0 != null ? k - N.J.row0 : k);
+      });
+      K.forEach(function (k, ki) { var d0 = Math.max(-J.clip, Math.min(J.clip, moves[ki][0])), d1 = Math.max(-J.clip, Math.min(J.clip, moves[ki][1]));
+        L[k] = [L[k][0] + (d0 * ax[0] + d1 * ey[0]) * st, L[k][1] + (d0 * ax[1] + d1 * ey[1]) * st]; });
+    }
+    // Точку, яку зсунуло понад maxMove (1 % розміру крила) або через край кадру, лишаємо старою: це вже не уточнення.
+    var maxMove = 0, kept = [];
+    K.forEach(function (k) { var m = Math.hypot(L[k][0] - P[k][0], L[k][1] - P[k][1]) / cs; if (m > J.maxMove || !(L[k][0] >= 0 && L[k][1] >= 0 && L[k][0] <= g.w - 1 && L[k][1] <= g.h - 1) !== !(P[k][0] >= 0 && P[k][1] >= 0 && P[k][0] <= g.w - 1 && P[k][1] <= g.h - 1)) { L[k] = P[k].slice(); kept.push(k + 1); } else maxMove = Math.max(maxMove, m); });
+    return { pts: L, move: maxMove, kept: kept };
+  }
+
+
+  /* ---------- точка 3 (4.0.0) ---------- */
+  // На віддзеркалених фото (іспанські «-f» скани) шаблон точки 3 інколи стає на сусідню ділянку тієї ж жилки (збій 2–3 % розміру крила;
+  // на 100 навчальних «-f» крилах 9 збоїв, на 100 звичайних 1). Тому прогнозуємо точку 3 за іншими 18 точками (лінійна регресія після
+  // вирівнювання, 6 000 навчальних крил). Якщо шаблон далі від прогнозу, ніж T (0,8 % розміру крила; так буває в ~16 % крил),
+  // ставимо точку в прогноз і уточнюємо малою мережею (4 кроки) по самому фото.
+  var P3N = null;
+  function f16to32(h) { // ваги мережі точки 3 зберігаємо у 16 бітах: файл моделі менший удвічі, точність ваг достатня
+    var o = new Float32Array(h.length);
+    for (var i = 0; i < h.length; i++) { var v = h[i], s = v & 0x8000 ? -1 : 1, e = (v >> 10) & 31, m = v & 1023;
+      o[i] = e === 0 ? s * m * Math.pow(2, -24) : e === 31 ? (m ? NaN : s * Infinity) : s * (1 + m / 1024) * Math.pow(2, e - 15); }
+    return o;
+  }
+  function p3Forward(N, q) { // та сама будова, що й ciForward, але розміри шарів беруться з моделі (мала мережа точки 3)
+    var W = N.W, c = N.J.ch, x = ciConv3(q, 1, 32, 32, W['f.0.weight'], W['f.0.bias'], c[0]);
+    x = ciPool2(ciConv3(x, c[0], 32, 32, W['f.2.weight'], W['f.2.bias'], c[1]), c[1], 32, 32);
+    x = ciPool2(ciConv3(x, c[1], 16, 16, W['f.5.weight'], W['f.5.bias'], c[2]), c[2], 16, 16);
+    x = ciPool2(ciConv3(x, c[2], 8, 8, W['f.8.weight'], W['f.8.bias'], c[3]), c[3], 8, 8);
+    var nh = N.J.hid, nf = c[3] * 16, h = new Float32Array(nh), w1 = W['h.1.weight'], b1 = W['h.1.bias'], w2 = W['h.3.weight'], b2 = W['h.3.bias'], i, j;
+    for (i = 0; i < nh; i++) { var s = b1[i]; for (j = 0; j < nf; j++) s += w1[i * nf + j] * x[j]; h[i] = s > 0 ? s : 0; }
+    var out = [0, 0]; for (var t = 0; t < 2; t++) { var s2 = b2[t]; for (j = 0; j < nh; j++) s2 += w2[t * nh + j] * h[j]; out[t] = s2; }
+    return out;
+  }
+  function pt3Net() {
+    if (P3N || !MODEL || !MODEL.pt3Fix) return P3N;
+    var J = MODEL.pt3Fix.net, W = {};
+    Object.keys(J.w).forEach(function (k) {
+      var b = J.w[k], bin = typeof atob === 'function' ? atob(b) : Buffer.from(b, 'base64').toString('binary'), u = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+      W[k] = J.f16 ? f16to32(new Uint16Array(u.buffer)) : new Float32Array(u.buffer);
+    });
+    P3N = { J: J, W: W }; return P3N;
+  }
+  function p3Sim(A, B) { // подібність A→B (зсув, поворот, масштаб), без віддзеркалення
+    var n = A.length, ma = [0, 0], mb = [0, 0], i;
+    for (i = 0; i < n; i++) { ma[0] += A[i][0] / n; ma[1] += A[i][1] / n; mb[0] += B[i][0] / n; mb[1] += B[i][1] / n; }
+    var nn = 0, a = 0, b = 0;
+    for (i = 0; i < n; i++) { var ax = A[i][0] - ma[0], ay = A[i][1] - ma[1], bx = B[i][0] - mb[0], by = B[i][1] - mb[1]; nn += ax * ax + ay * ay; a += ax * bx + ay * by; b += ax * by - ay * bx; }
+    a /= nn; b /= nn;
+    return function (p) { var x = p[0] - ma[0], y = p[1] - ma[1]; return [a * x - b * y + mb[0], b * x + a * y + mb[1]]; };
+  }
+  function predictPt3(P) {
+    var F = MODEL.pt3Fix, X = [], i;
+    for (i = 0; i < 19; i++) if (i !== 2) X.push(P[i]);
+    var f = p3Sim(X, F.ref), Y = X.map(f), fi = p3Sim(Y, X), q = [F.b0[0], F.b0[1]];
+    for (i = 0; i < 18; i++) for (var t = 0; t < 2; t++) { q[0] += Y[i][t] * F.W[2 * i + t][0]; q[1] += Y[i][t] * F.W[2 * i + t][1]; }
+    return fi(q);
+  }
+  function fixPt3(g, P) {
+    var N = pt3Net(); if (!N) return null;
+    for (var i = 0; i < 19; i++) if (!P[i]) return null;
+    var cx = 0, cy = 0; P.forEach(function (p) { cx += p[0] / 19; cy += p[1] / 19; });
+    var cs = 0; P.forEach(function (p) { cs += (p[0] - cx) * (p[0] - cx) + (p[1] - cy) * (p[1] - cy); }); cs = Math.sqrt(cs);
+    var pr = predictPt3(P), dis = Math.hypot(pr[0] - P[2][0], pr[1] - P[2][1]) / cs;
+    if (!(dis > MODEL.pt3Fix.T)) return { changed: false, dis: dis };
+    if (!(pr[0] >= 0 && pr[1] >= 0 && pr[0] <= g.w - 1 && pr[1] <= g.h - 1)) return { changed: false, dis: dis };
+    var S = P.map(function (p) { return p.slice(); }); S[2] = pr;
+    var rr = refineNet(g, S, N); if (!rr || rr.kept.length) return { changed: false, dis: dis };
+    return { changed: true, dis: dis, pts: rr.pts, from: P[2].slice() };
+  }
+
   /* ---------- пошук крил на довільному фото ---------- */
   function diskOffsets(k) { var r = (k - 1) / 2, o = []; for (var dy = -r; dy <= r; dy++) for (var dx = -r; dx <= r; dx++) if ((dx * dx) / ((r + 0.5) * (r + 0.5)) + (dy * dy) / ((r + 0.5) * (r + 0.5)) <= 1) o.push([dx, dy]); return o; }
   function grayMorph(im, offs, isMax) {
@@ -843,6 +943,11 @@
             info.ciRefined = { version: MODEL.ciRefine.version, maxMovePct: +(rr.move * 100).toFixed(3), vein: +rr.vein.toFixed(3) };
           } else info.ciRefined = null;
         }
+        if (res.landmarks && info.code === 'ok' && !info.aspectFix && info.method !== 'нейромережа' && opts.pt3Fix !== false && MODEL.pt3Fix) {
+          var p3 = fixPt3(g0, res.landmarks);
+          if (p3 && p3.changed) { res.landmarks = res.landmarks.slice(); res.landmarks[2] = p3.pts[2]; res.landmarksMeasure = res.landmarks; }
+          info.pt3Fix = p3 ? { version: MODEL.pt3Fix.version, changed: !!p3.changed, disPct: +(p3.dis * 100).toFixed(2) } : null;
+        }
         if (res.landmarks && !res.landmarksMeasure) res.landmarksMeasure = res.landmarks;
         if (res.landmarks) {
           var out = []; res.landmarks.forEach(function (p, i) { if (p && !(p[0] >= 0 && p[1] >= 0 && p[0] <= g0.w - 1 && p[1] <= g0.h - 1)) out.push(i); });
@@ -1053,7 +1158,7 @@
     return { pts: pts, peaks: pk };
   }
   // Подібність (поворот, масштаб, зсув; дзеркало дозволене) A→B за найменшими квадратами, 2D
-  function simFit2(A, B) {
+  function p3Sim2(A, B) {
     var n = A.length, ma = [0, 0], mb = [0, 0], i;
     for (i = 0; i < n; i++) { ma[0] += A[i][0] / n; ma[1] += A[i][1] / n; mb[0] += B[i][0] / n; mb[1] += B[i][1] / n; }
     var sxx = 0, sxy = 0, syx = 0, syy = 0, aa = 0;
@@ -1081,7 +1186,7 @@
     for (it = 0; it < 5; it++) {
       var shp = mu, bvec = new Array(K).fill(0), I = []; for (i = 0; i < 19; i++) if (inl[i]) I.push(i);
       for (var rep = 0; rep < 3; rep++) {
-        var toM = simFit2(I.map(function (q) { return pts[q]; }), I.map(function (q) { return shp[q]; })), X = toM(pts);
+        var toM = p3Sim2(I.map(function (q) { return pts[q]; }), I.map(function (q) { return shp[q]; })), X = toM(pts);
         var AtA = [], Atb = new Array(K).fill(0);
         for (k = 0; k < K; k++) { AtA.push(new Array(K).fill(0)); AtA[k][k] = 1e-4 / sm.var[k]; }
         I.forEach(function (q) { for (var d = 0; d < 2; d++) { var y = X[q][d] - mu[q][d];
@@ -1089,7 +1194,7 @@
         bvec = solveLin(AtA, Atb).map(function (v, a) { var lim = 3 * Math.sqrt(sm.var[a]); return Math.max(-lim, Math.min(lim, v)); });
         shp = mu.map(function (m, q) { var x = m[0], y = m[1]; for (var a = 0; a < K; a++) { x += sm.P[a][2 * q] * bvec[a]; y += sm.P[a][2 * q + 1] * bvec[a]; } return [x, y]; });
       }
-      rec = simFit2(I.map(function (q) { return shp[q]; }), I.map(function (q) { return pts[q]; }))(shp);
+      rec = p3Sim2(I.map(function (q) { return shp[q]; }), I.map(function (q) { return pts[q]; }))(shp);
       r = pts.map(function (p, q) { return Math.hypot(p[0] - rec[q][0], p[1] - rec[q][1]) / span; });
       var ord = r.map(function (v, q) { return q; }).sort(function (a, b) { return r[b] - r[a]; }), nw = pts.map(function () { return true; }), same = true;
       for (k = 0; k < 4; k++) if (r[ord[k]] > 0.04) nw[ord[k]] = false;
@@ -1121,7 +1226,7 @@
     for (i = 0; i < 19; i++) { mu.push([sm.mu[2 * i], sm.mu[2 * i + 1]]); if (vis[i]) I.push(i); }
     var shp = mu;
     for (var rep = 0; rep < 4; rep++) {
-      var X = simFit2(I.map(function (q) { return pts[q]; }), I.map(function (q) { return shp[q]; }))(pts);
+      var X = p3Sim2(I.map(function (q) { return pts[q]; }), I.map(function (q) { return shp[q]; }))(pts);
       var AtA = [], Atb = new Array(K).fill(0);
       for (k = 0; k < K; k++) { AtA.push(new Array(K).fill(0)); AtA[k][k] = 1e-4 / sm.var[k]; }
       I.forEach(function (q) { for (var d = 0; d < 2; d++) { var y = X[q][d] - mu[q][d];
@@ -1129,7 +1234,7 @@
       var bv = solveLin(AtA, Atb).map(function (v, a) { var lim = 3 * Math.sqrt(sm.var[a]); return Math.max(-lim, Math.min(lim, v)); });
       shp = mu.map(function (m, q) { var x = m[0], y = m[1]; for (var a = 0; a < K; a++) { x += sm.P[a][2 * q] * bv[a]; y += sm.P[a][2 * q + 1] * bv[a]; } return [x, y]; });
     }
-    var rec = simFit2(I.map(function (q) { return shp[q]; }), I.map(function (q) { return pts[q]; }))(shp);
+    var rec = p3Sim2(I.map(function (q) { return shp[q]; }), I.map(function (q) { return pts[q]; }))(shp);
     return pts.map(function (p, q) { return vis[q] ? p.slice() : rec[q]; });
   }
 

@@ -4,8 +4,8 @@
  * і в /beemorf/ локально, і в корені beemorf.medoizhka.com.
  *
  * Два режими інтерфейсу (налаштовується в профілі):
- *   простий - для аматора: фото → точки → результат із поясненням; лише основні поля;
- *   повний  - для професіонала: усі поля методики, вимірювання тіла, ДНК, висновок, подання в базу.
+ *   простий - для користувача: фото → точки → результат із поясненням; лише основні поля;
+ *   повний  - для селекціонера: усі поля методики, вимірювання тіла, ДНК, висновок, подання в базу.
  */
 (function () {
   'use strict';
@@ -68,11 +68,11 @@
   function confirmDlg(text) { return Promise.resolve(window.confirm(text)); }
   var full = function () { return S.me && S.me.ui_mode === 'full'; };
   var role = function () { return S.me ? S.me.role : null; };
-  var isPro = function () { return ['pro', 'expert', 'admin'].indexOf(role()) >= 0; };
+  var isPro = function () { return ['pro', 'scientist', 'expert', 'admin'].indexOf(role()) >= 0; };
   var isExpert = function () { return ['expert', 'admin'].indexOf(role()) >= 0; };
   var isAdmin = function () { return role() === 'admin'; };
   var STATUS = { draft: ['чернетка', ''], submitted: ['на рецензії', 'warn'], approved: ['затверджено', 'ok'], rejected: ['повернуто', 'bad'] };
-  var WSTATUS = { 'new': ['не розпізнано', ''], marked: ['розпізнано', 'ok'], checked: ['перевірено експертом', 'ok'] };
+  var WSTATUS = { 'new': ['не розпізнано', ''], marked: ['розпізнано', 'ok'], checked: ['перевірено керівником', 'ok'] };
   function badge(map, k) { var v = map[k] || [k, '']; return '<span class="badge ' + v[1] + '">' + esc(v[0]) + '</span>'; }
 
   // ───────────────────────────────────────────── маршрути ───
@@ -2117,7 +2117,7 @@
   function kpi(v, label) { return '<div class="kpi"><b>' + v + '</b><span>' + esc(label) + '</span></div>'; }
 
   /*
-   * Орієнтовне пояснення для аматора. Значення з методичних рекомендацій (розд. 2.3, 8.2):
+   * Орієнтовне пояснення для користувача. Значення з методичних рекомендацій (розд. 2.3, 8.2):
    * темна лісова КІ(Г) ≤ 1,9 і ДЗ ≤ 0 (Thunman); карніка КІ(Г) > 2,5 (DIB 2021);
    * українська степова й карпатська близько 2,2–2,6 (монографія 2021). Норми наказу
    * № 234/2015 і монографії розходяться (ПИТАННЯ 6), тому це не висновок.
@@ -2413,11 +2413,18 @@
     if (last) parts.push('аналіз: <b>' + esc(fmtWhen(last)) + '</b>');
     var a = Object.keys(algos);
     /* Розпізнавання 3.0 уточнює точки 1, 2, 4 за фото, тож кубітальний індекс старих автоматичних точок (2.x) не перерахувати
-       без знімка, а фото на сервері немає. Кажемо людині, скільки таких крил і що зробити. */
-    var curM = parseInt(S.algoVer || '0', 10), old = (d.wings || []).filter(function (w) {
-      return w.landmarks && (w.lm_source === 'auto' || w.lm_source === 'check') && (!w.algo_ver || parseInt(w.algo_ver, 10) < curM); });
-    var oldTxt = old.length && curM >= 3 ? '<p class="small bad-t">⚠ ' + old.length + ' ' + plural(old.length, 'крило', 'крила', 'крил') + ' розпізнано попередньою версією: ' +
-      'кубітальний індекс у них може відрізнятися на кілька відсотків, зазвичай трохи завищений. Щоб перерахувати точніше, завантажте ці фото ще раз (фото на сервері не зберігаються).</p>' : '';
+       без знімка, а фото на сервері немає. 4.0 уточнює точку 3 (віддзеркалені скани): КІ той самий, але від точки 3 залежить раса.
+       Кажемо людині, скільки таких крил і що зробити. */
+    var curM = parseInt(S.algoVer || '0', 10), autoW = (d.wings || []).filter(function (w) {
+      return w.landmarks && (w.lm_source === 'auto' || w.lm_source === 'check'); });
+    var mj = function (w) { return w.algo_ver ? parseInt(w.algo_ver, 10) : 0; };
+    var old2 = curM >= 3 ? autoW.filter(function (w) { return mj(w) < 3; }) : [];
+    var old3 = curM >= 4 ? autoW.filter(function (w) { return mj(w) === 3; }) : [];
+    var cnt = function (n) { return n + ' ' + plural(n, 'крило', 'крила', 'крил'); };
+    var oldTxt = (old2.length ? '<p class="small bad-t">⚠ ' + cnt(old2.length) + ' розпізнано версією, старішою за 3.0: ' +
+      'кубітальний індекс у них може відрізнятися на кілька відсотків, зазвичай трохи завищений. Щоб перерахувати точніше, завантажте ці фото ще раз (фото на сервері не зберігаються).</p>' : '') +
+      (old3.length ? '<p class="small muted">ℹ ' + cnt(old3.length) + ' розпізнано версією 3: кубітальний індекс у них той самий, що дала б нова версія. ' +
+      'Нова версія точніше ставить точку 3 на частині сканів, тож визначення раси може трохи відрізнятися. Щоб уточнити, завантажте ці фото ще раз.</p>' : '');
     var ver = (a.length ? 'розпізнавання ' + a.join(', ') : '') + (d.morph && d.morph.norms_ver ? (a.length ? '; ' : '') + 'норми ' + d.morph.norms_ver : '');
     return '<div class="small muted s-dates">' + parts.join(' · ') + (ver ? ' <details class="ver-tag"><summary>' + esc(a.length ? 'розпізнавання ' + a.join(', ') : 'версії') + '</summary>' + esc(ver) + '. Якщо сайт оновить розпізнавання чи норми, буде видно, що змінились бджоли, а не сайт.</details>' : '') + '</div>' + oldTxt;
   }
@@ -2574,7 +2581,7 @@
       '<div id="cls"></div>' + morphVerdict(d.morph, s, id) + morphStats(d.morph) +
       (s.purpose === 'O' ? '<p class="small muted">Ознайомче дослідження: «Орієнтовна оцінка, не є підставою для племінного обліку» (методика 4.4).</p>' : '') +
       (isPro() && edit && (s.status === 'draft' || s.status === 'rejected')
-        ? '<div class="card"><h3>Подати пробу в базу BeeMorf</h3><p class="small">Після рецензії експерта проба увійде до еталонної бази. Затверджену пробу змінити не можна.</p>' +
+        ? '<div class="card"><h3>Подати пробу в базу BeeMorf</h3><ol class="small steps-mini"><li>Ви подаєте пробу.</li><li>Керівник переглядає фото крил і точки на них.</li><li>Проба або входить до еталонної бази BeeMorf, або повертається вам із поясненням, що виправити.</li></ol><p class="small muted">Прийняту пробу змінити вже не можна.</p>' +
           '<button class="btn primary" id="submit">Подати на рецензію</button></div>' : '') +
       (isExpert() && s.status === 'submitted'
         ? '<div class="card"><h3>Рецензія</h3><div class="btns"><button class="btn primary" id="approve">Затвердити</button><button class="btn danger" id="reject">Повернути на доопрацювання</button></div></div>' : '');
@@ -2972,7 +2979,7 @@
   }
 
   function review() {
-    if (!isExpert()) { set('<p>Лише для експертів.</p>'); return; }
+    if (!isExpert()) { set('<p>Лише для керівника й адміністратора.</p>'); return; }
     BMApi.get('/review').then(function (d) {
       set('<h1>Проби на рецензії</h1>' + (d.items.length ? '<ul class="list">' + d.items.map(function (s) {
         return '<li><a href="#/sample/' + s.id + '/result"><div class="grow"><div class="title">' + esc(s.code) + ' <span class="badge">' + s.purpose + '</span></div>' +
@@ -3040,7 +3047,7 @@
       var days = d.days || [], mxd = Math.max.apply(null, days.map(function (x) { return +x.runs; }).concat([1]));
       var sizeOrder = ['1', '2–4', '5–9', '10–19', '20–29', '30+'], sz = {}; (d.sizes || []).forEach(function (x) { sz[x.b] = +x.runs; });
       var rr = d.race_regions || {};
-      host.innerHTML = '<div class="an-note">Це анонімна статистика сторінки «Крило», неперевірені дані сайту. Раси ніхто не підтверджував, тож для науки ці дані не придатні: наукова база окрема, перевірена експертом.</div>' +
+      host.innerHTML = '<div class="an-note">Це анонімна статистика сторінки «Крило», неперевірені дані сайту. Раси ніхто не підтверджував, тож для науки ці дані не придатні: наукова база окрема, перевірена керівником.</div>' +
         '<form class="an-filt" id="sf"><label>Від<input type="date" name="from" value="' + esc(SF.from) + '"></label><label>До<input type="date" name="to" value="' + esc(SF.to) + '"></label>' +
         '<label>Країна<select name="country">' + opt('', 'усі', SF.country) + (d.countries || []).filter(function (x) { return x.country; }).map(function (x) { return opt(x.country, countryName(x.country), SF.country); }).join('') + '</select></label>' +
         '<label>Пристрій<select name="device">' + opt('', 'усі', SF.device) + Object.keys(DEV_UK).map(function (k) { return opt(k, DEV_UK[k], SF.device); }).join('') + '</select></label>' +

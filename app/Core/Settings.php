@@ -22,7 +22,7 @@ class Settings
         'notify_email'         => ['type' => 'text',   'group' => 'Доступ', 'label' => 'Пошта для листів про запити на доступ',
                                    'help' => 'Порожньо: перша пошта адміністратора з config.local.php. Лист може потрапити в спам; запити завжди видно в «Адмін → Огляд».'],
         'default_role'         => ['type' => 'select', 'group' => 'Доступ', 'label' => 'Роль нового користувача',
-                                   'options' => ['amateur' => 'Аматор', 'pro' => 'Професіонал'], 'default' => 'amateur'],
+                                   'options' => ['amateur' => Auth::ROLE_NAMES['amateur'], 'pro' => Auth::ROLE_NAMES['pro']], 'default' => 'amateur'],
         'notice'               => ['type' => 'textarea', 'group' => 'Сайт', 'label' => 'Оголошення вгорі сторінки',
                                    'help' => 'Наприклад, про технічні роботи. Порожнє - не показується.'],
         'seo_noindex'          => ['type' => 'bool', 'group' => 'Пошуковики', 'label' => 'Закрити сайт від пошуковиків (поки тестуємо)', 'default' => '0'],

@@ -51,7 +51,7 @@ try {
         case 'grant':
             $email = mb_strtolower(trim($argv[2] ?? ''));
             $role = $argv[3] ?? 'admin';
-            if (!filter_var($email, FILTER_VALIDATE_EMAIL) || !in_array($role, Auth::ROLES, true)) exit("Використання: grant <пошта> <amateur|pro|expert|admin>\n");
+            if (!filter_var($email, FILTER_VALIDATE_EMAIL) || !in_array($role, Auth::ROLES, true)) exit("Використання: grant <пошта> <amateur|pro|scientist|expert|admin>\n");
             $id = DB::val('SELECT id FROM users WHERE email = ?', [$email]);
             if ($id) DB::update('users', ['role' => $role, 'ui_mode' => $role === 'amateur' ? 'simple' : 'full'], 'id = ?', [$id]);
             else $id = DB::insert('users', ['email' => $email, 'role' => $role, 'ui_mode' => $role === 'amateur' ? 'simple' : 'full', 'created_at' => now()]);

@@ -5,7 +5,7 @@ declare(strict_types=1);
  * JSON API. Маршрути описано в одному масиві, щоб їх було видно цілком
  * (і щоб з нього колись згенерувати опис OpenAPI для публічного API).
  *
- * Права: власник бачить і змінює своє; експерт і адмін бачать подані в базу
+ * Права: власник бачить і змінює своє; керівник і адмін бачать подані в базу
  * проби всіх і можуть перевіряти крила; змінювати чужі точки не може ніхто.
  */
 class Api
@@ -96,7 +96,7 @@ class Api
     private static function me(): void
     {
         $u = Auth::user();
-        if ($u) $u['role_name'] = Auth::ROLE_NAMES[$u['role']];
+        if ($u) { $u['role_name'] = Auth::roleName($u['role']); $u['role_name_en'] = Auth::roleName($u['role'], 'en'); }
         json_response(['ok' => true, 'user' => $u, 'csrf' => Security::token(),
             'expired' => Auth::$expiredNow,
             'closed' => Auth::closed(), 'access' => Auth::hasAccess(), 'guest_single' => Auth::guestSingle(),
@@ -296,8 +296,8 @@ class Api
         $u = Auth::require();
         $in = input();
         $purpose = ($in['purpose'] ?? 'O') === 'P' ? 'P' : 'O';
-        if ($purpose === 'P' && !Auth::is('pro', 'expert', 'admin')) {
-            throw new InvalidArgumentException('Племінне дослідження (P) доступне професіоналам. Оберіть ознайомче (O).');
+        if ($purpose === 'P' && !Auth::isFull()) {
+            throw new InvalidArgumentException('Племінне дослідження (P) доступне селекціонерам. Оберіть ознайомче (O).');
         }
         $date = str_in($in, 'date', 10);
         if ($date !== null && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) throw new InvalidArgumentException('Дата у форматі РРРР-ММ-ДД.');
@@ -380,12 +380,12 @@ class Api
         json_response(['ok' => true]);
     }
 
-    /** Подати пробу в базу: лише професіонал, лише коли всі крила розмічені. */
+    /** Подати пробу в базу: лише селекціонер, лише коли всі крила розмічені. */
     private static function sampleSubmit(int $id): void
     {
         $u = Auth::require();
         $s = self::own('samples', $id, $u);
-        if (!Auth::is('pro', 'expert', 'admin')) throw new InvalidArgumentException('Подавати проби в базу можуть професіонали.');
+        if (!Auth::isFull()) throw new InvalidArgumentException('Подавати проби в базу можуть селекціонери.');
         $n = (int)DB::val('SELECT COUNT(*) FROM wings WHERE sample_id = ?', [$id]);
         $unmarked = (int)DB::val('SELECT COUNT(*) FROM wings WHERE sample_id = ? AND landmarks IS NULL AND excluded = 0', [$id]);
         if ($n === 0) throw new InvalidArgumentException('У пробі немає жодного крила.');
@@ -398,7 +398,7 @@ class Api
     private static function sampleReview(int $id): void
     {
         $u = Auth::require();
-        if (!Auth::isExpert()) api_error('Лише для експертів.', 403);
+        if (!Auth::isExpert()) api_error('Лише для керівника й адміністратора.', 403);
         $s = DB::row('SELECT * FROM samples WHERE id = ?', [$id]) ?? api_error('Пробу не знайдено.', 404);
         if ($s['status'] !== 'submitted') throw new InvalidArgumentException('Проба не очікує рецензії.');
         $decision = (input()['decision'] ?? '') === 'approve' ? 'approved' : 'rejected';
@@ -410,7 +410,7 @@ class Api
     private static function reviewQueue(): void
     {
         Auth::require();
-        if (!Auth::isExpert()) api_error('Лише для експертів.', 403);
+        if (!Auth::isExpert()) api_error('Лише для керівника й адміністратора.', 403);
         json_response(['ok' => true, 'items' => DB::all(
             "SELECT s.id, s.code, s.purpose, s.date, s.status, u.email, u.name,
                     (SELECT COUNT(*) FROM wings w WHERE w.sample_id = s.id) AS n_wings
@@ -726,7 +726,7 @@ class Api
                 // Пропорції кадру: нове значення від розпізнавання, інакше те, що вже було у крила.
                 $data['aspect_fix'] = array_key_exists('aspect_fix', $in) ? Wing::aspect($in['aspect_fix']) : ($w['aspect_fix'] ?? null);
                 $data += Wing::compute($lm, $ppm, $data['aspect_fix']);
-                // Будь-яка зміна точок скасовує перевірку експерта.
+                // Будь-яка зміна точок скасовує перевірку керівника.
                 $data['status'] = 'marked';
                 $data['checked_by'] = null;
                 $data['checked_at'] = null;
@@ -752,7 +752,7 @@ class Api
     private static function wingCheck(int $id): void
     {
         $u = Auth::require();
-        if (!Auth::isExpert()) api_error('Перевіряти крила можуть експерти.', 403);
+        if (!Auth::isExpert()) api_error('Перевіряти крила може керівник.', 403);
         $w = self::wingRow($id, $u);
         if (!$w['landmarks']) throw new InvalidArgumentException('Крило ще не розмічене.');
         DB::update('wings', ['status' => 'checked', 'checked_by' => $u['id'], 'checked_at' => now()], 'id = ?', [$id]);
@@ -1003,7 +1003,7 @@ class Api
             'closed' => Auth::closed()]);
     }
 
-    /** Додати людину заздалегідь за поштою (наприклад, експерта): роль діє з першого входу через Google. */
+    /** Додати людину заздалегідь за поштою (наприклад, керівника чи науковця): роль діє з першого входу через Google. */
     private static function adminUserAdd(): void
     {
         self::admin();
@@ -1062,7 +1062,7 @@ class Api
         return $row;
     }
 
-    /** Пробу бачить власник, а подану чи затверджену також експерт і адмін. */
+    /** Пробу бачить власник, а подану чи затверджену також керівник і адмін. */
     private static function readable(int $sampleId, array $u): array
     {
         $s = DB::row('SELECT * FROM samples WHERE id = ?', [$sampleId]);

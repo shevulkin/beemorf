@@ -584,3 +584,4 @@ main h2::after { content: ""; display: block; width: 2.4rem; height: 2px; border
 .btn.g-btn .g-ic svg { width: 18px; height: 18px; }
 .btn.btn-google svg { padding: 3px; width: 24px; height: 24px; }
 @media (prefers-color-scheme: dark) { .btn.g-btn, .btn.btn-google { border-color: rgba(255,240,215,.28); } }
+.steps-mini { margin: .3rem 0 .4rem; padding-left: 1.2rem; } .steps-mini li { margin: .15rem 0; }

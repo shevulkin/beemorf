@@ -10,7 +10,7 @@ declare(strict_types=1);
  */
 class Schema
 {
-    public const VERSION = 11;
+    public const VERSION = 12;
 
     public static function createAll(): void
     {
@@ -22,7 +22,7 @@ class Schema
             google_sub VARCHAR(64) NULL UNIQUE,
             name VARCHAR(190) NULL,
             picture VARCHAR(500) NULL,
-            role ENUM('amateur','pro','expert','admin') NOT NULL DEFAULT 'amateur',
+            role ENUM('amateur','pro','scientist','expert','admin') NOT NULL DEFAULT 'amateur',
             ui_mode ENUM('simple','full') NOT NULL DEFAULT 'simple',
             blocked TINYINT(1) NOT NULL DEFAULT 0,
             created_at DATETIME NOT NULL,
@@ -46,7 +46,7 @@ class Schema
             updated_by INT UNSIGNED NULL
         ) $t");
 
-        // Журнал дій адміністраторів і експертів: хто змінив роль, налаштування, затвердив пробу.
+        // Журнал дій адміністраторів і керівників: хто змінив роль, налаштування, затвердив пробу.
         DB::query("CREATE TABLE IF NOT EXISTS audit_log (
             id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
             user_id INT UNSIGNED NULL,
@@ -236,6 +236,9 @@ class Schema
         self::addColumn('users', 'access_rejected_at', "DATETIME NULL AFTER access_requested_at");
         // 1.6.0 записувала запит лише після кнопки «Попросити доступ»; хто тільки увійшов, в адмінці не було видно.
         DB::query("UPDATE users SET access_requested_at = COALESCE(last_login_at, created_at) WHERE access = 'pending' AND access_requested_at IS NULL");
+        // v12: роль «Науковець» (scientist). Лише додаємо значення в ENUM: наявні ролі й записи не змінюються.
+        if (!str_contains((string)DB::val("SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'role'"), "'scientist'"))
+            DB::query("ALTER TABLE users MODIFY role ENUM('amateur','pro','scientist','expert','admin') NOT NULL DEFAULT 'amateur'");
         DB::query("REPLACE INTO meta (k, v) VALUES ('schema_version', ?)", [(string)self::VERSION]);
     }
 
