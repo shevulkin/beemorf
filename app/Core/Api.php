@@ -55,6 +55,17 @@ class Api
         ['POST', '/wings/(\d+)/delete',         'wingDelete'],
 
         ['GET',  '/review',                     'reviewQueue'],
+
+        ['GET',  '/orders',                     'ordersList'],
+        ['POST', '/orders',                     'orderCreate'],
+        ['GET',  '/orders/(\d+)',               'orderGet'],
+        ['POST', '/orders/(\d+)/assign',        'orderAssign'],
+        ['POST', '/orders/(\d+)/draft',         'orderDraft'],
+        ['POST', '/orders/(\d+)/submit',        'orderSubmit'],
+        ['POST', '/orders/(\d+)/review',        'orderReview'],
+        ['POST', '/orders/(\d+)/issue',         'orderIssue'],
+        ['POST', '/orders/(\d+)/revise',        'orderRevise'],
+        ['POST', '/orders/(\d+)/cancel',        'orderCancel'],
         ['GET',  '/reports',                    'reports'],
 
         ['GET',  '/admin/overview',             'adminOverview'],
@@ -103,7 +114,7 @@ class Api
             'closed' => Auth::closed(), 'access' => Auth::hasAccess(), 'guest_single' => Auth::guestSingle(),
             'access_pending' => Auth::isAdmin() ? (int)DB::val("SELECT COUNT(*) FROM users WHERE access = 'pending' AND access_requested_at IS NOT NULL AND blocked = 0") : 0,
             'google' => GoogleAuth::configured(),
-            'notice' => Settings::get('notice'),
+            'notice' => Settings::get('notice'), 'orders_on' => Orders::enabled(),
             'stats_on' => Settings::get('stats_enabled') !== '0', 'raw_on' => Settings::get('raw_enabled') !== '0',
             'algo_ver' => Wing::algoVersion(), 'norms_ver' => Settings::normsVersion(), 'versions' => Wing::versions(),
             'ua_norms' => Settings::uaNorms(),
@@ -407,6 +418,18 @@ class Api
         self::audit('sample.' . $decision, 'sample:' . $id, $s['code']);
         json_response(['ok' => true, 'status' => $decision]);
     }
+
+    // Замовлення висновку: уся логіка й права в Orders.php.
+    private static function ordersList(): void { Orders::list(); }
+    private static function orderCreate(): void { Orders::create(); }
+    private static function orderGet(int $id): void { Orders::get($id); }
+    private static function orderAssign(int $id): void { Orders::assign($id); }
+    private static function orderDraft(int $id): void { Orders::draft($id); }
+    private static function orderSubmit(int $id): void { Orders::submit($id); }
+    private static function orderReview(int $id): void { Orders::review($id); }
+    private static function orderIssue(int $id): void { Orders::issue($id); }
+    private static function orderRevise(int $id): void { Orders::revise($id); }
+    private static function orderCancel(int $id): void { Orders::cancel($id); }
 
     private static function reviewQueue(): void
     {
@@ -1056,6 +1079,7 @@ class Api
         $u = DB::row('SELECT id, email, role FROM users WHERE id = ?', [$id]) ?? api_error('Користувача не знайдено.', 404);
         if ($u['role'] === 'admin') throw new InvalidArgumentException('Спершу змініть роль адміністратора.');
         foreach (['apiaries', 'samples', 'wings'] as $t) {
+            if ($t === 'samples' && (int)DB::val('SELECT COUNT(*) FROM orders WHERE client_id = ? OR scientist_id = ?', [$id, $id])) throw new InvalidArgumentException('Людина повʼязана із замовленнями висновку, тому її не видаляємо. Можна заблокувати.');
             if ((int)DB::val("SELECT COUNT(*) FROM `$t` WHERE user_id = ?", [$id])) throw new InvalidArgumentException('У людини є дані (пасіки, проби чи крила), тому її не видаляємо. Можна заблокувати.');
         }
         DB::query('DELETE FROM users WHERE id = ?', [$id]);
@@ -1087,6 +1111,8 @@ class Api
         if (!$s) api_error('Пробу не знайдено.', 404);
         if ((int)$s['user_id'] === (int)$u['id']) return $s;
         if (Auth::isExpert() && $s['status'] !== 'draft') return $s;
+        // Проба із замовлення висновку: її бачать призначений Науковець, Керівник і адмін (лише перегляд).
+        if (Orders::grantsSample($sampleId, $u)) return $s;
         api_error('Пробу не знайдено.', 404);
     }
 

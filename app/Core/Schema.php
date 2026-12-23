@@ -10,7 +10,7 @@ declare(strict_types=1);
  */
 class Schema
 {
-    public const VERSION = 12;
+    public const VERSION = 13;
 
     public static function createAll(): void
     {
@@ -236,10 +236,56 @@ class Schema
         self::addColumn('users', 'access_rejected_at', "DATETIME NULL AFTER access_requested_at");
         // 1.6.0 записувала запит лише після кнопки «Попросити доступ»; хто тільки увійшов, в адмінці не було видно.
         DB::query("UPDATE users SET access_requested_at = COALESCE(last_login_at, created_at) WHERE access = 'pending' AND access_requested_at IS NULL");
+        // v13: замовлення висновку (Orders.php). Нові таблиці, наявних даних не торкаються.
+        self::createOrders();
         // v12: роль «Науковець» (scientist). Лише додаємо значення в ENUM: наявні ролі й записи не змінюються.
         if (!str_contains((string)DB::val("SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'role'"), "'scientist'"))
             DB::query("ALTER TABLE users MODIFY role ENUM('amateur','pro','scientist','expert','admin') NOT NULL DEFAULT 'amateur'");
         DB::query("REPLACE INTO meta (k, v) VALUES ('schema_version', ?)", [(string)self::VERSION]);
+    }
+
+    /** Замовлення висновку, незмінні підтверджені версії й журнал кроків. Ціна й оплата: лише місце на майбутнє. */
+    public static function createOrders(): void
+    {
+        $t = 'ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci';
+        DB::query("CREATE TABLE IF NOT EXISTS orders (
+            id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            client_id INT UNSIGNED NOT NULL,
+            sample_id INT UNSIGNED NOT NULL,
+            note VARCHAR(1000) NULL,
+            status ENUM('ordered','in_work','review','returned','approved','issued','cancelled') NOT NULL DEFAULT 'ordered',
+            scientist_id INT UNSIGNED NULL,
+            text MEDIUMTEXT NULL,
+            ver INT UNSIGNED NOT NULL DEFAULT 1,
+            return_note VARCHAR(1000) NULL,
+            price_cents INT UNSIGNED NULL,
+            currency CHAR(3) NULL,
+            paid_at DATETIME NULL,
+            created_at DATETIME NOT NULL,
+            updated_at DATETIME NOT NULL,
+            KEY (client_id), KEY (scientist_id), KEY (sample_id), KEY (status)
+        ) $t");
+        DB::query("CREATE TABLE IF NOT EXISTS order_versions (
+            id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            order_id INT UNSIGNED NOT NULL,
+            ver INT UNSIGNED NOT NULL,
+            text MEDIUMTEXT NOT NULL,
+            snapshot JSON NULL,
+            author_id INT UNSIGNED NULL,
+            approved_by INT UNSIGNED NOT NULL,
+            approved_at DATETIME NOT NULL,
+            issued_at DATETIME NULL,
+            UNIQUE KEY uq_order_ver (order_id, ver)
+        ) $t");
+        DB::query("CREATE TABLE IF NOT EXISTS order_log (
+            id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            order_id INT UNSIGNED NOT NULL,
+            user_id INT UNSIGNED NULL,
+            action VARCHAR(20) NOT NULL,
+            note VARCHAR(1000) NULL,
+            created_at DATETIME NOT NULL,
+            KEY (order_id)
+        ) $t");
     }
 
     public static function addColumn(string $table, string $col, string $def): void

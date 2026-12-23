@@ -606,3 +606,17 @@ main h2::after { content: ""; display: block; width: 2.4rem; height: 2px; border
 .people-rej { margin-top: 1.4rem; }
 .people-rej summary { cursor: pointer; font-weight: 600; padding: .4rem 0; }
 .q-more summary { cursor: pointer; color: var(--muted); padding: .3rem 0; }
+/* Замовлення висновку */
+.ord-steps { list-style: none; display: flex; flex-wrap: wrap; gap: .35rem; padding: 0; margin: .8rem 0 1rem; counter-reset: os; }
+.ord-steps li { counter-increment: os; flex: 1 1 8rem; font-size: .85rem; padding: .45rem .6rem; border-radius: var(--r-sm); background: var(--card); box-shadow: var(--shadow); color: var(--muted); }
+.ord-steps li::before { content: counter(os) ". "; font-weight: 700; }
+.ord-steps li.done { color: var(--ok); }
+.ord-steps li.done::before { content: "✓ "; }
+.ord-steps li.now { color: var(--ink); font-weight: 700; box-shadow: 0 0 0 2px var(--accent); }
+.ord-doc .ord-test { font-size: .85rem; font-weight: 600; color: var(--bad); border: 1px dashed currentColor; border-radius: var(--r-sm); padding: .45rem .7rem; margin-bottom: .8rem; }
+.ord-text { white-space: normal; line-height: 1.55; margin: .4rem 0 .8rem; }
+.ord-tbl th { text-align: left; font-weight: 500; }
+.ord-log { list-style: none; padding: 0; }
+.ord-log li { padding: .45rem 0; border-top: 1px solid var(--line); }
+@media print { body.ord-print header, body.ord-print nav, body.ord-print main > :not(.ord-doc), body.ord-print .no-print { display: none !important; } body.ord-print .ord-doc { box-shadow: none; } }
+.ord-tbl { width: 100%; } .ord-tbl th, .ord-tbl td { white-space: normal; overflow-wrap: anywhere; }
