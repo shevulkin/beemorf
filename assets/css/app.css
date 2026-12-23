@@ -3,7 +3,7 @@
 :root {
   color-scheme: light dark;
   --bg: #f5f5f7; --card: #ffffff; --card-2: #fbfbfd; --ink: #1d1d1f; --muted: #6e6e73; --line: rgba(0,0,0,.08); --field: #ffffff; --field-line: #d2d2d7;
-  --accent: #0071e3; --accent-ink: #0066cc; --accent-soft: rgba(0,113,227,.10);
+  --accent: #ffb300; --accent-ink: #9a5c00; --accent-soft: rgba(255,179,0,.16); --on-accent: #161412;
   --honey: #c77c02; --ok: #1d8f3a; --bad: #d70015; --warn: #a05a00;
   --ok-soft: rgba(52,199,89,.14); --bad-soft: rgba(255,59,48,.12); --warn-soft: rgba(255,159,10,.16); --p-soft: rgba(175,82,222,.13); --p-ink: #8944ab;
   --glass: rgba(251,251,253,.78);
@@ -16,7 +16,7 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #000000; --card: #1c1c1e; --card-2: #242426; --ink: #f5f5f7; --muted: #98989d; --line: rgba(255,255,255,.10); --field: #2c2c2e; --field-line: #3a3a3c;
-    --accent: #0a84ff; --accent-ink: #2997ff; --accent-soft: rgba(10,132,255,.18);
+    --accent: #ffb300; --accent-ink: #ffb300; --accent-soft: rgba(255,179,0,.18); --on-accent: #161412;
     --honey: #ffb340; --ok: #30d158; --bad: #ff453a; --warn: #ffb340;
     --ok-soft: rgba(48,209,88,.18); --bad-soft: rgba(255,69,58,.18); --warn-soft: rgba(255,179,64,.18); --p-soft: rgba(191,90,242,.2); --p-ink: #da8fff;
     --glass: rgba(22,22,23,.72);
@@ -46,7 +46,14 @@ p { margin: .5rem 0; }
   -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px); border-bottom: 1px solid var(--line); }
 .brand { display: flex; align-items: center; gap: .5rem; font-weight: 650; letter-spacing: -.02em; color: var(--ink); font-size: 1.12rem; }
 .brand:hover { text-decoration: none; }
-.brand img { border-radius: 7px; }
+.brand img { display: block; height: 34px; width: auto; }
+.brand .lg-d { display: none; }
+@media (prefers-color-scheme: dark) { .brand .lg-l { display: none; } .brand .lg-d { display: block; } }
+.hero-logo { display: block; margin: 0 auto 1rem; width: min(360px, 82vw); height: auto; }
+.hero-logo.lg-d { display: none; }
+@media (prefers-color-scheme: dark) { .hero-logo.lg-l { display: none; } .hero-logo.lg-d { display: block; } }
+.print-logo { display: none; }
+@media print { .print-logo { display: block; height: 44px; width: auto; margin: 0 0 .6rem; } }
 #nav { margin-left: auto; display: flex; gap: .15rem; overflow-x: auto; scrollbar-width: none; }
 #nav::-webkit-scrollbar { display: none; }
 #nav a { white-space: nowrap; padding: .4rem .75rem; border-radius: 99px; color: var(--ink); font-size: .92rem; opacity: .8; transition: background .15s, opacity .15s; }
@@ -84,7 +91,7 @@ footer.foot { text-align: center; color: var(--muted); font-size: .8rem; padding
   cursor: pointer; -webkit-tap-highlight-color: transparent; touch-action: manipulation; transition: filter .15s, transform .1s, background .15s; }
 .btn:hover { text-decoration: none; filter: brightness(.96); }
 .btn:active { transform: scale(.98); }
-.btn.primary { background: var(--accent); color: #fff; }
+.btn.primary { background: var(--accent); color: var(--on-accent); }
 .btn.primary:hover { filter: brightness(1.08); }
 .btn.danger { color: var(--bad); background: var(--bad-soft); }
 .btn.big { width: 100%; font-size: 1.05rem; min-height: 52px; }
@@ -482,7 +489,7 @@ canvas.thumb-pts { max-width: 100%; height: auto; border-radius: 8px; background
 /* Головна: кнопка дії одразу під заголовком, видно без прокручування на телефоні й комп'ютері. */
 .hero-top { padding: 1.6rem 0 1.4rem; }
 .hero-top h1 { font-size: clamp(2rem, 6vw, 3.2rem); }
-.hero-note { font-size: 1rem !important; color: var(--ink) !important; background: var(--p-soft); border-radius: var(--r); padding: .6rem .9rem; max-width: 34rem !important; }
+.hero-note { font-size: 1rem !important; color: var(--ink) !important; background: var(--accent-soft); border-radius: var(--r); padding: .6rem .9rem; max-width: 34rem !important; }
 .hero-act { flex-direction: column; align-items: stretch; max-width: 26rem; margin: 1.2rem auto 0; gap: .6rem; }
 
 /* Перегляд крила: велике фото з наближенням, точки сталого розміру, номери без накладання, таблиця координат. */
@@ -503,13 +510,13 @@ canvas.thumb-pts { max-width: 100%; height: auto; border-radius: 8px; background
 .wv-p { position: absolute; width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; border-radius: 50%; background: #ffd60a; box-shadow: 0 0 0 1.2px #111; cursor: pointer; }
 .wv-p::after { content: ''; position: absolute; inset: -8px; }
 .wv-p.bad { background: #ff2d20; box-shadow: 0 0 0 1.2px #fff, 0 0 0 4px rgba(255,45,32,.55); }
-.wv-p.sel { width: 11px; height: 11px; margin: -5.5px 0 0 -5.5px; box-shadow: 0 0 0 2px #fff, 0 0 0 4px #0a84ff; z-index: 2; }
+.wv-p.sel { width: 11px; height: 11px; margin: -5.5px 0 0 -5.5px; box-shadow: 0 0 0 2px #fff, 0 0 0 4px #e08b00; z-index: 2; }
 .wv-n { position: absolute; font: 600 11px/14px -apple-system, Segoe UI, Roboto, sans-serif; color: #111; background: rgba(255,255,255,.88); border-radius: 3px; padding: 0 3px; pointer-events: none; white-space: nowrap; }
 .wv-side > summary { cursor: pointer; font-weight: 600; padding: .3rem 0; }
 .wv-side { max-height: min(62vh, 680px); overflow: auto; }
 .wv-tbl td, .wv-tbl th { padding: .25rem .5rem; }
 .wv-tbl tr[data-i] { cursor: pointer; }
-.wv-tbl tr.sel td { background: rgba(10,132,255,.14); }
+.wv-tbl tr.sel td { background: var(--accent-soft); }
 .wv-tbl tr.bad td:first-child { color: var(--bad); }
 .wv-leg { margin: .6rem 0 .2rem; }
 .mw-svg { width: 100%; max-width: 560px; height: auto; display: block; margin: .4rem 0; background: var(--card-2); border-radius: calc(var(--r) / 2); }

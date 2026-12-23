@@ -101,8 +101,14 @@
   function gBtn(txt, cls) { return '<a class="btn ' + (cls || 'primary') + ' big g-btn" href="' + loginHref() + '">' + (S.google ? '<span class="g-ic">' + googleIcon() + '</span>' : '') + esc(txt || 'Увійти через Google') + '</a>'; }
   /* Для гостя під час закритого тесту: що таке BeeMorf і що він уміє (лише те, що справді вміє), приклад крила з точками,
      і кнопка входу видна одразу без прокручування. */
+  // Горизонтальний логотип для головної, сторінки гостя й друку (світла й темна тема)
+  function heroLogo() {
+    var b = BMApi.base + 'assets/brand/';
+    return '<img class="hero-logo lg-l" src="' + b + 'logo.svg" alt="BeeMorf: морфометрія бджоли" width="360" height="94">' +
+      '<img class="hero-logo lg-d" src="' + b + 'logo-dark.svg" alt="" width="360" height="94">';
+  }
   function gatePitch() {
-    return '<section class="hero hero-top gate-hero"><h1>BeeMorf: морфометрія бджоли за фото крила</h1>' +
+    return '<section class="hero hero-top gate-hero">' + heroLogo() + '<h1>BeeMorf: морфометрія бджоли за фото крила</h1>' +
       '<p>Сфотографуйте праве переднє крило, і BeeMorf за кілька секунд сам поставить 19 точок, порахує кубітальний індекс та інші ознаки й покаже, яким нормам рас вони відповідають.</p>' +
       '<div class="btns hero-act">' + gBtn() + '</div>' +
       '<p class="hero-note">Сайт у закритому тестуванні: ми перевіряємо точність розпізнавання. Увійдіть через Google і попросіть доступ, це безкоштовно.</p>' + verTag() + '</section>' +
@@ -243,7 +249,7 @@
     if (S.me && !gate) sub = '<a class="btn big" href="#/cabinet">Мій кабінет: пасіки, сім\'ї, проби</a>';
     else if (!S.me && (!gate || one)) sub = gBtn('Увійти, щоб зберігати пасіки й проби', '');
     set(
-      '<section class="hero hero-top"><h1>Морфологія медоносної бджоли</h1>' +
+      '<section class="hero hero-top">' + heroLogo() + '<h1>Морфологія медоносної бджоли</h1>' +
       '<p>Сфотографуйте праве переднє крило, і BeeMorf сам поставить 19 точок, порахує індекси й порівняє з нормами рас.</p>' +
       (note ? '<p class="hero-note">' + esc(note) + '</p>' : '') +
       '<div class="btns hero-act">' + act + (sub ? sub : '') + '</div>' + verTag() + '</section>' +
@@ -2880,7 +2886,7 @@
           rows.map(function (r) { return '<tr>' + fs.map(function (f) { return '<td>' + esc(r[f.key]) + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table></div>';
       }
       set('<div class="btns no-print"><button class="btn primary" id="pr">Друкувати</button><a class="btn" href="#/sample/' + id + '/export">Назад</a></div>' +
-        '<div class="print-sheet"><h1>Морфометричне дослідження проби ' + esc(d.sample.code) + '</h1>' +
+        '<div class="print-sheet"><img class="print-logo" src="' + BMApi.base + 'assets/brand/logo.svg" alt="BeeMorf">' + '<h1>Морфометричне дослідження проби ' + esc(d.sample.code) + '</h1>' +
         '<p class="small">' + (d.sample.purpose === 'P' ? 'Вид дослідження: P - племінне' : 'Вид дослідження: O - ознайомче. Орієнтовна оцінка, не є підставою для племінного обліку.') +
         ' · Сформовано в BeeMorf ' + new Date().toLocaleDateString('uk-UA') + verLine() + '</p>' +
         '<h2>1. Паспорт проби</h2>' + kv('passport', sh.passport[0]) + '</div>' +

@@ -8,20 +8,22 @@
 <?= Seo::head($path, $page) ?>
 
 <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#161412" media="(prefers-color-scheme: dark)">
 <meta name="color-scheme" content="light dark">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="BeeMorf">
 <link rel="manifest" href="<?= e(base_url('manifest.webmanifest')) ?>">
-<link rel="icon" href="<?= e(base_url('assets/icons/icon-192.png')) ?>" type="image/png">
+<link rel="icon" href="<?= e(asset_v('brand/icon-32.svg')) ?>" type="image/svg+xml">
+<link rel="icon" href="<?= e(base_url('assets/icons/favicon-32.png')) ?>" sizes="32x32" type="image/png">
+<link rel="icon" href="<?= e(base_url('assets/icons/favicon-16.png')) ?>" sizes="16x16" type="image/png">
 <link rel="apple-touch-icon" href="<?= e(base_url('assets/icons/apple-touch-icon.png')) ?>">
 <link rel="stylesheet" href="<?= e(asset_v('css/app.css')) ?>">
 </head>
 <body data-base="<?= e(rtrim(base_url(''), '/') . '/') ?>" data-model="<?= e(asset_v('data/wing_model.json')) ?>" data-worker="<?= e(asset_v('js/auto-worker.js')) ?>">
 <header class="top">
-  <a class="brand" href="<?= e(base_url('')) ?>"><img src="<?= e(base_url('assets/icons/icon-192.png')) ?>" alt="" width="34" height="34">BeeMorf</a>
+  <a class="brand" href="<?= e(base_url('')) ?>" aria-label="BeeMorf"><img class="lg-l" src="<?= e(asset_v('brand/logo-inline.svg')) ?>" alt="BeeMorf" height="34"><img class="lg-d" src="<?= e(asset_v('brand/logo-inline-dark.svg')) ?>" alt="BeeMorf" height="34"></a>
   <nav id="nav"></nav>
 </header>
 <main id="view" tabindex="-1"><?= Seo::body($page) ?></main>
