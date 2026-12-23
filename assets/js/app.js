@@ -104,8 +104,10 @@
   // Горизонтальний логотип для головної, сторінки гостя й друку (світла й темна тема)
   function heroLogo() {
     var b = BMApi.base + 'assets/brand/';
-    return '<img class="hero-logo lg-l" src="' + b + 'logo.svg" alt="BeeMorf: морфометрія бджоли" width="360" height="94">' +
-      '<img class="hero-logo lg-d" src="' + b + 'logo-dark.svg" alt="" width="360" height="94">';
+    // підпис логотипа мовою сторінки: «Морфометрія бджоли» або «Honey bee morphometrics»
+    var en = (document.documentElement.lang || 'uk').slice(0, 2) === 'en', sx = en ? '-en' : '';
+    return '<img class="hero-logo lg-l" src="' + b + 'logo' + sx + '.svg" alt="' + (en ? 'BeeMorf: honey bee morphometrics' : 'BeeMorf: морфометрія бджоли') + '" width="400" height="207">' +
+      '<img class="hero-logo lg-d" src="' + b + 'logo-dark' + sx + '.svg" alt="" width="400" height="207">';
   }
   function gatePitch() {
     return '<section class="hero hero-top gate-hero">' + heroLogo() + '<h1>BeeMorf: морфометрія бджоли за фото крила</h1>' +
@@ -3459,7 +3461,8 @@
       '<div class="card"><h2>4. Норми українських рас</h2><p class="small muted">Методика BeeMorf 09, таблиця 2.4. Звʼязок рас з підвидами: ' +
         N.races.filter(function (r) { return (r.group || 'ua') === 'ua'; }).map(function (r) { return esc(r.name) + ' ~ ' + (r.near || []).map(sspName).join(', '); }).join('; ') +
         ' (методика 09, 1.5.2). Хоботок, тергіти, воскове дзеркальце й інші ознаки тіла вносяться у вкладці проби «Ознаки тіла»; висновок проби порівнює їх з цими нормами.</p>' + grp('ua') + '</div>' +
-      '<p class="small muted">Норми редагує адміністратор у розділі «Адміністрування → Норми рас»; ця сторінка завжди показує чинні значення.</p>');
+      '<p class="small muted">Норми редагує адміністратор у розділі «Адміністрування → Норми рас»; ця сторінка завжди показує чинні значення.</p>' +
+      '<p class="small muted">Логотип: крило бджоли з фото автора BeeMorf; стики жилок звірено з відкритим набором фото крил бджоли з України (Sanzhara et al. 2026, CC BY 4.0). Шрифт логотипа й заголовків Montserrat (SIL Open Font License 1.1).</p>');
   }
   function help() {
     set('<h1>Довідка</h1><p><a class="btn" href="' + PUB('criteria') + '">Параметри визначення раси і джерела</a></p>' +

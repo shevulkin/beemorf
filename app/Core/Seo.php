@@ -85,7 +85,7 @@ class Seo
         $h[] = '<link rel="alternate" hreflang="x-default" href="' . self::attr($url) . '">';
         foreach ([['og:type', $p['type'] === 'article' ? 'article' : 'website'], ['og:site_name', 'BeeMorf'], ['og:locale', self::LOCALE],
                   ['og:title', $title], ['og:description', $desc], ['og:url', $url], ['og:image', $img],
-                  ['og:image:width', '1200'], ['og:image:height', '630'], ['og:image:alt', 'Крило медоносної бджоли з 19 точками BeeMorf']] as [$k, $v])
+                  ['og:image:width', '1200'], ['og:image:height', '630'], ['og:image:alt', 'BeeMorf: логотип із крилом медоносної бджоли']] as [$k, $v])
             $h[] = '<meta property="' . $k . '" content="' . self::attr($v) . '">';
         $h[] = '<meta name="twitter:card" content="summary_large_image">';
         $h[] = '<script type="application/ld+json">' . json_encode(self::jsonLd($path, $p, $url), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG) . '</script>';

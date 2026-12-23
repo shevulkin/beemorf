@@ -1,25 +1,34 @@
-/* BeeMorf. Мінімалістичний стиль: багато повітря, системний шрифт, м'які тіні, світла й темна теми.
-   Спершу телефон, потім ширші екрани. Без зовнішніх шрифтів: швидко і без мережі. */
+/* BeeMorf. Стиль логотипа: чорний #1A1A1A, золотий #E08B00, теплий світло-сірий, як крило; тонкі лінії, як жилки.
+   Заголовки шрифтом логотипа Montserrat (OFL, локальні файли, без зовнішніх запитів), текст системним шрифтом.
+   Дрібний текст чорний або темно-золотий #9A5C00 (контраст 5,4:1); яскраве золото лише для кнопок і великих елементів.
+   Спершу телефон, потім ширші екрани. */
+@font-face { font-family: 'Montserrat'; font-style: normal; font-weight: 500 800; font-display: swap; src: url('../fonts/Montserrat-cyr.woff2') format('woff2');
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+@font-face { font-family: 'Montserrat'; font-style: normal; font-weight: 500 800; font-display: swap; src: url('../fonts/Montserrat-lat.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
 :root {
   color-scheme: light dark;
-  --bg: #f5f5f7; --card: #ffffff; --card-2: #fbfbfd; --ink: #1d1d1f; --muted: #6e6e73; --line: rgba(0,0,0,.08); --field: #ffffff; --field-line: #d2d2d7;
-  --accent: #ffb300; --accent-ink: #9a5c00; --accent-soft: rgba(255,179,0,.16); --on-accent: #161412;
+  --bg: #f4f2ee; --card: #ffffff; --card-2: #faf8f4; --ink: #1a1a1a; --muted: #625d55; --line: rgba(60,45,20,.11); --field: #ffffff; --field-line: #d6d0c5;
+  --wing: #eeebe5; --vein: rgba(224,139,0,.55);
+  --accent: #e08b00; --accent-ink: #9a5c00; --accent-soft: rgba(224,139,0,.14); --on-accent: #1a1a1a;
   --honey: #c77c02; --ok: #1d8f3a; --bad: #d70015; --warn: #a05a00;
-  --ok-soft: rgba(52,199,89,.14); --bad-soft: rgba(255,59,48,.12); --warn-soft: rgba(255,159,10,.16); --p-soft: rgba(175,82,222,.13); --p-ink: #8944ab;
-  --glass: rgba(251,251,253,.78);
-  --shadow: 0 1px 2px rgba(0,0,0,.04), 0 4px 16px rgba(0,0,0,.05);
+  --ok-soft: rgba(52,199,89,.14); --bad-soft: rgba(255,59,48,.12); --warn-soft: rgba(255,159,10,.16); --p-soft: rgba(26,26,26,.07); --p-ink: #4f473b;
+  --glass: rgba(250,248,244,.84);
+  --shadow: 0 0 0 1px var(--line), 0 2px 10px rgba(60,45,20,.04);
   --shadow-lg: 0 8px 40px rgba(0,0,0,.14);
   --r: 18px; --r-sm: 12px; --tap: 44px;
   --safe-b: env(safe-area-inset-bottom, 0px);
+  --font-h: "Montserrat", -apple-system, "Segoe UI", Roboto, system-ui, sans-serif;
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", "Segoe UI Variable Text", "Segoe UI", Roboto, Inter, system-ui, sans-serif;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #000000; --card: #1c1c1e; --card-2: #242426; --ink: #f5f5f7; --muted: #98989d; --line: rgba(255,255,255,.10); --field: #2c2c2e; --field-line: #3a3a3c;
-    --accent: #ffb300; --accent-ink: #ffb300; --accent-soft: rgba(255,179,0,.18); --on-accent: #161412;
+    --bg: #121110; --card: #1c1b19; --card-2: #24221f; --ink: #f4f1ec; --muted: #a8a197; --line: rgba(255,240,215,.11); --field: #2a2825; --field-line: #3e3a35;
+    --wing: #3a3836; --vein: rgba(240,160,32,.5);
+    --accent: #e08b00; --accent-ink: #f0a020; --accent-soft: rgba(224,139,0,.2); --on-accent: #1a1a1a;
     --honey: #ffb340; --ok: #30d158; --bad: #ff453a; --warn: #ffb340;
-    --ok-soft: rgba(48,209,88,.18); --bad-soft: rgba(255,69,58,.18); --warn-soft: rgba(255,179,64,.18); --p-soft: rgba(191,90,242,.2); --p-ink: #da8fff;
-    --glass: rgba(22,22,23,.72);
+    --ok-soft: rgba(48,209,88,.18); --bad-soft: rgba(255,69,58,.18); --warn-soft: rgba(255,179,64,.18); --p-soft: rgba(255,255,255,.09); --p-ink: #dcd3c6;
+    --glass: rgba(18,17,16,.8);
     --shadow: 0 0 0 1px rgba(255,255,255,.06);
     --shadow-lg: 0 8px 40px rgba(0,0,0,.6);
   }
@@ -30,9 +39,10 @@ body { margin: 0; font: 17px/1.47 var(--font); letter-spacing: -.01em; color: va
   -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
 a { color: var(--accent-ink); text-decoration: none; }
 a:hover { text-decoration: underline; }
-h1 { font-size: 2rem; font-weight: 700; letter-spacing: -.025em; margin: .4rem 0 1rem; line-height: 1.12; }
-h2 { font-size: 1.35rem; font-weight: 650; letter-spacing: -.02em; margin: 1.8rem 0 .7rem; line-height: 1.2; }
-h3 { font-size: 1.06rem; font-weight: 600; margin: 1.2rem 0 .4rem; }
+h1, h2, h3, legend, .kpi b, .brand { font-family: var(--font-h); }
+h1 { font-size: 2rem; font-weight: 800; letter-spacing: -.02em; margin: .4rem 0 1rem; line-height: 1.12; }
+h2 { font-size: 1.3rem; font-weight: 700; letter-spacing: -.01em; margin: 1.8rem 0 .7rem; line-height: 1.2; }
+h3 { font-size: 1.04rem; font-weight: 700; margin: 1.2rem 0 .4rem; }
 p { margin: .5rem 0; }
 .muted { color: var(--muted); }
 .small { font-size: .875rem; }
@@ -49,7 +59,7 @@ p { margin: .5rem 0; }
 .brand img { display: block; height: 34px; width: auto; }
 .brand .lg-d { display: none; }
 @media (prefers-color-scheme: dark) { .brand .lg-l { display: none; } .brand .lg-d { display: block; } }
-.hero-logo { display: block; margin: 0 auto 1rem; width: min(360px, 82vw); height: auto; }
+.hero-logo { display: block; margin: 0 auto 1.4rem; width: min(400px, 84vw); height: auto; }
 .hero-logo.lg-d { display: none; }
 @media (prefers-color-scheme: dark) { .hero-logo.lg-l { display: none; } .hero-logo.lg-d { display: block; } }
 .print-logo { display: none; }
@@ -196,7 +206,7 @@ dialog:has(.q-big) { max-width: min(1200px, 96vw); }
 .steps li::before { content: counter(s); position: absolute; left: 0; top: 0; width: 1.85rem; height: 1.85rem; border-radius: 50%;
   background: var(--accent-soft); color: var(--accent-ink); display: grid; place-items: center; font-weight: 650; font-size: .9rem; }
 .hero { padding: 2.5rem 0 1rem; text-align: center; }
-.hero h1 { font-size: clamp(2.2rem, 7vw, 3.6rem); letter-spacing: -.035em; line-height: 1.05; margin-bottom: .8rem; }
+.hero h1 { font-size: clamp(2rem, 6.4vw, 3.3rem); letter-spacing: -.02em; line-height: 1.05; margin-bottom: .8rem; }
 .hero p { font-size: clamp(1.08rem, 2.6vw, 1.35rem); color: var(--muted); max-width: 40rem; margin-left: auto; margin-right: auto; }
 .hero .btns { justify-content: center; }
 .hero + .btns, .hero + .btns + .btns { max-width: 26rem; margin-left: auto; margin-right: auto; }
@@ -550,10 +560,17 @@ canvas.thumb-pts { max-width: 100%; height: auto; border-radius: 8px; background
 @media (max-width: 760px) { .feat { grid-template-columns: 1fr; gap: .75rem; } }
 .inst { display: flex; align-items: center; gap: .9rem; padding: .75rem 1rem; margin: 1.25rem 0; border: 1px solid var(--line, #e3e3e8); border-radius: var(--r-sm, 12px); background: var(--card, #fff); }
 .inst.hidden { display: none; }
-.inst-ic { flex: none; width: 40px; height: 40px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; background: var(--accent-soft); color: var(--accent, #0071e3); }
+.inst-ic { flex: none; width: 40px; height: 40px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; background: var(--accent-soft); color: var(--accent-ink); }
 .inst-ic svg { width: 22px; height: 22px; }
 .inst-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .1rem; }
 .inst-t span { color: var(--muted, #6b6b70); font-size: .92em; }
 .inst .btn { flex: none; margin: 0; }
 @media (max-width: 560px) { .inst { flex-wrap: wrap; } .inst .btn { width: 100%; } }
 .home-src { margin-top: 1rem; }
+
+/* стиль логотипа: тонка золота «жилка» під заголовками розділів, теплі лінії */
+main h2::after { content: ""; display: block; width: 2.4rem; height: 2px; border-radius: 2px; background: var(--accent); margin-top: .4rem; }
+.hero h2::after, .card h2::after, .modal h2::after { margin-left: 0; }
+.hero h2::after { margin-left: auto; margin-right: auto; }
+.tbl th { letter-spacing: .02em; }
+.btn.primary { font-weight: 600; }
