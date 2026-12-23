@@ -1086,15 +1086,18 @@
   function ukName(n) { var u = SSP_UK[n]; return u ? u.charAt(0).toUpperCase() + u.slice(1) : sspName(n); }
   /* Словесна оцінка: відсоток - це схожість форми крила з еталоном, а не «частка крові». */
   function sure(p) { return p >= 0.9 ? { k: 'ok', t: 'Висока впевненість' } : p >= 0.7 ? { k: 'mid', t: 'Середня впевненість' } : { k: 'low', t: 'Низька впевненість' }; }
-  var TABS = [['std', 'Шкали норм'], ['ci', 'Кубітальний індекс'], ['prob', 'Для фахівців: форма крила'], ['cv', 'Діаграма CV'], ['xy', 'Координати']];
+  var TABS = [['std', 'Шкали норм'], ['ci', 'Кубітальний індекс'], ['prob', 'Для фахівців: форма крила'], ['cv', 'Діаграма CV']];
   function summary(done) {
     if (!done.length) return '';
     var c = classifyLm(done.map(mL));
     // Вкладки «Детальніше» згорнуті, доки людина сама не відкриє одну: перший екран - лише висновок і схема по расах.
     var tab = Q.tab && TABS.some(function (t) { return t[0] === Q.tab; }) ? Q.tab : null, n = done.length;
-    var head = stdVerdict(done);
-    var body = tab === 'cv' ? cvPlot(done, c) : tab === 'ci' ? ciHist(done) : tab === 'xy' ? coordTable(done) : tab === 'prob' ? probBars(c, n) + uaHint(done) : tab === 'std' ? stdScheme(done) : '';
+    var head = stdVerdict(done), ib = indicesBox(done);
+    // Порядок: висновок → показники компактно → перевірки по расах → сімʼя → координати.
+    head = head.indexOf('<div class="q-races">') >= 0 ? head.replace('<div class="q-races">', ib + '<div class="q-races">') : head + ib;
+    var body = tab === 'cv' ? cvPlot(done, c) : tab === 'ci' ? ciHist(done) : tab === 'prob' ? probBars(c, n) + uaHint(done) : tab === 'std' ? stdScheme(done) : '';
     return '<div class="card q-sum">' + head + familyBox(done) +
+      '<details class="q-coords-d"><summary>Координати 19 точок (для фахівців)</summary>' + coordTable(done) + '</details>' +
       '<p class="small muted" style="margin:.8rem 0 0">Детальніше (для фахівців):</p><nav class="tabs q-tabs">' + TABS.map(function (t) { return '<a role="button" tabindex="0" data-tab="' + t[0] + '"' + (t[0] === tab ? ' class="on"' : '') + '>' + t[1] + '</a>'; }).join('') + '</nav>' +
       (body ? '<div class="q-panel">' + body + '</div>' : '') + '</div>';
   }
@@ -1104,6 +1107,28 @@
      передасть розрахунок по сімʼї (помісі, нахилені фото), його поля підставляються тут. */
   var FAM_MIN = 10, FAM_OK = 20;
   function plural(n, one, few, many) { var a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; }
+  /* Показники компактно: значення (для кількох крил - середнє ± розкид) і де воно щодо норм рас. */
+  function indicesBox(done) {
+    var all = done.filter(function (x) { return x.r && x.r.ci_goetze != null; });
+    if (!all.length) return '';
+    // Ті самі крила, що й у висновку про расу: крила незвичної форми не входять, якщо є інші.
+    var typ = all.filter(function (x) { return !x.atyp; }), w = typ.length ? typ : all, skip = all.length - w.length;
+    var n = w.length, pm = function (k, d, u) { var s = stats(w.map(function (x) { return x.r[k]; })); if (s.mean == null) return '–';
+      return fmt(s.mean, d) + (n > 1 && s.sd != null ? ' ± ' + fmt(s.sd, d) : '') + (u || ''); };
+    var E = normEval(done), ciWhere = '';
+    if (w.every(function (x) { return x.atyp; })) ciWhere = '<span class="muted">расу не визначаємо (незвична форма)</span>';
+    else if (E) { var ok = E.races.filter(function (o) { return o.ok; }).map(function (o) { return raceUk(o.rc).toLowerCase(); });
+      ciWhere = ok.length ? 'у нормі: ' + esc(listUk(ok)) : '<span class="bad-t">поза нормами всіх рас</span>'; }
+    var wd = w.filter(function (x) { return x.r.ds_sign != null; }), dsShare = '';
+    if (wd.length) { var pos = wd.filter(function (x) { return x.r.ds_sign > 0; }).length, neg = wd.filter(function (x) { return x.r.ds_sign < 0; }).length;
+      dsShare = n === 1 ? (pos ? 'вправо (+)' : neg ? 'вліво (−)' : 'не зміщене') : '+ у ' + Math.round(100 * pos / wd.length) + ' %, − у ' + Math.round(100 * neg / wd.length) + ' % крил'; }
+    var row = function (name, val, where) { return '<tr><th>' + name + '</th><td class="num">' + val + '</td><td>' + where + '</td></tr>'; };
+    return '<div class="q-ind"><h4>Показники ' + (n === 1 ? 'крила' : 'сімʼї (' + n + ' ' + plural(n, 'крило', 'крила', 'крил') + ')') + '</h4><table class="q-ind-t">' +
+      row('Кубітальний індекс', pm('ci_goetze', 2), ciWhere) +
+      row('Кубітальний індекс за Алпатовим', pm('ci_alpatov', 1, ' %'), '<span class="muted">та сама ознака, інша шкала</span>') +
+      row('Дискоїдальне зміщення', wd.length ? pm('ds_angle', 1, '°') : '–', wd.length ? esc(dsShare) + ' <span class="muted">(попередньо)</span>' : '<span class="muted">не вдалося виміряти</span>') +
+      '</table>' + (skip ? '<p class="small muted">Без ' + skip + ' ' + plural(skip, 'крила', 'крил', 'крил') + ' незвичної форми (див. нижче).</p>' : '') + '</div>';
+  }
   function famOutliers(done) {
     var w = done.filter(function (x) { return x.r && x.r.ci_goetze != null; });
     if (w.length < 5) return [];
