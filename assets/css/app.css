@@ -644,3 +644,7 @@ body.test-on .top { top: var(--tbh, 0px); }
   .testbar { padding: .35rem .6rem; gap: .3rem .4rem; font-size: .82rem; }
   .testbar .tb-b { padding: .2rem .55rem; font-size: .78rem; min-height: 30px; }
 }
+.ord-steps li.bad { color: var(--bad, #b3261e); border: 1px solid currentColor; font-weight: 600; }
+.ord-kind { align-items: flex-start; padding: .5rem 0; }
+.ord-kind input { margin-top: .25rem; }
+.ord-facts { margin: .4rem 0 1rem; }

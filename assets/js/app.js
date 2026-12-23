@@ -2676,12 +2676,7 @@
       (isPro() && edit && (s.status === 'draft' || s.status === 'rejected')
         ? '<div class="card"><h3>Подати пробу в базу BeeMorf</h3><ol class="small steps-mini"><li>Ви подаєте пробу.</li><li>Керівник переглядає фото крил і точки на них.</li><li>Проба або входить до еталонної бази BeeMorf, або повертається вам із поясненням, що виправити.</li></ol><p class="small muted">Прийняту пробу змінити вже не можна.</p>' +
           '<button class="btn primary" id="submit">Подати на рецензію</button></div>' : '') +
-      (S.ordersOn && edit && ['amateur', 'pro'].indexOf(role()) >= 0 && sum.n_wings > 0
-        ? '<div class="card"><h3>Замовити висновок кафедри</h3><ol class="small steps-mini"><li>Ви замовляєте висновок на цю пробу.</li><li>Науковець перевіряє виміри й пише висновок.</li>' +
-          '<li>Керівник перевіряє і підтверджує або повертає на виправлення.</li><li>Висновок зʼявляється у вашому кабінеті.</li></ol>' +
-          '<p class="small bad-t">Поки що висновок тестовий, не офіційний документ.</p>' +
-          '<div class="field"><label for="ord-note">Що вас цікавить (необовʼязково)</label><textarea id="ord-note" maxlength="1000"></textarea></div>' +
-          '<button class="btn primary" id="ord-make">Замовити висновок</button></div>' : '') +
+      (S.ordersOn && edit && ['amateur', 'pro'].indexOf(role()) >= 0 ? orderCard(sum.n_wings > 0) : '') +
       (isExpert() && s.status === 'submitted'
         ? '<div class="card"><h3>Рецензія</h3><div class="btns"><button class="btn primary" id="approve">Затвердити</button><button class="btn danger" id="reject">Повернути на доопрацювання</button></div></div>' : '');
     var lms = d.wings.filter(function (w) { return w.landmarks && !+w.excluded; }).map(function (w) {
@@ -2692,12 +2687,7 @@
     if (lms.length && autoAvailable() && window.BMAuto.ready) window.BMAuto.ready().then(function () {
       var el = qs('#cls', host); if (el) el.innerHTML = clsBlock(classifyLm(lms));
     }).catch(function () {});
-    var om = qs('#ord-make');
-    if (om) om.addEventListener('click', function () {
-      om.disabled = true;
-      BMApi.post('/orders', { sample_id: id, note: qs('#ord-note').value }).then(function (r) { toast('Замовлення прийнято'); location.hash = '#/order/' + r.id; })
-        .catch(function (e) { om.disabled = false; fail(e); });
-    });
+    bindOrderCard(host, id);
     var b = qs('#submit');
     if (b) b.addEventListener('click', function () { BMApi.post('/samples/' + id + '/submit').then(function () { toast('Подано'); sample(id, 'result'); }).catch(fail); });
     ['approve', 'reject'].forEach(function (k) {
@@ -3088,7 +3078,7 @@
   var ORD_CLS = { ordered: 'warn', in_work: 'p', review: 'warn', returned: 'bad', approved: 'ok', issued: 'ok', cancelled: '' };
   function orderList(items, st) {
     return '<ul class="list">' + items.map(function (o) {
-      return '<li><a href="#/order/' + o.id + '"><div class="grow"><div class="title">Замовлення № ' + o.id + ' <span class="small muted">проба ' + esc(o.sample_code || 'видалено') + '</span></div>' +
+      return '<li><a href="#/order/' + o.id + '"><div class="grow"><div class="title">' + esc(o.code || ('№ ' + o.id)) + ' <span class="small muted">' + esc(ORD_KIND[o.kind] || '') + ' · проба ' + esc(o.sample_code || 'видалено') + '</span></div>' +
         '<div class="small"><span class="badge ' + (ORD_CLS[o.status] || '') + '">' + esc(st[o.status] || o.status) + '</span>' +
         (o.client_name ? ' · клієнт ' + esc(o.client_name) : '') + (o.scientist_name && o.role !== 'client' ? ' · виконує ' + esc(o.scientist_name) : '') +
         ' · ' + esc(fmtDay(o.updated_at)) + '</div></div><span class="chev"></span></a></li>';
@@ -3103,40 +3093,108 @@
           (d.enabled ? '' : '<p class="small muted">Клієнти поки не бачать кнопки замовлення: її вмикає адміністратор («Налаштування» → «Замовлення висновку»).</p>') : '');
     }).catch(fail);
   }
-  var ORD_ACT = { ordered: 'Замовлено', assigned: 'Призначено виконавця', submitted: 'Надіслано на підтвердження', returned: 'Повернуто на виправлення',
+  var ORD_KIND = { photo: 'лише фото', visit: 'виїзд на пасіку', post: 'поштою' };
+  /* Картка замовлення на сторінці проби: як потрапляють бджоли до кафедри. */
+  function orderCard(hasWings) {
+    var r = function (v, t, sub, dis) { return '<label class="check ord-kind"><input type="radio" name="ord-kind" value="' + v + '"' + (dis ? ' disabled' : '') + '> <span><b>' + t + '</b><br><span class="small muted">' + sub + '</span></span></label>'; };
+    return '<div class="card" id="ord-card"><h3>Замовити дослідження кафедри</h3>' +
+      '<p class="small">Кафедра досліджує бджіл за методикою: кожну бджолу окремо, усі ознаки. Висновок підтверджує керівник, і він зʼявиться у вашому кабінеті.</p>' +
+      '<div class="field"><label>Як бджоли потраплять до кафедри</label>' +
+      r('visit', 'Приїдьте на пасіку', 'фахівці кафедри самі відберуть бджіл з вуликів') +
+      r('post', 'Надішлю поштою', 'ви відбираєте бджіл і надсилаєте посилку') +
+      r('photo', 'Лише фото крил', hasWings ? 'кафедра перевіряє фото, які вже є в цій пробі' : 'спершу додайте в пробу фото крил', !hasWings) + '</div>' +
+      '<div id="ord-more"></div>' +
+      '<div class="field"><label for="ord-note">Що вас цікавить (необовʼязково)</label><textarea id="ord-note" maxlength="1000"></textarea></div>' +
+      '<p class="small bad-t">Поки що висновок тестовий, не офіційний документ.</p>' +
+      '<button class="btn primary" id="ord-make" disabled>Замовити</button><p class="small muted" id="ord-pick">Спершу оберіть, як бджоли потраплять до кафедри.</p></div>';
+  }
+  function bindOrderCard(host, sampleId) {
+    var card = qs('#ord-card', host); if (!card) return;
+    var more = qs('#ord-more', card), btn = qs('#ord-make', card), kind = null;
+    qsa('[name=ord-kind]', card).forEach(function (x) { x.addEventListener('change', function () {
+      kind = x.value; btn.disabled = false; var pk = qs('#ord-pick', card); if (pk) pk.remove();
+      more.innerHTML = kind === 'visit'
+        ? '<div class="field"><label for="ord-addr">Адреса пасіки</label><input id="ord-addr" maxlength="300" placeholder="село, громада, область або координати"></div>' +
+          '<div class="field"><label for="ord-cont">Телефон для звʼязку</label><input id="ord-cont" type="tel" maxlength="200"></div>' +
+          '<div class="field"><label for="ord-dates">Коли зручно</label><input id="ord-dates" maxlength="200" placeholder="наприклад, будні після 15 травня"></div>' +
+          '<div class="field"><label for="ord-fam">Скільки сімей дослідити</label><input id="ord-fam" type="number" min="1" max="500" value="1"></div>'
+        : kind === 'post'
+        ? '<div class="field"><label for="ord-parcel">Номер посилки, якщо вже надіслали</label><input id="ord-parcel" maxlength="60"><div class="help">Можна не заповнювати зараз. Як відібрати й запакувати бджіл, кафедра підкаже.</div></div>' +
+          '<div class="field"><label for="ord-carrier">Служба доставки</label><input id="ord-carrier" maxlength="60" placeholder="наприклад, Нова пошта"></div>'
+        : '';
+    }); });
+    btn.addEventListener('click', function () {
+      var v = function (s) { var e = qs(s, card); return e ? e.value : ''; };
+      btn.disabled = true;
+      BMApi.post('/orders', { sample_id: sampleId, kind: kind, note: v('#ord-note'), address: v('#ord-addr'), contact: v('#ord-cont'), dates: v('#ord-dates'),
+        families: v('#ord-fam'), parcel: v('#ord-parcel'), carrier: v('#ord-carrier') })
+        .then(function (r) { toast('Замовлення прийнято'); location.hash = '#/order/' + r.id; })
+        .catch(function (e) { btn.disabled = false; fail(e); });
+    });
+  }
+  var ORD_ACT = { ordered: 'Замовлено', visit_planned: 'Заплановано виїзд', visit_moved: 'Виїзд перенесено', received: 'Зразок отримано', unfit: 'Зразок непридатний', assigned: 'Призначено виконавця', submitted: 'Надіслано на підтвердження', returned: 'Повернуто на виправлення',
     approved: 'Підтверджено', issued: 'Видано клієнту', revised: 'Розпочато нову версію', cancelled: 'Скасовано' };
-  function orderSteps(st) {
-    var steps = [['ordered', 'Замовлено'], ['in_work', 'У роботі'], ['review', 'На підтвердженні'], ['approved', 'Підтверджено'], ['issued', 'Видано вам']];
-    var cur = { ordered: 0, in_work: 1, returned: 1, review: 2, approved: 3, issued: 4 }[st];
+  function orderSteps(st, kind) {
+    var steps = ['Замовлено'].concat(kind === 'visit' ? ['Виїзд', 'Бджіл відібрано'] : kind === 'post' ? ['Посилку отримано'] : [], ['Дослідження', 'На підтвердженні', 'Підтверджено', 'Видано вам']);
+    var pre = kind === 'visit' ? 2 : kind === 'post' ? 1 : 0;
+    var cur = { ordered: 0, visit_planned: 1, unfit: pre, received: pre + 1, in_work: pre + 1, returned: pre + 1, review: pre + 2, approved: pre + 3, issued: pre + 4 }[st];
     if (cur == null) return '';
     return '<ol class="ord-steps">' + steps.map(function (x, i) {
-      return '<li class="' + (i < cur ? 'done' : i === cur ? 'now' : '') + '">' + esc(i === 1 && st === 'returned' ? 'На виправленні' : x[1]) + '</li>'; }).join('') + '</ol>';
+      var label = st === 'returned' && i === cur ? 'На виправленні' : st === 'unfit' && i === cur ? 'Зразок непридатний' : x;
+      return '<li class="' + (i < cur ? 'done' : i === cur ? (st === 'unfit' ? 'bad' : 'now') : '') + '">' + esc(label) + '</li>'; }).join('') + '</ol>';
   }
   function orderDoc(v, disclaimer, o) {
     var sn = v.snapshot || {};
     var rows = [['Проба', sn.sample], ['Крил виміряно', sn.n_wings], ['Кубітальний індекс (Гетце), середнє', sn.ci_goetze_mean != null ? fmt(sn.ci_goetze_mean, 2) : null],
       ['Кубітальний індекс (Алпатов), середнє', sn.ci_alpatov_mean != null ? fmt(sn.ci_alpatov_mean, 1) + ' %' : null], ['Дата відбору', sn.sampled_on ? fmtDay(sn.sampled_on) : null]].filter(function (r) { return r[1] != null && r[1] !== ''; });
-    return '<article class="card ord-doc"><div class="ord-test">' + esc(disclaimer) + '</div><h3>Висновок до замовлення № ' + o.id + ', версія ' + v.ver + '</h3>' +
+    return '<article class="card ord-doc"><div class="ord-test">' + esc(disclaimer) + '</div><h3>Висновок, дослідження ' + esc(o.code || ('№ ' + o.id)) + ', версія ' + v.ver + '</h3>' +
       '<div class="ord-text">' + esc(v.text).replace(/\n/g, '<br>') + '</div>' +
       (rows.length ? '<table class="tbl ord-tbl"><tbody>' + rows.map(function (r) { return '<tr><th>' + esc(r[0]) + '</th><td>' + esc(String(r[1])) + '</td></tr>'; }).join('') + '</tbody></table>' : '') +
       '<p class="small muted">' + (v.author ? 'Підготувала(в): ' + esc(v.author) + '. ' : '') + (v.approver ? 'Підтвердила(в): ' + esc(v.approver) + ', ' + esc(fmtWhen(v.approved_at)) + '. ' : '') +
       (v.issued_at ? 'Видано ' + esc(fmtWhen(v.issued_at)) + '.' : 'Ще не видано клієнту.') + '</p>' +
       '<div class="btns no-print"><button class="btn sm" data-print>Друкувати</button></div></article>';
   }
+  /* Що відомо про бджіл: заявка клієнта, виїзд, приймання. Видно і клієнтові, і команді. */
+  function orderFacts(o) {
+    var rq = o.request || {}, v = o.visit, r = o.received, rows = [];
+    if (o.kind === 'visit') { rows.push(['Адреса пасіки', rq.address], ['Телефон', rq.contact], ['Коли зручно', rq.dates], ['Сімей', rq.families]); }
+    if (o.kind === 'post') { rows.push(['Посилка', [rq.carrier, rq.parcel].filter(Boolean).join(', ') || 'номер ще не вказано']); }
+    if (v) rows.push(['Виїзд', fmtDay(v.date) + (v.who ? ', ' + v.who : '') + (v.note ? '. ' + v.note : '')]);
+    if (r) rows.push([o.kind === 'visit' ? 'Відбір' : 'Приймання', fmtDay(r.date) + (r.by ? ', ' + r.by : '')],
+      ['Вулик і сімʼя', r.hive], ['Бджіл', r.n_bees], ['Придатні', r.fit === 'no' ? 'ні' : 'так'], [r.fit === 'no' ? 'Чому непридатні' : 'Примітка', r.note]);
+    rows = rows.filter(function (x) { return x[1] != null && x[1] !== ''; });
+    return rows.length ? '<table class="tbl ord-tbl ord-facts"><tbody>' + rows.map(function (x) { return '<tr><th>' + esc(x[0]) + '</th><td>' + esc(String(x[1])) + '</td></tr>'; }).join('') + '</tbody></table>' : '';
+  }
   function orderPage(id) {
     set('<p class="muted">Завантаження…</p>');
     BMApi.get('/orders/' + id).then(function (d) {
       var o = d.order, c = d.can, st = d.statuses, staff = o.client_name !== undefined;
       var h = '<p class="small"><a href="' + (isStaff() ? '#/orders' : '#/cabinet') + '">← ' + (isStaff() ? 'Замовлення' : 'Кабінет') + '</a></p>' +
-        '<h1>Замовлення № ' + o.id + '</h1><p><span class="badge ' + (ORD_CLS[o.status] || '') + '">' + esc(st[o.status]) + '</span> ' +
-        '<span class="small muted">' + (o.sample ? 'проба <a href="#/sample/' + o.sample.id + '">' + esc(o.sample.code) + '</a>' : 'пробу видалено') + ' · замовлено ' + esc(fmtDay(o.created_at)) + '</span></p>' +
-        orderSteps(o.status) +
+        '<h1>Дослідження ' + esc(o.code || ('№ ' + o.id)) + '</h1><p><span class="badge ' + (ORD_CLS[o.status] || '') + '">' + esc(st[o.status]) + '</span> ' +
+        '<span class="small muted">' + (o.sample ? 'проба <a href="#/sample/' + o.sample.id + '">' + esc(o.sample.code) + '</a>' : 'пробу видалено') + ' · замовлено ' + esc(fmtDay(o.created_at)) + ' · ' + esc(o.kind_name || '') + '</span></p>' +
+        orderSteps(o.status, o.kind) + orderFacts(o) +
         (staff ? '<p class="small">Клієнт: <b>' + esc(o.client_name || '') + '</b>' + (o.scientist_name ? ' · виконує: <b>' + esc(o.scientist_name) + '</b>' : ' · виконавця ще не призначено') + '</p>' : '') +
         (o.note ? '<p class="small">Побажання клієнта: «' + esc(o.note) + '»</p>' : '');
-      if (!staff) h += '<p class="small muted">' + esc({ ordered: 'Замовлення прийнято. Незабаром його візьме в роботу науковець.', in_work: 'Науковець перевіряє виміри й готує висновок.',
+      if (!staff) h += '<p class="small muted">' + esc({ ordered: o.kind === 'visit' ? 'Замовлення прийнято. Кафедра звʼяжеться з вами, щоб домовитися про виїзд.' : o.kind === 'post' ? 'Замовлення прийнято. Чекаємо на вашу посилку з бджолами.' : 'Замовлення прийнято. Незабаром його візьме в роботу науковець.',
+        visit_planned: 'Виїзд на пасіку заплановано, дата вище.', received: 'Бджіл отримано. Незабаром почнеться дослідження.',
+        unfit: 'На жаль, зразок не придатний для дослідження, причина вище. Можна надіслати бджіл ще раз або скасувати замовлення.',
+        in_work: 'Науковець досліджує бджіл і готує висновок.',
         returned: 'Висновок доопрацьовують.', review: 'Висновок готовий і чекає на підтвердження керівника.', approved: 'Висновок підтверджено, незабаром він зʼявиться тут.',
         issued: 'Висновок готовий, він нижче.', cancelled: 'Замовлення скасовано.' }[o.status] || '') + '</p>';
       if (o.return_note && (c.write || staff)) h += '<div class="callout">' + (o.status === 'returned' ? 'Повернуто на виправлення: ' : 'Причина нової версії: ') + esc(o.return_note) + '</div>';
+      if (c.plan) h += '<div class="card"><h3>' + (o.visit ? 'Перенести виїзд' : 'Запланувати виїзд на пасіку') + '</h3>' +
+        '<div class="field"><label for="ord-vdate">Дата виїзду</label><input id="ord-vdate" type="date" value="' + esc((o.visit || {}).date || '') + '"></div>' +
+        '<div class="field"><label for="ord-vwho">Хто їде</label><input id="ord-vwho" maxlength="200" value="' + esc((o.visit || {}).who || '') + '"></div>' +
+        '<div class="field"><label for="ord-vnote">Примітка для клієнта (необовʼязково)</label><input id="ord-vnote" maxlength="1000"></div>' +
+        '<button class="btn primary" id="ord-plan">' + (o.visit ? 'Перенести' : 'Запланувати') + '</button><p class="small muted">Клієнт побачить дату й примітку.</p></div>';
+      if (c.receive) h += '<details class="card"' + (o.status === 'visit_planned' || (o.kind === 'post' && o.status === 'ordered') ? ' open' : '') + '><summary><b>' + (o.kind === 'visit' ? 'Бджіл відібрано' : 'Посилку отримано') + '</b></summary>' +
+        '<div class="field"><label for="ord-rdate">Дата</label><input id="ord-rdate" type="date" value="' + esc(localDay()) + '"></div>' +
+        '<div class="field"><label for="ord-rby">' + (o.kind === 'visit' ? 'Хто відібрав' : 'Хто прийняв') + '</label><input id="ord-rby" maxlength="200" value="' + esc(S.me.name || '') + '"></div>' +
+        '<div class="field"><label for="ord-rhive">Вулик і сімʼя</label><input id="ord-rhive" maxlength="200" placeholder="наприклад, вулик 15, сімʼя 15"></div>' +
+        '<div class="field"><label for="ord-rn">Скільки бджіл</label><input id="ord-rn" type="number" min="0" max="5000"><div class="help">За методикою досліджують щонайменше 30 бджіл із сімʼї.</div></div>' +
+        '<div class="field"><label>Чи придатні для дослідження</label><label class="check"><input type="radio" name="ord-fit" value="yes" checked> так</label><label class="check"><input type="radio" name="ord-fit" value="no"> ні: зіпсовані, замало чи інша причина</label></div>' +
+        '<div class="field"><label for="ord-rnote">Примітка</label><textarea id="ord-rnote" maxlength="1000"></textarea><div class="help">Якщо непридатні, напишіть чому: клієнт побачить це пояснення.</div></div>' +
+        '<button class="btn primary" id="ord-recv">Зберегти</button></details>';
       if (c.assign) h += '<div class="card"><h3>' + (o.scientist_id ? 'Змінити виконавця' : 'Призначити виконавця') + '</h3><div class="field"><label for="ord-sci">Хто виконує</label><select id="ord-sci">' +
         '<option value="">Оберіть…</option>' + (d.scientists || []).map(function (x) { return '<option value="' + x.id + '"' + (x.id == o.scientist_id ? ' selected' : '') + '>' + esc(x.name || ('№ ' + x.id)) + ' (' + esc(x.role_name) + ')</option>'; }).join('') +
         '</select><div class="help">Хто виконує, той не підтверджує: підтвердить інший керівник або адміністратор.</div></div><button class="btn primary" id="ord-assign">Призначити</button></div>';
@@ -3165,6 +3223,10 @@
       set(h);
       var go = function (path, body, msg) { return BMApi.post('/orders/' + id + path, body || {}).then(function () { toast(msg); orderPage(id); }).catch(fail); };
       var b;
+      if ((b = qs('#ord-plan'))) b.addEventListener('click', function () { go('/plan', { date: qs('#ord-vdate').value, who: qs('#ord-vwho').value, note: qs('#ord-vnote').value }, 'Виїзд заплановано'); });
+      if ((b = qs('#ord-recv'))) b.addEventListener('click', function () { var fit = qs('[name=ord-fit]:checked').value;
+        if (fit === 'no' && !confirm('Позначити зразок непридатним? Клієнт побачить пояснення.')) return;
+        go('/receive', { date: qs('#ord-rdate').value, by: qs('#ord-rby').value, hive: qs('#ord-rhive').value, n_bees: qs('#ord-rn').value, fit: fit, note: qs('#ord-rnote').value }, fit === 'yes' ? 'Зразок прийнято' : 'Позначено непридатним'); });
       if ((b = qs('#ord-assign'))) b.addEventListener('click', function () { var v = qs('#ord-sci').value; if (!v) { toast('Оберіть виконавця', true); return; } go('/assign', { scientist_id: +v }, 'Призначено'); });
       if ((b = qs('#ord-save'))) b.addEventListener('click', function () { go('/draft', { text: qs('#ord-text').value }, 'Чернетку збережено'); });
       if ((b = qs('#ord-submit'))) b.addEventListener('click', function () { if (confirm('Надіслати висновок на підтвердження? Поки керівник дивиться, змінити текст не вийде.')) go('/submit', { text: qs('#ord-text').value }, 'Надіслано на підтвердження'); });
@@ -3175,7 +3237,8 @@
       if ((b = qs('#ord-del'))) b.addEventListener('click', function () { if (confirm('Видалити це скасоване замовлення разом з історією? Повернути не вийде.')) BMApi.post('/orders/' + id + '/delete', {}).then(function () { toast('Замовлення видалено'); location.hash = '#/orders'; }).catch(fail); });
       if ((b = qs('#ord-cancel'))) b.addEventListener('click', function () { if (confirm('Скасувати замовлення?')) go('/cancel', {}, 'Скасовано'); });
       on('[data-print]', 'click', function () { document.body.classList.add('ord-print'); window.print(); setTimeout(function () { document.body.classList.remove('ord-print'); }, 500); });
-    }).catch(fail);
+    }).catch(function (e) { set('<p class="small"><a href="#/' + (isStaff() ? 'orders' : 'cabinet') + '">← Назад</a></p><p>' + esc(e.message) + '</p>' +
+      (S.test ? '' : S.canTest ? '<p class="small muted">Тестові замовлення видно лише в тестовому режимі.</p>' : '')); });
   }
 
   function review() {

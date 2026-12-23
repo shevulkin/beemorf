@@ -67,6 +67,8 @@ class Api
         ['POST', '/orders/(\d+)/revise',        'orderRevise'],
         ['POST', '/orders/(\d+)/cancel',        'orderCancel'],
         ['POST', '/orders/(\d+)/delete',        'orderDelete'],
+        ['POST', '/orders/(\d+)/plan',          'orderPlan'],
+        ['POST', '/orders/(\d+)/receive',       'orderReceive'],
         ['POST', '/test/enter',                 'testEnter'],
         ['POST', '/test/exit',                  'testExit'],
         ['POST', '/admin/test/clear',           'testClear'],
@@ -454,6 +456,8 @@ class Api
     private static function orderRevise(int $id): void { Orders::revise($id); }
     private static function orderCancel(int $id): void { Orders::cancel($id); }
     private static function orderDelete(int $id): void { Orders::delete($id); }
+    private static function orderPlan(int $id): void { Orders::plan($id); }
+    private static function orderReceive(int $id): void { Orders::receive($id); }
 
     // Тестовий режим «Спробувати як…» (Test.php).
     private static function testEnter(): void { Test::enter(); }

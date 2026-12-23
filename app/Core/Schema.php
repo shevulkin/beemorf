@@ -10,7 +10,7 @@ declare(strict_types=1);
  */
 class Schema
 {
-    public const VERSION = 14;
+    public const VERSION = 15;
 
     public static function createAll(): void
     {
@@ -240,6 +240,31 @@ class Schema
         self::addColumn('users', 'is_test', "TINYINT(1) NOT NULL DEFAULT 0 AFTER blocked");
         // v13: замовлення висновку (Orders.php). Нові таблиці, наявних даних не торкаються.
         self::createOrders();
+        // v15: як потрапляють бджоли (фото / виїзд на пасіку / пошта), виїзд, приймання зразка, сталий номер дослідження.
+        // Лише нові стовпці й нові значення ENUM: наявні замовлення лишаються як були (kind = photo).
+        self::addColumn('orders', 'code', "VARCHAR(20) NULL AFTER id");
+        if (!DB::val("SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'orders' AND INDEX_NAME = 'uq_order_code'"))
+            DB::query('ALTER TABLE orders ADD UNIQUE KEY uq_order_code (code)');
+        self::addColumn('orders', 'kind', "ENUM('photo','visit','post') NOT NULL DEFAULT 'photo' AFTER note");
+        if (str_contains((string)DB::val("SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'orders' AND COLUMN_NAME = 'kind'"), "'bees'"))
+            DB::query("ALTER TABLE orders MODIFY kind ENUM('photo','visit','post') NOT NULL DEFAULT 'photo'");   // лише локальна чернетка 1.19
+        self::addColumn('orders', 'request', "JSON NULL AFTER kind");
+        self::addColumn('orders', 'visit', "JSON NULL AFTER request");
+        self::addColumn('orders', 'received', "JSON NULL AFTER visit");
+        self::addColumn('orders', 'compare', "VARCHAR(30) NULL AFTER received");
+        if (!str_contains((string)DB::val("SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'orders' AND COLUMN_NAME = 'status'"), "'visit_planned'"))
+            DB::query("ALTER TABLE orders MODIFY status ENUM('ordered','visit_planned','received','unfit','in_work','review','returned','approved','issued','cancelled') NOT NULL DEFAULT 'ordered'");
+        DB::query("UPDATE orders SET code = CONCAT('BM-', YEAR(created_at), '-', LPAD(id, 4, '0')) WHERE code IS NULL");
+        // v14: тестові особи для режиму «Спробувати як…» (Test.php). Наявні люди лишаються is_test = 0.
+        self::addColumn('users', 'is_test', "TINYINT(1) NOT NULL DEFAULT 0 AFTER blocked");
+        // v13: замовлення висновку (Orders.php). Нові таблиці, наявних даних не торкаються.
+        self::createOrders();
+        // v15: приймання зразка й вимірювання в замовленні. Лише нові стовпці й нові значення ENUM: наявні замовлення лишаються як були.
+        self::addColumn('orders', 'kind', "ENUM('photo','bees') NOT NULL DEFAULT 'photo' AFTER note");
+        self::addColumn('orders', 'received', "JSON NULL AFTER kind");
+        self::addColumn('orders', 'compare', "VARCHAR(30) NULL AFTER received");
+        if (!str_contains((string)DB::val("SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'orders' AND COLUMN_NAME = 'status'"), "'received'"))
+            DB::query("ALTER TABLE orders MODIFY status ENUM('ordered','received','unfit','in_work','review','returned','approved','issued','cancelled') NOT NULL DEFAULT 'ordered'");
         // v12: роль «Науковець» (scientist). Лише додаємо значення в ENUM: наявні ролі й записи не змінюються.
         if (!str_contains((string)DB::val("SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'role'"), "'scientist'"))
             DB::query("ALTER TABLE users MODIFY role ENUM('amateur','pro','scientist','expert','admin') NOT NULL DEFAULT 'amateur'");
