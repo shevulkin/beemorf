@@ -99,7 +99,7 @@ class Api
         if ($u) $u['role_name'] = Auth::ROLE_NAMES[$u['role']];
         json_response(['ok' => true, 'user' => $u, 'csrf' => Security::token(),
             'expired' => Auth::$expiredNow,
-            'closed' => Auth::closed(), 'access' => Auth::hasAccess(),
+            'closed' => Auth::closed(), 'access' => Auth::hasAccess(), 'guest_single' => Auth::guestSingle(),
             'access_pending' => Auth::isAdmin() ? (int)DB::val("SELECT COUNT(*) FROM users WHERE access = 'pending' AND access_requested_at IS NOT NULL AND blocked = 0") : 0,
             'google' => GoogleAuth::configured(),
             'notice' => Settings::get('notice'),

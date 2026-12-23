@@ -73,6 +73,8 @@ class Auth
 
     /** Закритий тест (налаштування closed_test): інструменти лише для схвалених. */
     public static function closed(): bool { return Settings::get('closed_test') === '1'; }
+    /** Під час закритого тесту гість може перевірити одне крило (налаштування guest_single). */
+    public static function guestSingle(): bool { return self::closed() && Settings::get('guest_single') === '1'; }
 
     /** Чи можна користуватися інструментами. Експерт і адмін мають доступ завжди. */
     public static function hasAccess(): bool
