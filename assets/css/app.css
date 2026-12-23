@@ -451,3 +451,5 @@ canvas.thumb-pts { max-width: 100%; height: auto; border-radius: 8px; background
 .q-fam-hist svg { max-width: 100%; height: auto; }
 .acc-req { border-color: #f59e0b; }
 .acc-row { display: flex; flex-wrap: wrap; gap: .5rem 1rem; justify-content: space-between; align-items: center; padding: .55rem 0; border-top: 1px solid var(--line); }
+.nav-b { position: relative; }
+.nav-cnt { display: inline-block; min-width: 1.15rem; height: 1.15rem; line-height: 1.15rem; padding: 0 .3rem; margin-left: .2rem; border-radius: 999px; background: #dc2626; color: #fff; font-size: .7rem; font-weight: 700; text-align: center; vertical-align: top; }

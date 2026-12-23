@@ -179,7 +179,8 @@
       items.push(['#/cabinet', 'Кабінет']);
       items.push(['#/docs', 'Документи']);
       if (isExpert()) items.push(['#/review', 'Рецензії']);
-      if (isAdmin()) items.push(['#/admin', window.innerWidth < 700 ? 'Адмін' : 'Адміністрування']);
+      if (isAdmin()) items.push([S.accPending ? '#/admin/overview' : '#/admin', '<span class="nav-b">' + (window.innerWidth < 700 ? 'Адмін' : 'Адміністрування') +
+        (S.accPending ? '<b class="nav-cnt" title="Запити на доступ">' + S.accPending + '</b>' : '') + '</span>']);
       if (window.innerWidth >= 700) items.push([PUB('help'), 'Довідка']);
       items.push(['#/profile', S.me.picture ? '<img class="avatar" src="' + esc(S.me.picture) + '" alt="Профіль" referrerpolicy="no-referrer">' : 'Профіль']);
       if (window.innerWidth >= 700) items.push(['#/logout', 'Вийти']); // на телефоні вихід у Профілі, нижня панель тісна
@@ -2462,7 +2463,7 @@
   function admin(tab) {
     if (!isAdmin()) { set('<p>Лише для адміністраторів.</p>'); return; }
     tab = tab || 'overview';
-    var tabs = [['overview', 'Огляд'], ['stats', 'Аналітика'], ['settings', 'Налаштування'], ['norms', 'Норми рас'], ['users', 'Користувачі'], ['audit', 'Журнал']];
+    var tabs = [['overview', 'Огляд'], ['users', 'Користувачі' + (S.accPending ? ' (' + S.accPending + ' запит)' : '')], ['stats', 'Аналітика'], ['settings', 'Налаштування'], ['norms', 'Норми рас'], ['audit', 'Журнал']];
     set('<h1>Адміністрування</h1><nav class="tabs">' + tabs.map(function (t) {
       return '<a href="#/admin/' + t[0] + '"' + (t[0] === tab ? ' class="on"' : '') + '>' + t[1] + '</a>'; }).join('') + '</nav><div id="tab"></div>');
     var host = qs('#tab');
@@ -2538,9 +2539,9 @@
     }).catch(fail);
   }
   function adminOverview(host) {
-    BMApi.get('/admin/overview').then(function (d) {
-      var s = d.stats, y = d.system;
-      host.innerHTML = '<div class="grid">' + [
+    Promise.all([BMApi.get('/admin/overview'), BMApi.get('/admin/users')]).then(function (rr) {
+      var d = rr[0], s = d.stats, y = d.system;
+      host.innerHTML = accCard(rr[1]) + '<div class="grid">' + [
         [s.users, 'Користувачів'], [s.users_7d, 'Заходили за 7 днів'], [s.apiaries, 'Пасік'], [s.colonies, 'Сімей'], [s.samples, 'Проб'],
         [s.samples_submitted, 'На рецензії'], [s.samples_approved, 'Затверджено'], [s.wings, 'Фото крил'], [s.wings_marked, 'Розмічено'], [fmt(s.storage_mb, 1) + ' МБ', 'Фото на диску']
       ].map(function (k) { return kpi(k[0], k[1]); }).join('') + '</div>' +
@@ -2548,6 +2549,7 @@
           ['Версія сайту', (S.versions || {}).site], ['Розпізнавання', S.algoVer], ['Формули індексів', (S.versions || {}).formulas], ['Норми рас', S.normsVer], ['PHP', y.php], ['База', y.db], ['Схема бази', y.schema], ['upload_max_filesize', y.upload_max_filesize], ['post_max_size', y.post_max_size],
           ['curl (потрібен для Google)', y.curl ? 'так' : 'НІ'], ['Адреса повернення Google', y.google_redirect_uri]
         ].map(function (r) { return '<tr><th>' + esc(r[0]) + '</th><td style="white-space:normal;overflow-wrap:anywhere">' + esc(r[1]) + '</td></tr>'; }).join('') + '</tbody></table></div>';
+      accBind(host, function () { adminOverview(host); });
     }).catch(fail);
   }
   /* Норми українських рас для підказки на «Розрахунку». Раси з повʼязаними підвидами і джерела норм
@@ -2635,19 +2637,32 @@
       });
     }).catch(fail);
   }
+  /* Запити на доступ (закритий тест): одна картка на «Огляді» й у «Користувачах», видна завжди. */
+  function accCard(d) {
+    var req = d.items.filter(function (u) { return u.access === 'pending' && u.access_requested_at && !+u.blocked; });
+    return '<div class="card' + (req.length ? ' acc-req' : '') + '" id="acc-card"><h3>Запити на доступ' + (req.length ? ' (' + req.length + ')' : '') + '</h3>' +
+      '<p class="small muted">Закритий тест ' + (d.closed ? '<b>увімкнено</b>: інструментами користуються лише схвалені.' : '<b>вимкнено</b>: сайт відкритий для всіх.') +
+      ' Хто входить через Google уперше, одразу зʼявляється тут. Перемикач тесту - «Налаштування» → «Доступ».</p>' +
+      (req.length ? req.map(function (u) {
+        return '<div class="acc-row" data-id="' + u.id + '"><div><b>' + esc(u.name || u.email) + '</b> <span class="muted small">' + esc(u.email) + ' · ' + esc(u.access_requested_at) + '</span>' +
+          '<div class="small">' + (u.access_note ? '«' + esc(u.access_note) + '»' : '<span class="muted">про себе не написав(ла)</span>') + '</div></div><div class="btns">' +
+          '<label class="small">Роль <select data-arole>' + Object.keys(d.roles).filter(function (r) { return r !== 'admin'; }).map(function (r) { return '<option value="' + r + '"' + (r === 'amateur' ? ' selected' : '') + '>' + esc(d.roles[r]) + '</option>'; }).join('') + '</select></label>' +
+          '<button class="btn sm primary" data-acc="approved">✓ Схвалити</button><button class="btn sm danger" data-acc="rejected">Відхилити</button></div></div>';
+      }).join('') : '<p class="muted">Нових запитів немає.</p>') + '</div>';
+  }
+  function accBind(host, again) {
+    on('[data-acc]', 'click', function () {
+      var row = this.closest('.acc-row'), id = row.getAttribute('data-id'), a = this.getAttribute('data-acc');
+      var body = a === 'approved' ? { access: a, role: qs('[data-arole]', row).value } : { access: a };
+      BMApi.post('/admin/users/' + id, body).then(function () {
+        toast(a === 'approved' ? 'Доступ відкрито' : 'Запит відхилено'); S.accPending = Math.max(0, (S.accPending || 1) - 1); nav(); again();
+      }).catch(fail);
+    }, host);
+  }
   function adminUsers(host) {
     BMApi.get('/admin/users').then(function (d) {
       var ACC = { approved: 'Схвалено', pending: 'Чекає', rejected: 'Відхилено' };
-      var req = d.items.filter(function (u) { return u.access === 'pending' && u.access_requested_at; });
-      host.innerHTML = '<div class="card' + (req.length ? ' acc-req' : '') + '"><h3>Запити на доступ' + (req.length ? ' (' + req.length + ')' : '') + '</h3>' +
-        '<p class="small muted">Закритий тест ' + (d.closed ? '<b>увімкнено</b>: інструментами користуються лише схвалені.' : '<b>вимкнено</b>: сайт відкритий для всіх.') +
-        ' Перемикач - у «Налаштування» → «Доступ».</p>' +
-        (req.length ? req.map(function (u) {
-          return '<div class="acc-row" data-id="' + u.id + '"><div><b>' + esc(u.name || u.email) + '</b> <span class="muted small">' + esc(u.email) + ' · ' + esc(u.access_requested_at) + '</span>' +
-            (u.access_note ? '<div class="small">«' + esc(u.access_note) + '»</div>' : '') + '</div><div class="btns">' +
-            '<select data-arole>' + Object.keys(d.roles).filter(function (r) { return r !== 'admin'; }).map(function (r) { return '<option value="' + r + '"' + (r === 'amateur' ? ' selected' : '') + '>' + esc(d.roles[r]) + '</option>'; }).join('') + '</select>' +
-            '<button class="btn sm primary" data-acc="approved">Схвалити</button><button class="btn sm danger" data-acc="rejected">Відхилити</button></div></div>';
-        }).join('') : '<p class="muted">Нових запитів немає.</p>') + '</div>' +
+      host.innerHTML = accCard(d) +
         '<form class="card form cols" id="ua"><h3 class="full">Додати людину за поштою</h3>' +
         field('email', 'Пошта Google', '', { type: 'email', required: true }) + selectField('role', 'Роль', 'expert', d.roles) +
         '<div class="full btns"><button class="btn primary">Додати</button></div><p class="full small muted">Роль діятиме з першого входу через Google.</p></form>' +
@@ -2671,11 +2686,7 @@
         var id = this.closest('tr').getAttribute('data-id');
         BMApi.post('/admin/users/' + id, { access: this.value }).then(function () { toast('Доступ змінено'); adminUsers(host); }).catch(function (e) { fail(e); adminUsers(host); });
       });
-      on('[data-acc]', 'click', function () {
-        var row = this.closest('.acc-row'), id = row.getAttribute('data-id'), a = this.getAttribute('data-acc');
-        var body = a === 'approved' ? { access: a, role: qs('[data-arole]', row).value } : { access: a };
-        BMApi.post('/admin/users/' + id, body).then(function () { toast(a === 'approved' ? 'Доступ відкрито' : 'Запит відхилено'); adminUsers(host); }).catch(fail);
-      });
+      accBind(host, function () { adminUsers(host); });
       on('[data-block]', 'click', function () {
         var id = this.closest('tr').getAttribute('data-id');
         BMApi.post('/admin/users/' + id, { blocked: +this.getAttribute('data-block') }).then(function () { adminUsers(host); }).catch(fail);
@@ -2924,7 +2935,7 @@
   function loadMe() {
     return BMApi.get('/me').then(function (d) {
       if (d.expired) toast('Сесію закрито через перерву в роботі або закінчення строку входу. Увійдіть ще раз.', true);
-      S.me = d.user; S.google = d.google; S.limits = d.limits || {}; S.notice = d.notice; S.norms = d.ua_norms || null; S.statsOn = d.stats_on !== false; S.rawOn = d.raw_on !== false; S.algoVer = d.algo_ver || ''; S.closed = !!d.closed; S.access = d.access !== false; S.normsVer = d.norms_ver || ''; S.versions = d.versions || {};
+      S.me = d.user; S.google = d.google; S.limits = d.limits || {}; S.notice = d.notice; S.norms = d.ua_norms || null; S.statsOn = d.stats_on !== false; S.rawOn = d.raw_on !== false; S.algoVer = d.algo_ver || ''; S.closed = !!d.closed; S.access = d.access !== false; S.accPending = d.access_pending || 0; S.normsVer = d.norms_ver || ''; S.versions = d.versions || {};
       var n = document.getElementById('notice');
       if (S.notice) {
         if (!n) { n = document.createElement('div'); n.id = 'notice'; n.className = 'notice'; document.body.insertBefore(n, document.querySelector('main')); }

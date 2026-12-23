@@ -124,8 +124,13 @@ class Auth
             $role = in_array(Settings::get('default_role'), ['amateur', 'pro'], true) ? Settings::get('default_role') : 'amateur';
             $id = DB::insert('users', [
                 'email' => $p['email'], 'google_sub' => $p['sub'], 'name' => $p['name'], 'picture' => $p['picture'],
-                'role' => $role, 'access' => self::closed() ? 'pending' : 'approved', 'ui_mode' => $role === 'pro' ? 'full' : 'simple', 'created_at' => now(),
+                'role' => $role, 'access' => self::closed() ? 'pending' : 'approved',
+                // Вхід у закритому тесті - це вже запит: адмін бачить його одразу, навіть якщо людина не натисне «Попросити доступ».
+                'access_requested_at' => self::closed() ? now() : null, 'ui_mode' => $role === 'pro' ? 'full' : 'simple', 'created_at' => now(),
             ]);
+        }
+        if (!$u && self::closed() && !in_array($p['email'], array_map('mb_strtolower', (array)cfg('admin_emails', [])), true)) {
+            Mailer::accessRequest(['id' => $id, 'name' => $p['name'], 'email' => $p['email']]);
         }
         // Перший адміністратор: пошти з config.local.php → admin_emails.
         if (in_array($p['email'], array_map('mb_strtolower', (array)cfg('admin_emails', [])), true)) {

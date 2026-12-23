@@ -1,0 +1,59 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * Службові листи адміністраторові (поки лише про запити на доступ у закритому тесті).
+ * Відправка - стандартна mail() хостингу. Лист може не дійти чи потрапити в спам, тож усе, про що він,
+ * спершу записано в базу й видно в адмінці; невдала відправка нічого не ламає, лише пишеться в журнал.
+ */
+class Mailer
+{
+    /** Кому: налаштування notify_email, інакше перша пошта з config.local.php → admin_emails. */
+    public static function adminAddress(): ?string
+    {
+        $to = trim((string)Settings::get('notify_email'));
+        if ($to === '') { $list = (array)cfg('admin_emails', []); $to = (string)($list[0] ?? ''); }
+        return filter_var($to, FILTER_VALIDATE_EMAIL) ? $to : null;
+    }
+
+    public static function accessRequest(array $u, bool $followUp = false): void
+    {
+        $to = self::adminAddress();
+        if (!$to) return;
+        $name = trim((string)($u['name'] ?? '')) ?: (string)$u['email'];
+        $subj = ($followUp ? 'BeeMorf: доповнення до запиту на доступ - ' : 'BeeMorf: запит на доступ - ') . $name;
+        $note = trim((string)($u['access_note'] ?? ''));
+        $body = ($followUp ? "Людина доповнила запит на доступ до BeeMorf.\n\n" : "Новий запит на доступ до BeeMorf (закритий тест).\n\n")
+              . "Хто: $name\nПошта: {$u['email']}\n"
+              . ($note !== '' ? "Про себе: $note\n" : "Про себе: (не написала)\n")
+              . "\nСхвалити чи відхилити (після входу на сайт): " . self::absUrl('#/admin/users') . "\n"
+              . "\nЦей лист надіслано автоматично. Відповідати на нього не треба.\n";
+        self::send($to, $subj, $body, 'user:' . ($u['id'] ?? ''));
+    }
+
+    private static function absUrl(string $path): string
+    {
+        $host = $_SERVER['HTTP_HOST'] ?? '';
+        $https = ($_SERVER['HTTPS'] ?? '') === 'on' || ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https';
+        $b = base_url($path);
+        return preg_match('#^https?://#', $b) || $host === '' ? $b : ($https ? 'https://' : 'http://') . $host . $b;
+    }
+
+    private static function send(string $to, string $subj, string $body, string $target): bool
+    {
+        $host = preg_replace('/[^a-z0-9.\-]/i', '', (string)($_SERVER['HTTP_HOST'] ?? 'localhost')) ?: 'localhost';
+        $host = preg_replace('/:\d+$/', '', $host);
+        $from = (string)cfg('mail_from', 'noreply@' . $host);
+        $headers = "From: BeeMorf <$from>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n";
+        $ok = false;
+        try {
+            $ok = @mail($to, '=?UTF-8?B?' . base64_encode($subj) . '?=', chunk_split(base64_encode($body)), $headers, '-f' . $from);
+        } catch (Throwable $e) { $ok = false; }
+        try {
+            DB::insert('audit_log', ['user_id' => null, 'action' => $ok ? 'mail.sent' : 'mail.fail', 'target' => $target,
+                                     'details' => mb_substr($subj, 0, 250), 'created_at' => now()]);
+        } catch (Throwable $e) { error_log('BeeMorf mail log: ' . $e->getMessage()); }
+        if (!$ok) error_log('BeeMorf: лист не надіслано: ' . $subj);
+        return $ok;
+    }
+}

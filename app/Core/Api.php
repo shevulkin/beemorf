@@ -100,6 +100,7 @@ class Api
         json_response(['ok' => true, 'user' => $u, 'csrf' => Security::token(),
             'expired' => Auth::$expiredNow,
             'closed' => Auth::closed(), 'access' => Auth::hasAccess(),
+            'access_pending' => Auth::isAdmin() ? (int)DB::val("SELECT COUNT(*) FROM users WHERE access = 'pending' AND access_requested_at IS NOT NULL AND blocked = 0") : 0,
             'google' => GoogleAuth::configured(),
             'notice' => Settings::get('notice'),
             'stats_on' => Settings::get('stats_enabled') !== '0', 'raw_on' => Settings::get('raw_enabled') !== '0',
@@ -129,8 +130,11 @@ class Api
         $u = Auth::require();
         if ($u['access'] === 'approved') json_response(['ok' => true, 'access' => 'approved']);
         if ($u['access'] === 'rejected') api_error('Запит на доступ відхилено.', 403);
-        DB::update('users', ['access_note' => str_in(input(), 'note', 500), 'access_requested_at' => now()], 'id = ?', [$u['id']]);
+        $note = str_in(input(), 'note', 500);
+        DB::update('users', ['access_note' => $note, 'access_requested_at' => $u['access_requested_at'] ?: now()], 'id = ?', [$u['id']]);
         self::audit('access.request', 'user:' . $u['id'], $u['email']);
+        // Лист: якщо запит уже був (створено при вході) - як доповнення з текстом «про себе».
+        Mailer::accessRequest(['id' => $u['id'], 'name' => $u['name'], 'email' => $u['email'], 'access_note' => $note], (bool)$u['access_requested_at']);
         json_response(['ok' => true, 'access' => 'pending']);
     }
 
