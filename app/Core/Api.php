@@ -66,6 +66,7 @@ class Api
         ['POST', '/orders/(\d+)/issue',         'orderIssue'],
         ['POST', '/orders/(\d+)/revise',        'orderRevise'],
         ['POST', '/orders/(\d+)/cancel',        'orderCancel'],
+        ['POST', '/orders/(\d+)/delete',        'orderDelete'],
         ['GET',  '/reports',                    'reports'],
 
         ['GET',  '/admin/overview',             'adminOverview'],
@@ -199,6 +200,7 @@ class Api
     {
         $u = Auth::require();
         self::own('apiaries', $id, $u);
+        if (Orders::holdsSamples('s.colony_id IN (SELECT id FROM colonies WHERE apiary_id = ?)', [$id])) throw new InvalidArgumentException(self::HELD);
         self::deleteFilesWhere('s.colony_id IN (SELECT id FROM colonies WHERE apiary_id = ?)', [$id]);
         DB::query('DELETE FROM apiaries WHERE id = ?', [$id]);
         RawLog::markDeleted((int)$u['id']);
@@ -232,6 +234,7 @@ class Api
             'queen_since'    => self::dateIn($in, 'queen_since'),
             'notes'          => str_in($in, 'notes', 5000),
         ];
+        self::queenIn($in, $data);
         if (!$data['code']) throw new InvalidArgumentException("Вкажіть номер сім'ї.");
         if ($id) {
             self::own('colonies', $id, $u);
@@ -242,6 +245,14 @@ class Api
             $id = DB::insert('colonies', $data + ['apiary_id' => $apiaryId, 'user_id' => $u['id'], 'created_at' => now()]);
         }
         json_response(['ok' => true, 'item' => DB::row('SELECT * FROM colonies WHERE id = ?', [$id])]);
+    }
+
+    /** Одне поле форми «Матка: імʼя або номер» (queen) розкладаємо на queen_name і queen_beebreed.
+     *  Старі клієнти, що шлють поля окремо, працюють як раніше. */
+    private static function queenIn(array $in, array &$data): void
+    {
+        if (!array_key_exists('queen', $in)) return;
+        [$data['queen_name'], $data['queen_beebreed']] = Family::splitQueen((string)$in['queen'], !empty($in['queen_bb_off']));
     }
 
     private static function dateIn(array $in, string $k): ?string
@@ -259,9 +270,11 @@ class Api
         $u = Auth::require();
         $c = self::own('colonies', $id, $u);
         $in = input();
-        Family::replaceQueen($c, ['queen_beebreed' => str_in($in, 'queen_beebreed', 40), 'queen_name' => str_in($in, 'queen_name', 120),
+        $q = ['queen_beebreed' => str_in($in, 'queen_beebreed', 40), 'queen_name' => str_in($in, 'queen_name', 120),
             'queen_year' => ($v = num_in($in, 'queen_year')) === null ? null : (int)$v, 'queen_origin' => str_in($in, 'queen_origin', 120),
-            'queen_since' => self::dateIn($in, 'queen_since')], (int)$u['id']);
+            'queen_since' => self::dateIn($in, 'queen_since')];
+        self::queenIn($in, $q);
+        Family::replaceQueen($c, $q, (int)$u['id']);
         self::audit('colony.queen', 'colony:' . $id);
         json_response(['ok' => true, 'item' => DB::row('SELECT * FROM colonies WHERE id = ?', [$id])]);
     }
@@ -284,6 +297,7 @@ class Api
     {
         $u = Auth::require();
         self::own('colonies', $id, $u);
+        if (Orders::holdsSamples('s.colony_id = ?', [$id])) throw new InvalidArgumentException(self::HELD);
         self::deleteFilesWhere('s.colony_id = ?', [$id]);
         DB::query('DELETE FROM colonies WHERE id = ?', [$id]);
         RawLog::markDeleted((int)$u['id']);
@@ -386,6 +400,7 @@ class Api
         $u = Auth::require();
         $s = self::own('samples', $id, $u);
         if ($s['status'] === 'approved') throw new InvalidArgumentException('Затверджену пробу видаляє лише адміністратор.');
+        if (Orders::holdsSamples('s.id = ?', [$id])) throw new InvalidArgumentException(self::HELD);
         self::deleteFilesWhere('s.id = ?', [$id]);
         DB::query('DELETE FROM samples WHERE id = ?', [$id]);
         RawLog::markDeleted((int)$u['id']);
@@ -430,6 +445,9 @@ class Api
     private static function orderIssue(int $id): void { Orders::issue($id); }
     private static function orderRevise(int $id): void { Orders::revise($id); }
     private static function orderCancel(int $id): void { Orders::cancel($id); }
+    private static function orderDelete(int $id): void { Orders::delete($id); }
+
+    private const HELD = 'Ця проба має замовлення висновку кафедри, тож видалити її зараз не можна. Якщо замовлення вже не потрібне, попросіть адміністратора його скасувати.';
 
     private static function reviewQueue(): void
     {
@@ -871,7 +889,7 @@ class Api
         return $u;
     }
 
-    private static function audit(string $action, ?string $target = null, ?string $details = null): void
+    public static function audit(string $action, ?string $target = null, ?string $details = null): void
     {
         $u = Auth::user();
         DB::insert('audit_log', ['user_id' => $u['id'] ?? null, 'action' => $action, 'target' => $target,
@@ -974,21 +992,40 @@ class Api
     private static function adminNorms(): void
     {
         self::admin();
-        json_response(['ok' => true, 'norms' => Settings::uaNorms(), 'defaults' => Settings::UA_NORMS_DEFAULT]);
+        json_response(['ok' => true, 'norms' => Settings::uaNorms(), 'defaults' => Settings::UA_NORMS_DEFAULT, 'prev' => self::normsPrevInfo()]);
+    }
+
+    /** Попередня копія норм (перед останнім збереженням, скиданням чи скасуванням): коли й хто. */
+    private static function normsPrevInfo(): ?array
+    {
+        $r = DB::row("SELECT updated_at, updated_by FROM settings WHERE k = 'ua_norms_prev' AND v IS NOT NULL AND v <> ''");
+        if (!$r) return null;
+        return ['at' => $r['updated_at'], 'by' => $r['updated_by'] ? DB::val('SELECT name FROM users WHERE id = ?', [$r['updated_by']]) : null];
     }
 
     private static function adminNormsSave(): void
     {
         $u = self::admin();
         $in = input();
-        if (!empty($in['reset'])) { Settings::set('ua_norms', '', (int)$u['id']); self::audit('settings', null, 'ua_norms: скинуто до методики 09'); }
-        else {
+        // Перед будь-якою зміною зберігаємо, що було (і власні норми, і «типові з коду» = порожньо), щоб зміну можна було скасувати.
+        $cur = (string)(DB::val("SELECT v FROM settings WHERE k = 'ua_norms'") ?? '');
+        if (!empty($in['undo'])) {
+            $prev = DB::val("SELECT v FROM settings WHERE k = 'ua_norms_prev' AND v IS NOT NULL AND v <> ''");
+            if ($prev === null) throw new InvalidArgumentException('Попередньої копії норм немає.');
+            Settings::set('ua_norms', $prev === '-' ? '' : (string)$prev, (int)$u['id']);
+            Settings::set('ua_norms_prev', $cur === '' ? '-' : $cur, (int)$u['id']);
+            self::audit('settings', null, 'ua_norms: скасовано останню зміну');
+        } elseif (!empty($in['reset'])) {
+            Settings::set('ua_norms_prev', $cur === '' ? '-' : $cur, (int)$u['id']);
+            Settings::set('ua_norms', '', (int)$u['id']); self::audit('settings', null, 'ua_norms: скинуто до методики 09');
+        } else {
+            Settings::set('ua_norms_prev', $cur === '' ? '-' : $cur, (int)$u['id']);
             $n = Settings::cleanUaNorms($in['norms'] ?? null);
             Settings::set('ua_norms', json_encode($n, JSON_UNESCAPED_UNICODE), (int)$u['id']);
             self::audit('settings', null, 'ua_norms');
         }
         DB::query('UPDATE samples SET summary_cache = NULL');   // вердикти залежать від норм
-        json_response(['ok' => true, 'norms' => Settings::uaNorms()]);
+        json_response(['ok' => true, 'norms' => Settings::uaNorms(), 'prev' => self::normsPrevInfo()]);
     }
 
     private static function adminSettingsSave(): void

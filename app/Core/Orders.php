@@ -32,6 +32,10 @@ class Orders
     /** Позначка на кожному висновку, доки кафедра не вирішила, чи видає офіційні висновки. */
     public const DISCLAIMER = 'Тестовий висновок, не офіційний документ. Пораховано за фото крил на сайті BeeMorf і перевірено людьми, але це не висновок за наказом Мінагрополітики № 234/2015.';
 
+    /** Час замовлень у UTC, як lm_at і час аналізу: браузер показує його за годинником людини (utcDate у app.js).
+     *  helpers now() дає київський час без позначки, тож браузер додав би зсув двічі. */
+    private static function utc(): string { return gmdate('Y-m-d H:i:s'); }
+
     public static function enabled(): bool { return Settings::get('orders_enabled') === '1'; }
 
     private static function canOrder(): bool { return Auth::is('amateur', 'pro'); }
@@ -40,7 +44,7 @@ class Orders
     private static function log(int $orderId, int $userId, string $action, ?string $note = null): void
     {
         DB::insert('order_log', ['order_id' => $orderId, 'user_id' => $userId, 'action' => $action,
-                                 'note' => $note, 'created_at' => now()]);
+                                 'note' => $note, 'created_at' => self::utc()]);
     }
 
     /** Змінити стан, лише якщо він ще той, який бачила людина (два вікна одночасно не зіпсують даних). */
@@ -48,7 +52,7 @@ class Orders
     {
         $in = implode(',', array_fill(0, count($from), '?'));
         $sets = []; $p = [];
-        foreach ($data + ['updated_at' => now()] as $k => $v) { $sets[] = "`$k` = ?"; $p[] = $v; }
+        foreach ($data + ['updated_at' => self::utc()] as $k => $v) { $sets[] = "`$k` = ?"; $p[] = $v; }
         $n = DB::query('UPDATE orders SET ' . implode(', ', $sets) . " WHERE id = ? AND status IN ($in)", array_merge($p, [$id], $from))->rowCount();
         if ($n !== 1) {
             $now = (string)DB::val('SELECT status FROM orders WHERE id = ?', [$id]);
@@ -79,7 +83,7 @@ class Orders
         $u = Auth::require();
         $sql = "SELECT o.id, o.status, o.ver, o.created_at, o.updated_at, o.client_id, o.scientist_id, s.code AS sample_code,
                        c.name AS client_name, sc.name AS scientist_name
-                FROM orders o JOIN samples s ON s.id = o.sample_id JOIN users c ON c.id = o.client_id
+                FROM orders o LEFT JOIN samples s ON s.id = o.sample_id JOIN users c ON c.id = o.client_id
                 LEFT JOIN users sc ON sc.id = o.scientist_id";
         if (Auth::isExpert()) $items = DB::all("$sql ORDER BY FIELD(o.status,'ordered','review','returned','in_work','approved','issued','cancelled'), o.id DESC LIMIT 500");
         else $items = DB::all("$sql WHERE o.client_id = ? OR o.scientist_id = ? ORDER BY o.id DESC LIMIT 500", [$u['id'], $u['id']]);
@@ -126,6 +130,7 @@ class Orders
                      'client_name' => DB::val('SELECT name FROM users WHERE id = ?', [$o['client_id']])];
         }
         $can = [
+            'delete'  => Auth::isAdmin() && $o['status'] === 'cancelled',
             'cancel'  => ($isClient && $o['status'] === 'ordered') || (Auth::isAdmin() && in_array($o['status'], ['ordered', 'in_work', 'returned', 'review'], true)),
             'assign'  => $staff && in_array($o['status'], ['ordered', 'in_work', 'returned'], true),
             'write'   => $isSci && in_array($o['status'], ['in_work', 'returned'], true),
@@ -169,7 +174,7 @@ class Orders
         $note = trim(mb_substr((string)($in['note'] ?? ''), 0, 1000)) ?: null;
         $id = DB::tx(function () use ($u, $sid, $note) {
             $id = DB::insert('orders', ['client_id' => $u['id'], 'sample_id' => $sid, 'note' => $note, 'status' => 'ordered',
-                                        'ver' => 1, 'created_at' => now(), 'updated_at' => now()]);
+                                        'ver' => 1, 'created_at' => self::utc(), 'updated_at' => self::utc()]);
             self::log($id, (int)$u['id'], 'ordered', $note);
             return $id;
         });
@@ -235,7 +240,7 @@ class Orders
                 self::move($id, ['review'], ['status' => 'approved']);
                 DB::insert('order_versions', ['order_id' => $id, 'ver' => (int)$o['ver'], 'text' => (string)$o['text'],
                     'snapshot' => json_encode(self::snapshot((int)$o['sample_id']), JSON_UNESCAPED_UNICODE),
-                    'author_id' => $o['scientist_id'], 'approved_by' => $u['id'], 'approved_at' => now()]);
+                    'author_id' => $o['scientist_id'], 'approved_by' => $u['id'], 'approved_at' => self::utc()]);
                 self::log($id, (int)$u['id'], 'approved', 'версія ' . $o['ver']);
             });
         } else {
@@ -256,7 +261,7 @@ class Orders
         $o = self::load($id);
         DB::tx(function () use ($id, $o, $u) {
             self::move($id, ['approved'], ['status' => 'issued']);
-            DB::query('UPDATE order_versions SET issued_at = ? WHERE order_id = ? AND ver = ? AND issued_at IS NULL', [now(), $id, $o['ver']]);
+            DB::query('UPDATE order_versions SET issued_at = ? WHERE order_id = ? AND ver = ? AND issued_at IS NULL', [self::utc(), $id, $o['ver']]);
             self::log($id, (int)$u['id'], 'issued', 'версія ' . $o['ver']);
         });
         json_response(['ok' => true]);
@@ -290,6 +295,30 @@ class Orders
             self::move($id, $from, ['status' => 'cancelled']);
             self::log($id, (int)$u['id'], 'cancelled', $note);
         });
+        json_response(['ok' => true]);
+    }
+
+    /** Чи тримає замовлення пробу: поки воно не скасоване, пробу (сімʼю, пасіку) видалити не можна,
+     *  бо висновок посилається на її фото й точки. $where про samples s. */
+    public static function holdsSamples(string $where, array $params): bool
+    {
+        if (!Schema::ready() || !DB::val("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'orders'")) return false;
+        return (bool)DB::val("SELECT 1 FROM orders o JOIN samples s ON s.id = o.sample_id WHERE o.status <> 'cancelled' AND ($where) LIMIT 1", $params);
+    }
+
+    /** Видалити скасоване замовлення (наприклад, тестове): лише адміністратор, з записом у журнал. */
+    public static function delete(int $id): void
+    {
+        $u = Auth::require();
+        if (!Auth::isAdmin()) api_error('Видаляти замовлення може лише адміністратор.', 403);
+        $o = self::load($id);
+        if ($o['status'] !== 'cancelled') throw new InvalidArgumentException('Видалити можна лише скасоване замовлення. Спершу натисніть «Скасувати замовлення».');
+        DB::tx(function () use ($id) {
+            DB::query('DELETE FROM order_log WHERE order_id = ?', [$id]);
+            DB::query('DELETE FROM order_versions WHERE order_id = ?', [$id]);
+            DB::query('DELETE FROM orders WHERE id = ?', [$id]);
+        });
+        Api::audit('order.delete', 'order:' . $id, 'проба ' . $o['sample_id']);
         json_response(['ok' => true]);
     }
 }

@@ -620,3 +620,14 @@ main h2::after { content: ""; display: block; width: 2.4rem; height: 2px; border
 .ord-log li { padding: .45rem 0; border-top: 1px solid var(--line); }
 @media print { body.ord-print header, body.ord-print nav, body.ord-print main > :not(.ord-doc), body.ord-print .no-print { display: none !important; } body.ord-print .ord-doc { box-shadow: none; } }
 .ord-tbl { width: 100%; } .ord-tbl th, .ord-tbl td { white-space: normal; overflow-wrap: anywhere; }
+.linkish { background: none; border: 0; padding: 0; font: inherit; color: var(--accent-ink); text-decoration: underline; cursor: pointer; }
+.n-reset-box { margin-top: 1.6rem; } .n-reset-box summary { cursor: pointer; color: var(--muted); }
+/* Сімʼя за номером */
+.fam-pick input { width: 100%; margin-top: .4rem; font-size: 1.05rem; }
+.fp-list { display: flex; flex-direction: column; gap: .35rem; margin-top: .5rem; }
+.fp-cap { margin: .2rem 0 0; }
+.fp-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: .15rem .6rem; text-align: left; padding: .7rem .8rem; min-height: 48px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--card-2); color: var(--ink); font: inherit; cursor: pointer; }
+.fp-row:hover, .fp-row:focus-visible { border-color: var(--accent); }
+.fp-row b { font-family: var(--font-h); }
+.fp-add { padding: .5rem 0; }
+.fp-add select { margin: 0 .4rem .4rem; }

@@ -48,6 +48,9 @@
   function utcDate(s) { return s ? new Date(String(s).replace(' ', 'T') + (/Z$|[+-]\d\d:?\d\d$/.test(s) ? '' : 'Z')) : null; }
   function fmtDay(s) { var d = /^\d{4}-\d{2}-\d{2}$/.test(s || '') ? new Date(s + 'T12:00:00') : utcDate(s); return d && !isNaN(d) ? d.toLocaleDateString(LANG === 'en' ? 'en-GB' : 'uk-UA') : ''; }
   function fmtWhen(s) { var d = s instanceof Date ? s : utcDate(s); return d && !isNaN(d) ? d.toLocaleString(LANG === 'en' ? 'en-GB' : 'uk-UA', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''; }
+  /* Поля, які сервер пише функцією now() (київський час без позначки поясу: вхід, запити на доступ, журнал адмінки),
+     показуємо як є, без перерахунку з UTC. */
+  function kyivWhen(s) { var m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/.exec(s || ''); return m ? m[3] + '.' + m[2] + '.' + m[1] + ', ' + m[4] + ':' + m[5] : ''; }
   function localDay() { var d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
   function qsa(sel, root) { return Array.prototype.slice.call((root || $view).querySelectorAll(sel)); }
   function on(sel, ev, fn, root) { qsa(sel, root).forEach(function (el) { el.addEventListener(ev, fn); }); }
@@ -2139,10 +2142,11 @@
 
   // ───────────────────────────────────────────── кабінет ───
   function cabinet() {
-    set('<h1>Мої пасіки</h1><div id="list"><p class="muted">Завантаження…</p></div>' +
+    set('<h1>Мої пасіки</h1><div id="fam-pick"></div><div id="list"><p class="muted">Завантаження…</p></div>' +
       '<div class="btns"><button class="btn primary" id="add">+ Додати пасіку</button></div><div id="form"></div><div id="ord-mine"></div><div id="fam-all"></div>' +
       (full() ? '' : '<div class="callout info small">Порядок роботи: пасіка → сімʼя → проба → фото крил → точки → результат. ' +
                      'Повний набір полів методики вмикається в <a href="#/profile">профілі</a> («Повний режим»).</div>'));
+    famPicker(qs('#fam-pick'), function (c) { location.hash = '#/colony/' + c.id; });
     BMApi.get('/apiaries').then(function (d) {
       qs('#list').innerHTML = d.items.length ? '<ul class="list">' + d.items.map(function (a) {
         return '<li><a href="#/apiary/' + a.id + '"><div class="grow"><div class="title">' + esc(a.name) + '</div><div class="small muted">' +
@@ -2166,6 +2170,57 @@
       h.innerHTML = '<h2>Мої замовлення висновку</h2>' + orderList(mine, d.statuses);
     }).catch(function () {});
     qs('#add').addEventListener('click', function () { apiaryForm(qs('#form'), {}, function (a) { location.hash = '#/apiary/' + a.id; }); this.remove(); });
+  }
+
+  /* Сімʼя за номером: людина вводить номер, сайт підказує з її сімей (номер, пасіка, матка, дата останнього аналізу),
+     щоб не сплутати однакові номери на різних пасіках. Без введення: кілька останніх, з якими працювали.
+     Якщо такого номера немає: «Додати сімʼю 15» тут же, лише після натискання (мовчки не створюємо). Лише свої сімʼї. */
+  function famPicker(host, onPick) {
+    if (!host) return;
+    host.innerHTML = '<div class="card fam-pick"><label for="fp-q"><b>Сімʼя за номером</b></label>' +
+      '<input id="fp-q" type="search" autocomplete="off" placeholder="Введіть номер сімʼї, наприклад 15" aria-describedby="fp-help">' +
+      '<div id="fp-list" class="fp-list" role="listbox"></div><p class="small muted" id="fp-help">Почніть вводити номер. Enter відкриває сімʼю, якщо збіг один.</p></div>';
+    var inp = qs('#fp-q', host), list = qs('#fp-list', host), cols = [], aps = [];
+    var norm = function (v) { return String(v || '').toLowerCase().replace(/[\s№#-]+/g, ''); };
+    var row = function (c) {
+      return '<button type="button" class="fp-row" role="option" data-id="' + c.id + '"><b>№ ' + esc(c.code) + '</b><span class="small">' + esc(c.apiary) +
+        (c.queen ? ' · матка ' + esc(c.queen) : '') + '</span><span class="small muted">' + (c.last_at ? 'аналіз ' + esc(fmtDay(c.last_at)) : 'аналізів ще немає') + '</span></button>';
+    };
+    var found = [];
+    var draw = function () {
+      var q = norm(inp.value);
+      if (!q) {
+        found = cols.slice().sort(function (a, b) { return String(b.last_at || '').localeCompare(String(a.last_at || '')) || b.id - a.id; }).slice(0, 4);
+        list.innerHTML = found.length ? '<p class="small muted fp-cap">Останні:</p>' + found.map(row).join('') : '';
+      } else {
+        var exact = cols.filter(function (c) { return norm(c.code) === q; });
+        found = exact.concat(cols.filter(function (c) { return norm(c.code) !== q && norm(c.code).indexOf(q) === 0; })).slice(0, 8);
+        list.innerHTML = found.map(row).join('') + (exact.length ? '' : '<div class="fp-add" id="fp-add"></div>');
+        var ad = qs('#fp-add', host);
+        if (ad) {
+          var code = inp.value.trim();
+          if (!aps.length) ad.innerHTML = '<p class="small muted">Сімʼї № ' + esc(code) + ' немає. Щоб її додати, спершу додайте пасіку.</p>';
+          else ad.innerHTML = '<p class="small">Сімʼї № ' + esc(code) + ' ще немає.</p>' + (aps.length > 1 ? '<label class="small">На пасіці <select id="fp-ap">' +
+            aps.map(function (a) { return '<option value="' + a.id + '">' + esc(a.name) + '</option>'; }).join('') + '</select></label>' : '') +
+            '<button type="button" class="btn sm" id="fp-new">+ Додати сімʼю ' + esc(code) + (aps.length === 1 ? ' на пасіку «' + esc(aps[0].name) + '»' : '') + '</button>';
+          var nb = qs('#fp-new', host);
+          if (nb) nb.addEventListener('click', function () {
+            var apId = aps.length > 1 ? +qs('#fp-ap', host).value : aps[0].id;
+            nb.disabled = true;
+            BMApi.post('/colonies', { apiary_id: apId, code: code }).then(function (d) { toast('Сімʼю № ' + code + ' додано'); onPick(d.item); }).catch(function (e) { nb.disabled = false; fail(e); });
+          });
+        }
+      }
+      qsa('.fp-row', list).forEach(function (b) { b.addEventListener('click', function () {
+        var id = +b.getAttribute('data-id'); onPick(cols.filter(function (c) { return c.id === id; })[0]); }); });
+    };
+    inp.addEventListener('input', draw);
+    inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); if (found.length === 1 || (found.length && norm(found[0].code) === norm(inp.value))) onPick(found[0]); } });
+    Promise.all([BMApi.get('/analytics/colonies'), BMApi.get('/apiaries')]).then(function (rr) {
+      cols = rr[0].items || []; aps = rr[1].items || [];
+      if (!cols.length && !aps.length) { host.innerHTML = ''; return; }
+      draw();
+    }).catch(function () { host.innerHTML = ''; });
   }
 
   function apiaryForm(host, a, done) {
@@ -2256,16 +2311,40 @@
     }).catch(fail);
   }
 
+  /* Матка: одне поле «імʼя або номер». Номер BeeBreed (країна і 4 числа, останнє рік) сайт розпізнає сам, і всередині тексту,
+     і пише дрібно під полем, що розпізнав. Це підказка: позначку можна прибрати, тоді все піде в імʼя. Розбирає сервер (queenIn). */
+  var BB_RE = /(^|[^A-Za-z])([A-Za-z]{2})[-\s\/]+(\d{1,4})[-\s\/]+(\d{1,5})[-\s\/]+(\d{1,6})[-\s\/]+((?:19|20)\d{2})(?!\d)/;
   function queenFields(c) {
+    var val = [c.queen_name, c.queen_beebreed].filter(Boolean).join(' ');
     return '<p class="full small muted" style="margin:.4rem 0 0">Матка цієї сімʼї. Результати рахуємо окремо для кожної матки: після заміни рахунок бджіл починається заново.</p>' +
-      field('queen_name', 'Назва матки', c.queen_name, { placeholder: 'наприклад, К-17 від Петренка' }) +
+      '<div class="field"><label for="f-queen">Матка: імʼя або номер</label><input name="queen" id="f-queen" value="' + esc(val) + '" placeholder="наприклад, К-17 від Петренка" autocomplete="off">' +
+      '<input type="hidden" name="queen_bb_off" value=""><div class="help q-bb" aria-live="polite"></div></div>' +
       field('queen_year', 'Рік виведення матки', c.queen_year, { type: 'number' }) +
-      field('queen_since', 'Дата підсадки', c.queen_since, { type: 'date' }) +
-      // Номер BeeBreed: 5 частин (країна-спілка-селекціонер-номер у книзі-рік). Формат жорстко не перевіряємо.
-      '<details class="full q-more"' + (c.queen_beebreed ? ' open' : '') + '><summary class="small">Додатково</summary>' +
-      field('queen_beebreed', 'Міжнародний номер матки (BeeBreed), якщо є', c.queen_beebreed, { placeholder: 'наприклад, DE-4-12-7-2014',
-        help: 'Лише для маток із європейської бази BeeBreed. Немає номера, лишіть порожнім.' }) + '</details>';
+      field('queen_since', 'Дата підсадки', c.queen_since, { type: 'date' });
   }
+  function bindQueen(form) {
+    var inp = qs('#f-queen', form); if (!inp) return;
+    var off = qs('[name=queen_bb_off]', form), hint = qs('.q-bb', form), yr = qs('[name=queen_year]', form);
+    var show = function () {
+      var m = BB_RE.exec(inp.value);
+      if (!m || off.value) { hint.innerHTML = off.value && m ? 'Не вважаємо номером BeeBreed. <button type="button" class="linkish" data-bb="on">Це номер</button>' : ''; bind(); return; }
+      var y = m[6], cy = yr && yr.value;
+      hint.innerHTML = 'Номер BeeBreed: ' + esc(countryName(m[2].toUpperCase())) + ', рік народження ' + y + '. ' +
+        (yr && !cy ? '<button type="button" class="linkish" data-bb="year">Вписати рік ' + y + '</button> · ' : '') +
+        (cy && cy !== y ? '<span class="bad-t">Рік нижче інший (' + esc(cy) + ').</span> ' : '') +
+        '<button type="button" class="linkish" data-bb="off">Це не номер</button>';
+      bind();
+    };
+    var bind = function () {
+      qsa('[data-bb]', hint).forEach(function (b) { b.addEventListener('click', function () {
+        var k = b.getAttribute('data-bb');
+        if (k === 'off') off.value = '1'; else if (k === 'on') off.value = ''; else if (k === 'year') yr.value = BB_RE.exec(inp.value)[6];
+        show();
+      }); });
+    };
+    inp.addEventListener('input', show); if (yr) yr.addEventListener('input', show); show();
+  }
+
   function queenText(q) {
     var t = [q.beebreed_id || q.queen_beebreed, q.name || q.queen_name].filter(Boolean).join(' · ');
     var y = q.year || q.queen_year;
@@ -2311,6 +2390,7 @@
         h.innerHTML = '<form class="form cols" id="qf"><p class="full small">Поточну матку збережемо в історії, а нова почне свій рахунок бджіл з дати підсадки. Проби з датою відбору до цього дня лишаться за попередньою маткою.</p>' +
           queenFields({ queen_since: localDay() }) + dictField(S.forms.sheets.passport.fields.filter(function (f) { return f.key === 'queen_origin'; })[0], '') +
           '<div class="full btns"><button class="btn primary">Зберегти нову матку</button></div></form>';
+        bindQueen(qs('#qf', h));
         qs('#qf', h).addEventListener('submit', function (e) {
           e.preventDefault();
           BMApi.post('/colonies/' + colonyId + '/queen', formData(this)).then(function () { toast('Нову матку збережено'); colony(colonyId); }).catch(fail);
@@ -2348,6 +2428,7 @@
       field('notes', 'Примітки', c.notes, { textarea: true, full: true }) +
       '<div class="full btns"><button class="btn primary">Зберегти</button>' + (c.id ? '<button type="button" class="btn danger" id="del">Видалити сімʼю</button>' : '') + '</div></form>';
     var f = qs('#cf', host);
+    bindQueen(f);
     f.addEventListener('submit', function (e) {
       e.preventDefault();
       var body = formData(f); body.apiary_id = c.apiary_id;
@@ -3007,7 +3088,7 @@
   var ORD_CLS = { ordered: 'warn', in_work: 'p', review: 'warn', returned: 'bad', approved: 'ok', issued: 'ok', cancelled: '' };
   function orderList(items, st) {
     return '<ul class="list">' + items.map(function (o) {
-      return '<li><a href="#/order/' + o.id + '"><div class="grow"><div class="title">Замовлення № ' + o.id + ' <span class="small muted">проба ' + esc(o.sample_code) + '</span></div>' +
+      return '<li><a href="#/order/' + o.id + '"><div class="grow"><div class="title">Замовлення № ' + o.id + ' <span class="small muted">проба ' + esc(o.sample_code || 'видалено') + '</span></div>' +
         '<div class="small"><span class="badge ' + (ORD_CLS[o.status] || '') + '">' + esc(st[o.status] || o.status) + '</span>' +
         (o.client_name ? ' · клієнт ' + esc(o.client_name) : '') + (o.scientist_name && o.role !== 'client' ? ' · виконує ' + esc(o.scientist_name) : '') +
         ' · ' + esc(fmtDay(o.updated_at)) + '</div></div><span class="chev"></span></a></li>';
@@ -3048,7 +3129,7 @@
       var o = d.order, c = d.can, st = d.statuses, staff = o.client_name !== undefined;
       var h = '<p class="small"><a href="' + (isStaff() ? '#/orders' : '#/cabinet') + '">← ' + (isStaff() ? 'Замовлення' : 'Кабінет') + '</a></p>' +
         '<h1>Замовлення № ' + o.id + '</h1><p><span class="badge ' + (ORD_CLS[o.status] || '') + '">' + esc(st[o.status]) + '</span> ' +
-        '<span class="small muted">проба <a href="#/sample/' + o.sample.id + '">' + esc(o.sample.code) + '</a> · замовлено ' + esc(fmtDay(o.created_at)) + '</span></p>' +
+        '<span class="small muted">' + (o.sample ? 'проба <a href="#/sample/' + o.sample.id + '">' + esc(o.sample.code) + '</a>' : 'пробу видалено') + ' · замовлено ' + esc(fmtDay(o.created_at)) + '</span></p>' +
         orderSteps(o.status) +
         (staff ? '<p class="small">Клієнт: <b>' + esc(o.client_name || '') + '</b>' + (o.scientist_name ? ' · виконує: <b>' + esc(o.scientist_name) + '</b>' : ' · виконавця ще не призначено') + '</p>' : '') +
         (o.note ? '<p class="small">Побажання клієнта: «' + esc(o.note) + '»</p>' : '');
@@ -3062,7 +3143,7 @@
       if (d.summary && (c.write || o.status === 'review') && staff) {
         var sm = d.summary;
         h += '<div class="card"><h3>Показники проби зараз</h3><p class="small">Крил: <b>' + (sm.n_wings || 0) + '</b>' + (sm.ci_goetze_mean != null ? ' · КІ (Гетце): <b>' + fmt(sm.ci_goetze_mean, 2) + '</b>' : '') +
-          (sm.ci_alpatov_mean != null ? ' · КІ (Алпатов): <b>' + fmt(sm.ci_alpatov_mean, 1) + ' %</b>' : '') + '</p><p class="small"><a href="#/sample/' + o.sample.id + '">Відкрити пробу: фото крил і точки</a></p></div>';
+          (sm.ci_alpatov_mean != null ? ' · КІ (Алпатов): <b>' + fmt(sm.ci_alpatov_mean, 1) + ' %</b>' : '') + '</p><p class="small"><a href="#/sample/' + (o.sample ? o.sample.id : 0) + '">Відкрити пробу: фото крил і точки</a></p></div>';
       }
       if (c.write) h += '<div class="card"><h3>Висновок, версія ' + o.ver + '</h3><div class="field"><label for="ord-text">Текст висновку</label><textarea id="ord-text" rows="8" maxlength="20000">' + esc(o.text || '') + '</textarea>' +
         '<div class="help">Що виміряно, з якими нормами порівняно і до якої раси проба найближча. Не пишіть, що висновок відповідає наказу № 234/2015: для цього потрібні 30 бджіл і виміри під мікроскопом.</div></div>' +
@@ -3077,6 +3158,7 @@
       if (c.revise) h += '<details class="card"><summary>Потрібно виправити підтверджений висновок</summary><div class="field"><label for="ord-why">Чому потрібна нова версія</label><textarea id="ord-why" maxlength="1000"></textarea></div>' +
         '<button class="btn" id="ord-revise">Почати нову версію</button><p class="small muted">Попередня версія лишиться як є. Нова знову пройде підтвердження.</p></details>';
       if (c.cancel) h += '<div class="btns"><button class="btn danger sm" id="ord-cancel">Скасувати замовлення</button></div>';
+      if (c.delete) h += '<div class="btns"><button class="btn danger sm" id="ord-del">Видалити замовлення</button></div><p class="small muted">Наприклад, тестове. Замовлення зникне разом з історією, у журналі адмінки лишиться запис.</p>';
       h += '<h2>Історія</h2><ul class="ord-log">' + d.log.map(function (l) {
         return '<li><span class="small muted">' + esc(fmtWhen(l.created_at)) + '</span> ' + esc(ORD_ACT[l.action] || l.action) + (l.name ? ' · ' + esc(l.name) + (l.role_name ? ' (' + esc(l.role_name) + ')' : '') : '') +
           (l.note ? '<div class="small">' + esc(l.note) + '</div>' : '') + '</li>'; }).join('') + '</ul>';
@@ -3090,6 +3172,7 @@
       if ((b = qs('#ord-back'))) b.addEventListener('click', function () { go('/review', { decision: 'return', note: qs('#ord-rnote').value }, 'Повернуто на виправлення'); });
       if ((b = qs('#ord-issue'))) b.addEventListener('click', function () { go('/issue', {}, 'Видано клієнту'); });
       if ((b = qs('#ord-revise'))) b.addEventListener('click', function () { go('/revise', { note: qs('#ord-why').value }, 'Розпочато нову версію'); });
+      if ((b = qs('#ord-del'))) b.addEventListener('click', function () { if (confirm('Видалити це скасоване замовлення разом з історією? Повернути не вийде.')) BMApi.post('/orders/' + id + '/delete', {}).then(function () { toast('Замовлення видалено'); location.hash = '#/orders'; }).catch(fail); });
       if ((b = qs('#ord-cancel'))) b.addEventListener('click', function () { if (confirm('Скасувати замовлення?')) go('/cancel', {}, 'Скасовано'); });
       on('[data-print]', 'click', function () { document.body.classList.add('ord-print'); window.print(); setTimeout(function () { document.body.classList.remove('ord-print'); }, 500); });
     }).catch(fail);
@@ -3240,7 +3323,8 @@
     ['mass_min', 'Маса від, мг'], ['mass_max', 'Маса до, мг'], ['wl_min', 'Крило від, мм'], ['wl_max', 'Крило до, мм'], ['hi_min', 'Гантельний від'], ['hi_max', 'Гантельний до']];
   var COLOURS = ['сірий', 'світло-сірий', 'темно-сірий'];
   function adminNorms(host) {
-    BMApi.get('/admin/norms').then(function (d) { draw(JSON.parse(JSON.stringify(d.norms))); }).catch(fail);
+    var PREV = null;
+    BMApi.get('/admin/norms').then(function (d) { PREV = d.prev; draw(JSON.parse(JSON.stringify(d.norms))); }).catch(fail);
     function num(v) { return v == null ? '' : String(v); }
     function draw(N) {
       host.innerHTML = '<p class="muted">Ці норми показуються в підказці «Українські раси» на сторінці «Розрахунок», коли проба за формою крила близька до повʼязаного підвиду. ' +
@@ -3264,7 +3348,12 @@
             '</tbody></table></div><div class="btns"><button type="button" class="btn sm danger" data-sdel="' + k + '">Видалити джерело</button></div></fieldset>';
         }).join('') +
         '<div class="btns"><button type="button" class="btn" id="n-src">+ Джерело норм</button></div>' +
-        '<div class="btns"><button type="button" class="btn primary" id="n-save">Зберегти норми</button><button type="button" class="btn" id="n-reset">Повернути норми методики 09</button></div>';
+        '<div class="btns"><button type="button" class="btn primary" id="n-save">Зберегти норми</button>' +
+        (PREV ? '<button type="button" class="btn" id="n-undo">Скасувати останню зміну</button>' : '') + '</div>' +
+        (PREV ? '<p class="small muted">Перед кожним збереженням чи скиданням сайт зберігає попередню копію норм. Остання копія: ' + esc(kyivWhen(PREV.at)) + (PREV.by ? ', ' + esc(PREV.by) : '') + '.</p>' : '') +
+        '<details class="n-reset-box"><summary class="small">Почати з початкових норм</summary><p class="small">Кнопка нижче замінює всю таблицю норм на початковий набір з коду сайту: усі раси й джерела (наказ № 234/2015, чинна методика, монографія 2021, міжнародні стандарти). ' +
+        'Ваші зміни в таблиці зникнуть, але їх можна повернути кнопкою «Скасувати останню зміну». Проби, крила й сімʼї не змінюються, висновки про расу перераховуються за новими нормами.</p>' +
+        '<button type="button" class="btn sm danger" id="n-reset">Повернути початкові норми</button></details>';
       function collect() {
         qsa('[data-rn]', host).forEach(function (el) { N.races[+el.getAttribute('data-rn')].name = el.value; });
         qsa('[data-rg]', host).forEach(function (el) { N.races[+el.getAttribute('data-rg')].group = el.value; });
@@ -3290,11 +3379,16 @@
       qsa('[data-rdel]', host).forEach(function (b) { b.addEventListener('click', function () { collect(); N.races.splice(+b.getAttribute('data-rdel'), 1); draw(N); }); });
       qsa('[data-sdel]', host).forEach(function (b) { b.addEventListener('click', function () { collect(); N.sources.splice(+b.getAttribute('data-sdel'), 1); draw(N); }); });
       qs('#n-save', host).addEventListener('click', function () {
-        BMApi.post('/admin/norms', { norms: collect() }).then(function (r) { toast('Норми збережено'); S.norms = r.norms; draw(JSON.parse(JSON.stringify(r.norms))); }).catch(fail);
+        BMApi.post('/admin/norms', { norms: collect() }).then(function (r) { toast('Норми збережено'); S.norms = r.norms; PREV = r.prev; draw(JSON.parse(JSON.stringify(r.norms))); }).catch(fail);
       });
       qs('#n-reset', host).addEventListener('click', function () {
-        if (!window.confirm('Повернути норми з методики 09? Ваші зміни буде втрачено.')) return;
-        BMApi.post('/admin/norms', { reset: 1 }).then(function (r) { toast('Повернуто норми методики 09'); S.norms = r.norms; draw(JSON.parse(JSON.stringify(r.norms))); }).catch(fail);
+        if (!window.confirm('Повернути початкові норми? Поточну таблицю буде збережено як копію, її можна повернути кнопкою «Скасувати останню зміну».')) return;
+        BMApi.post('/admin/norms', { reset: 1 }).then(function (r) { toast('Повернуто початкові норми'); S.norms = r.norms; PREV = r.prev; draw(JSON.parse(JSON.stringify(r.norms))); }).catch(fail);
+      });
+      var ub = qs('#n-undo', host);
+      if (ub) ub.addEventListener('click', function () {
+        if (!window.confirm('Повернути норми, які були до останньої зміни? Поточні теж збережуться як копія.')) return;
+        BMApi.post('/admin/norms', { undo: 1 }).then(function (r) { toast('Останню зміну скасовано'); S.norms = r.norms; PREV = r.prev; draw(JSON.parse(JSON.stringify(r.norms))); }).catch(fail);
       });
     }
   }
@@ -3358,7 +3452,7 @@
       var rej = d.items.filter(function (u) { return u.access === 'rejected' && !+u.blocked; });
       var card = function (u) {
         var st = personState(u), me = u.id == d.me, hasData = +u.n_samples + +u.n_wings + +u.n_apiaries > 0;
-        var seen = +u.has_google ? (u.last_login_at ? 'останній вхід ' + fmtWhen(u.last_login_at) : 'ще не входив(ла)') : 'додано за поштою, ще не входив(ла)';
+        var seen = +u.has_google ? (u.last_login_at ? 'останній вхід ' + kyivWhen(u.last_login_at) : 'ще не входив(ла)') : 'додано за поштою, ще не входив(ла)';
         return '<div class="person" data-id="' + u.id + '" data-role-v="' + u.role + '" data-st="' + (+u.blocked ? 'blocked' : u.access) + '" data-find="' + esc(((u.name || '') + ' ' + u.email).toLowerCase()) + '">' +
           '<button type="button" class="person-h" aria-expanded="false"><span class="grow"><span><b>' + esc(u.name || u.email) + '</b>' + (me ? ' <span class="badge p">це ви</span>' : '') + '</span>' +
           '<span class="small muted person-mail">' + esc(u.email) + '</span>' +

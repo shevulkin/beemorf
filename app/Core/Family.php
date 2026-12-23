@@ -162,4 +162,22 @@ class Family
         }
         return $out;
     }
+
+    /** Номер BeeBreed: країна (2 літери) і 4 числа, останнє рік; між ними дефіс, пробіл або скісна. Напр. DE-4-12-7-2014. */
+    public const BEEBREED_RE = '~(?<![A-Za-z])([A-Za-z]{2})[-\s/]+(\d{1,4})[-\s/]+(\d{1,5})[-\s/]+(\d{1,6})[-\s/]+((?:19|20)\d{2})(?!\d)~u';
+
+    /**
+     * Одне поле «Матка: імʼя або номер» → імʼя і номер BeeBreed окремо. Якщо людина прибрала позначку
+     * «це номер BeeBreed» ($noBB), увесь текст іде в імʼя.
+     * @return array{0:?string,1:?string} [queen_name, queen_beebreed]
+     */
+    public static function splitQueen(string $text, bool $noBB = false): array
+    {
+        $text = trim(preg_replace('/\s+/u', ' ', $text));
+        if ($text === '') return [null, null];
+        if ($noBB || !preg_match(self::BEEBREED_RE, $text, $m)) return [mb_substr($text, 0, 120), null];
+        $bb = strtoupper($m[1]) . '-' . (int)$m[2] . '-' . (int)$m[3] . '-' . (int)$m[4] . '-' . $m[5];
+        $name = trim(str_replace($m[0], ' ', $text), " \t·,;-");
+        return [$name !== '' ? mb_substr($name, 0, 120) : null, $bb];
+    }
 }
