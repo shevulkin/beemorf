@@ -484,3 +484,54 @@ canvas.thumb-pts { max-width: 100%; height: auto; border-radius: 8px; background
 .hero-top h1 { font-size: clamp(2rem, 6vw, 3.2rem); }
 .hero-note { font-size: 1rem !important; color: var(--ink) !important; background: var(--p-soft); border-radius: var(--r); padding: .6rem .9rem; max-width: 34rem !important; }
 .hero-act { flex-direction: column; align-items: stretch; max-width: 26rem; margin: 1.2rem auto 0; gap: .6rem; }
+
+/* Перегляд крила: велике фото з наближенням, точки сталого розміру, номери без накладання, таблиця координат. */
+.wv-dlg { width: min(96vw, 1240px); max-width: none; padding: 0; border: 0; border-radius: var(--r); }
+.wv { padding: .8rem; }
+.wv-bar { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; justify-content: space-between; margin-bottom: .6rem; }
+.wv-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.wv-tools { display: flex; gap: .4rem; align-items: center; flex-wrap: wrap; }
+.wv-tools .btn.sm { min-width: 2.4rem; }
+.wv-chk { display: inline-flex; gap: .3rem; align-items: center; font-size: .9rem; margin-left: .3rem; }
+.wv-body { display: grid; grid-template-columns: 1fr 14rem; gap: .8rem; align-items: start; }
+.wv-stage { position: relative; overflow: auto; height: min(62vh, 680px); background: #1c1c1e; border-radius: calc(var(--r) / 2); touch-action: pan-x pan-y; overscroll-behavior: contain; }
+.wv-stage { display: flex; }
+.wv-inner { position: relative; margin: auto; flex: none; }
+.wv-inner img { display: block; width: 100%; height: auto; user-select: none; -webkit-user-drag: none; }
+.wv-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.wv-pts { position: absolute; inset: 0; }
+.wv-p { position: absolute; width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; border-radius: 50%; background: #ffd60a; box-shadow: 0 0 0 1.2px #111; cursor: pointer; }
+.wv-p::after { content: ''; position: absolute; inset: -8px; }
+.wv-p.bad { background: #ff2d20; box-shadow: 0 0 0 1.2px #fff, 0 0 0 4px rgba(255,45,32,.55); }
+.wv-p.sel { width: 11px; height: 11px; margin: -5.5px 0 0 -5.5px; box-shadow: 0 0 0 2px #fff, 0 0 0 4px #0a84ff; z-index: 2; }
+.wv-n { position: absolute; font: 600 11px/14px -apple-system, Segoe UI, Roboto, sans-serif; color: #111; background: rgba(255,255,255,.88); border-radius: 3px; padding: 0 3px; pointer-events: none; white-space: nowrap; }
+.wv-side > summary { cursor: pointer; font-weight: 600; padding: .3rem 0; }
+.wv-side { max-height: min(62vh, 680px); overflow: auto; }
+.wv-tbl td, .wv-tbl th { padding: .25rem .5rem; }
+.wv-tbl tr[data-i] { cursor: pointer; }
+.wv-tbl tr.sel td { background: rgba(10,132,255,.14); }
+.wv-tbl tr.bad td:first-child { color: var(--bad); }
+.wv-leg { margin: .6rem 0 .2rem; }
+.mw-svg { width: 100%; max-width: 560px; height: auto; display: block; margin: .4rem 0; background: var(--card-2); border-radius: calc(var(--r) / 2); }
+@media (max-width: 760px) {
+  .wv-dlg { width: 100vw; height: 100dvh; max-height: none; border-radius: 0; margin: 0; }
+  .wv { padding: .5rem; }
+  .wv-body { grid-template-columns: 1fr; }
+  .wv-stage { height: 58vh; }
+  .wv-side { max-height: none; }
+}
+
+/* 1.13.0: вхід одним натисканням і сторінка для гостя під час закритого тесту */
+.g-btn { gap: .55rem; }
+.g-ic { display: inline-flex; background: #fff; border-radius: 50%; padding: 4px; }
+.g-ic svg { width: 18px; height: 18px; }
+.btn:not(.primary) .g-ic { padding: 0; }
+.gate-hero h1 { font-size: clamp(1.6rem, 4.5vw, 2.4rem); }
+.gate-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
+.gate-fig { margin: 0; }
+.gate-fig canvas { width: 100%; height: auto; border-radius: 10px; display: block; }
+.gate-fig figcaption { margin-top: .5rem; }
+.gate-list h2 { margin-top: 0; }
+.gate-list ul { padding-left: 1.1rem; margin: 0 0 .6rem; }
+.gate-list li { margin: .45rem 0; }
+@media (max-width: 760px) { .gate-grid { grid-template-columns: 1fr; } }
