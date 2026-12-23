@@ -90,7 +90,7 @@ class Auth
         return self::$user;
     }
 
-    private const COLS = 'id, email, name, picture, role, access, access_note, access_requested_at, access_rejected_at, ui_mode, created_at, is_test';
+    private const COLS = 'id, email, name, position, picture, role, access, access_note, access_requested_at, access_rejected_at, ui_mode, created_at, is_test';
 
     /** Хто справді увійшов (у тестовому режимі - адміністратор, не тестова особа). */
     public static function real(): ?array { self::user(); return self::$real; }

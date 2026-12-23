@@ -69,6 +69,9 @@ class Api
         ['POST', '/orders/(\d+)/delete',        'orderDelete'],
         ['POST', '/orders/(\d+)/plan',          'orderPlan'],
         ['POST', '/orders/(\d+)/receive',       'orderReceive'],
+        ['POST', '/orders/(\d+)/measure',       'orderMeasure'],
+        ['POST', '/orders/(\d+)/compare',       'orderCompare'],
+        ['POST', '/orders/(\d+)/folder',        'orderFolder'],
         ['POST', '/test/enter',                 'testEnter'],
         ['POST', '/test/exit',                  'testExit'],
         ['POST', '/admin/test/clear',           'testClear'],
@@ -142,6 +145,8 @@ class Api
         $data = [];
         if (isset($in['ui_mode'])) $data['ui_mode'] = $in['ui_mode'] === 'full' ? 'full' : 'simple';
         if (array_key_exists('name', $in)) $data['name'] = str_in($in, 'name', 190);
+        if (array_key_exists('position', $in)) $data['position'] = str_in($in, 'position', 160);   // посада для документів
+        if (!$data) json_response(['ok' => true]);
         DB::update('users', $data, 'id = ?', [$u['id']]);
         json_response(['ok' => true]);
     }
@@ -401,7 +406,8 @@ class Api
         json_response(['ok' => true, 'sample' => $s, 'colony' => $colony, 'apiary' => $apiary,
                        'wings' => $wings, 'traits' => $traits, 'dna' => $dna,
                        'summary' => $sheets['conclusion'][0], 'morph' => Morph::cached($id, $cache, $sheets, $manual),
-                       'can_edit' => (int)$s['user_id'] === (int)$u['id'] && $s['status'] !== 'approved']);
+                       'can_edit' => (int)$s['user_id'] === (int)$u['id'] && $s['status'] !== 'approved',
+                       'can_wings' => Orders::canMeasure($id, $u) && $s['status'] !== 'approved']);
     }
 
     private static function sampleDelete(int $id): void
@@ -458,6 +464,9 @@ class Api
     private static function orderDelete(int $id): void { Orders::delete($id); }
     private static function orderPlan(int $id): void { Orders::plan($id); }
     private static function orderReceive(int $id): void { Orders::receive($id); }
+    private static function orderMeasure(int $id): void { Orders::measure($id); }
+    private static function orderCompare(int $id): void { Orders::compare($id); }
+    private static function orderFolder(int $id): void { Orders::folder($id); }
 
     // Тестовий режим «Спробувати як…» (Test.php).
     private static function testEnter(): void { Test::enter(); }
@@ -640,7 +649,8 @@ class Api
     private static function wingUpload(int $sampleId): void
     {
         $u = Auth::require();
-        $s = self::own('samples', $sampleId, $u);
+        // Фото крил додає власник проби або Науковець, якому доручено дослідження (кафедра фотографує бджіл сама).
+        $s = Orders::canMeasure($sampleId, $u) ? DB::row('SELECT * FROM samples WHERE id = ?', [$sampleId]) : self::own('samples', $sampleId, $u);
         if ($s['status'] === 'approved') throw new InvalidArgumentException('Затверджену пробу змінювати не можна.');
         $in = input();
         $sha = strtolower((string)($in['sha256'] ?? ''));
@@ -691,6 +701,13 @@ class Api
             throw $e;
         }
         json_response(['ok' => true, 'id' => $id]);
+    }
+
+    /** Крило в чужій пробі (додане Науковцем) він змінює лише поки триває дослідження. */
+    private static function wingMine(array $w, array $u): bool
+    {
+        $owner = (int)DB::val('SELECT user_id FROM samples WHERE id = ?', [$w['sample_id']]);
+        return $owner === (int)$u['id'] || Orders::canMeasure((int)$w['sample_id'], $u);
     }
 
     private static function wingRow(int $id, array $u): array
@@ -771,7 +788,7 @@ class Api
     {
         $u = Auth::require();
         $w = self::wingRow($id, $u);
-        if ((int)$w['user_id'] !== (int)$u['id']) api_error('Змінювати точки може лише власник.', 403);
+        if ((int)$w['user_id'] !== (int)$u['id'] || !self::wingMine($w, $u)) api_error('Змінювати точки може лише власник.', 403);
         $s = DB::row('SELECT status FROM samples WHERE id = ?', [$w['sample_id']]);
         if ($s['status'] === 'approved') throw new InvalidArgumentException('Затверджену пробу змінювати не можна.');
 
@@ -843,7 +860,7 @@ class Api
     {
         $u = Auth::require();
         $w = self::wingRow($id, $u);
-        if ((int)$w['user_id'] !== (int)$u['id']) api_error('Видаляти може лише власник.', 403);
+        if ((int)$w['user_id'] !== (int)$u['id'] || !self::wingMine($w, $u)) api_error('Видаляти може лише власник.', 403);
         // Знімок перед видаленням: координати лишаються в журналі сирих даних.
         RawLog::wing(DB::row('SELECT * FROM wings WHERE id = ?', [$id]), 'delete');
         self::deleteFilesWhere('w.id = ?', [$id], true);

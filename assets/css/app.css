@@ -648,3 +648,28 @@ body.test-on .top { top: var(--tbh, 0px); }
 .ord-kind { align-items: flex-start; padding: .5rem 0; }
 .ord-kind input { margin-top: .25rem; }
 .ord-facts { margin: .4rem 0 1rem; }
+/* Дослідження бджіл */
+.meas .chips { display: flex; flex-wrap: wrap; gap: .35rem; margin: .6rem 0; }
+.meas .chip { border: 1px solid var(--line); background: var(--card-2); border-radius: 999px; padding: .35rem .75rem; font: inherit; font-size: .85rem; cursor: pointer; min-height: 36px; color: var(--ink); }
+.meas .chip.on { background: var(--accent); border-color: var(--accent); color: #1a1a1a; font-weight: 600; }
+.meas .seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--r-sm); overflow: hidden; margin: .2rem 0 .6rem; }
+.meas .seg button { border: 0; background: none; padding: .35rem .8rem; font: inherit; font-size: .85rem; cursor: pointer; color: var(--ink); }
+.meas .seg button.on { background: var(--card-2); font-weight: 600; }
+.meas-nav { display: flex; align-items: center; gap: .6rem; margin: .4rem 0; font-size: 1.05rem; }
+.meas-bar { height: 8px; border-radius: 4px; background: var(--card-2); border: 1px solid var(--line); overflow: hidden; } .meas-bar span { display: block; height: 100%; background: var(--ok); }
+.meas-t input, .meas-t select { width: 6.5rem; padding: .3rem .4rem; }
+.meas-t td { white-space: nowrap; }
+.meas input.saving, .meas select.saving { opacity: .6; }
+.meas input.saved, .meas select.saved { border-color: var(--ok); }
+.meas input.bad, .meas select.bad { border-color: var(--bad, #b3261e); background: #fff3f2; }
+.meas-stat { margin: .6rem 0; display: grid; gap: .2rem; }
+.ord-sign { margin: 1rem 0 .3rem; }
+/* Таблиця висновку на телефоні: кожна ознака - окремий блок */
+@media (max-width: 600px) {
+  .ord-res thead { display: none; }
+  .ord-res, .ord-res tbody, .ord-res tr, .ord-res td { display: block; width: auto; }
+  .ord-res tr { border-bottom: 1px solid var(--line); padding: .5rem 0; }
+  .ord-res td, .ord-res td.num { border: 0; padding: .1rem 0; text-align: left; }
+  .ord-res td.t-l { font-weight: 600; }
+  .ord-res td[data-l]::before { content: attr(data-l) ": "; color: var(--muted); font-size: .85rem; }
+}

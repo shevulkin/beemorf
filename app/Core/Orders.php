@@ -141,7 +141,7 @@ class Orders
                 'received' => json_decode((string)$o['received'], true), 'status' => $o['status'], 'ver' => (int)$o['ver'], 'note' => $o['note'],
                 'created_at' => $o['created_at'], 'updated_at' => $o['updated_at'], 'sample' => $s];
         if (!$isClient || $staff || $isSci) {
-            $out += ['text' => $o['text'], 'return_note' => $o['return_note'], 'scientist_id' => $o['scientist_id'] ? (int)$o['scientist_id'] : null,
+            $out += ['photo_folder' => $o['photo_folder'] ?? null, 'text' => $o['text'], 'return_note' => $o['return_note'], 'scientist_id' => $o['scientist_id'] ? (int)$o['scientist_id'] : null,
                      'scientist_name' => $o['scientist_id'] ? DB::val('SELECT name FROM users WHERE id = ?', [$o['scientist_id']]) : null,
                      'client_name' => DB::val('SELECT name FROM users WHERE id = ?', [$o['client_id']])];
         }
@@ -165,16 +165,27 @@ class Orders
             unset($x);
         }
         if ($o['status'] === 'review' || $can['write']) $resp['summary'] = self::snapshot((int)$o['sample_id']);
+        if ($isSci || $staff) {
+            if (in_array($o['status'], ['in_work', 'returned', 'review'], true)) $resp['table'] = self::table($o);
+            if ($isSci || in_array($o['status'], ['in_work', 'returned', 'review'], true)) $resp['measure'] = self::measureData($o) + ['can' => $can['write']];
+        }
         json_response($resp);
     }
 
     /** Знімок показників проби в мить подання на підтвердження: щоб висновок не «поплив», якщо проба зміниться. */
-    private static function snapshot(int $sampleId): array
+    private static function snapshot(int $sampleId, ?array $o = null): array
     {
         $r = Forms::sampleSheets($sampleId)['conclusion'][0] ?? [];
         $keep = ['sample', 'purpose', 'n_bees', 'n_wings', 'ci_alpatov_mean', 'ci_goetze_mean', 'ds_pos_share', 'ds_neg_share',
                  'proboscis_mean', 't3_transverse_mean', 'sampled_on', 'analyzed_at', 'algo_ver'];
-        return array_intersect_key($r, array_flip($keep));
+        $out = array_intersect_key($r, array_flip($keep));
+        if ($o) {
+            $out['table'] = self::table($o);
+            $out['norms_ver'] = Settings::normsVersion();
+            $me = Auth::user();
+            $out['approver'] = ['name' => $me['name'], 'position' => $me['position'] ?? null];
+        }
+        return $out;
     }
 
     public static function create(): void
@@ -211,6 +222,150 @@ class Orders
             return $id;
         });
         json_response(['ok' => true, 'id' => $id]);
+    }
+
+    /*
+     * Дослідження кожної бджоли (1.20.0). Ознаки й одиниці беруться з forms.json (аркуш «body»), значення лягають у bee_traits
+     * тієї самої проби (друга копія не створюється), біля кожного - хто й як виміряв (_src, Forms::provenance).
+     * Обовʼязкові за методикою 09 (табл. «Морфологічні ознаки», п. 3, 4, 7, 8, 10): кубітальний індекс і дискоїдальне
+     * зміщення (з фото крил), довжина хоботка, ширина й довжина 3-го тергіта, форма краю воскового дзеркальця S5.
+     * Бджіл із сімʼї не менше 30 (09, табл. «Вимоги до племінного й ознайомчого дослідження», 6.2.1).
+     */
+    public const MIN_BEES = 30;
+    private static function minBees(): int { return self::MIN_BEES; }
+    public const REQUIRED = ['proboscis', 't3_transverse', 't3_longitudinal', 'wm5_shape'];
+    public const GROUPS = [
+        ['key' => 'proboscis', 'title' => 'Хоботок', 'fields' => ['proboscis']],
+        ['key' => 'terg', 'title' => 'Тергіти', 'fields' => ['t3_transverse', 't3_longitudinal', 't4_longitudinal']],
+        ['key' => 'wax', 'title' => 'Воскові дзеркальця', 'fields' => ['wm5_shape', 's3_length', 's3_width', 'wm_length', 'wm_width', 'wm_distance']],
+        ['key' => 'hair', 'title' => 'Томентум, волоски, пігментація', 'fields' => ['tomentum_a', 'tomentum_b', 'hair_t5', 'pigment_class']],
+        ['key' => 'wsize', 'title' => 'Розміри крила', 'fields' => ['wing_length', 'wing_width']],
+        ['key' => 'leg', 'title' => 'Задня нога', 'fields' => ['femur', 'tibia', 'metatarsus_l', 'metatarsus_w']],
+        ['key' => 'mass', 'title' => 'Маса', 'fields' => ['body_mass_mg']],
+    ];
+
+    /** Чи може людина зараз вимірювати бджіл цієї проби: вона виконавець замовлення, яке в роботі. */
+    public static function canMeasure(int $sampleId, array $u): bool
+    {
+        if (!Schema::ready()) return false;
+        return (bool)DB::val("SELECT 1 FROM orders WHERE sample_id = ? AND scientist_id = ? AND status IN ('in_work','returned') LIMIT 1", [$sampleId, $u['id']]);
+    }
+
+    private static function fieldKeys(): array
+    {
+        return array_merge(...array_map(fn($g) => $g['fields'], self::GROUPS));
+    }
+
+    /** Зберегти виміри однієї бджоли (кілька ознак або одну). Порожнє значення стирає вимір. */
+    public static function measure(int $id): void
+    {
+        $u = Auth::require();
+        $o = self::mine($id, $u);
+        if (!in_array($o['status'], ['in_work', 'returned'], true)) throw new InvalidArgumentException('Виміри вносять, поки дослідження в роботі.');
+        $in = input();
+        $bee = (int)($in['bee'] ?? 0);
+        if ($bee < 1 || $bee > 500) throw new InvalidArgumentException('Номер бджоли від 1 до 500.');
+        $vals = is_array($in['values'] ?? null) ? array_intersect_key($in['values'], array_flip(self::fieldKeys())) : [];
+        if (!$vals) throw new InvalidArgumentException('Немає значень.');
+        $clean = Forms::clean('body', 'data', $vals);
+        $sid = (int)$o['sample_id'];
+        $row = DB::row('SELECT data FROM bee_traits WHERE sample_id = ? AND bee_no = ?', [$sid, $bee]);
+        $old = $row ? (json_decode($row['data'], true) ?: []) : [];
+        $new = $old; unset($new['_src']);
+        foreach ($clean as $k => $v) { if ($v === null) unset($new[$k]); else $new[$k] = $v; }
+        Forms::checkPlaus($new, "Бджола $bee");
+        $src = Forms::provenance($old, $new, [], (int)$u['id']);
+        if ($src) $new['_src'] = $src;
+        if (!array_diff(array_keys($new), ['_src'])) DB::query('DELETE FROM bee_traits WHERE sample_id = ? AND bee_no = ?', [$sid, $bee]);
+        else DB::query('INSERT INTO bee_traits (sample_id, bee_no, data, updated_at) VALUES (?, ?, ?, ?)
+                        ON DUPLICATE KEY UPDATE data = VALUES(data), updated_at = VALUES(updated_at)', [$sid, $bee, json_encode($new, JSON_UNESCAPED_UNICODE), now()]);
+        Morph::invalidate($sid);
+        json_response(['ok' => true, 'data' => $new]);
+    }
+
+    /** Посилання на папку з фото дослідження в хмарі (https). Фото на сервері не зберігаємо; клієнт посилання не бачить. */
+    public static function folder(int $id): void
+    {
+        $u = Auth::require();
+        $o = self::load($id);
+        if (!Auth::isExpert() && (int)$o['scientist_id'] !== (int)$u['id']) api_error('Посилання змінює команда дослідження.', 403);
+        $url = trim(mb_substr((string)(input()['url'] ?? ''), 0, 500));
+        if ($url !== '' && (!preg_match('~^https://[^\s<>"]+$~i', $url) || !filter_var($url, FILTER_VALIDATE_URL))) throw new InvalidArgumentException('Потрібна адреса, що починається з https://');
+        DB::update('orders', ['photo_folder' => $url ?: null], 'id = ?', [$id]);
+        self::log($id, (int)$u['id'], 'folder', $url ? 'вказано папку з фото' : 'посилання прибрано');
+        json_response(['ok' => true]);
+    }
+
+    /** З якою расою порівнювати у висновку (Науковець обирає; за замовчуванням - заявлена в паспорті або найближча). */
+    public static function compare(int $id): void
+    {
+        $u = Auth::require();
+        $o = self::load($id);
+        if ((int)$o['scientist_id'] !== (int)$u['id'] || !in_array($o['status'], ['in_work', 'returned'], true)) api_error('Змінює виконавець, поки дослідження в роботі.', 403);
+        $race = (string)(input()['race'] ?? '');
+        $ids = array_column(Settings::uaNorms()['races'], 'id');
+        if (!in_array($race, $ids, true)) throw new InvalidArgumentException('Невідома раса.');
+        DB::update('orders', ['compare' => $race], 'id = ?', [$id]);
+        json_response(['ok' => true]);
+    }
+
+    /** Дані вимірювань для команди: бджоли, крила по бджолах, хто міряв. */
+    private static function measureData(array $o): array
+    {
+        $sid = (int)$o['sample_id'];
+        $bees = []; $who = [];
+        foreach (DB::all('SELECT bee_no, data FROM bee_traits WHERE sample_id = ? ORDER BY bee_no', [$sid]) as $t) {
+            $d = json_decode($t['data'], true) ?: [];
+            foreach (($d['_src'] ?? []) as $x) if (!empty($x['by'])) $who[(int)$x['by']] = 1;
+            $bees[] = ['bee' => (int)$t['bee_no'], 'data' => $d];
+        }
+        $wings = DB::all('SELECT id, bee_no, side, ci_goetze, ci_alpatov, ds_sign, excluded FROM wings WHERE sample_id = ? AND landmarks IS NOT NULL ORDER BY bee_no, side', [$sid]);
+        $names = [];
+        if ($who) foreach (DB::all('SELECT id, name FROM users WHERE id IN (' . implode(',', array_map('intval', array_keys($who))) . ')') as $r) $names[$r['id']] = $r['name'];
+        $rec = json_decode((string)$o['received'], true) ?: [];
+        return ['groups' => self::GROUPS, 'required' => self::REQUIRED, 'min_bees' => self::minBees(), 'bees' => $bees, 'wings' => $wings,
+                'names' => (object)$names, 'n_received' => (int)($rec['n_bees'] ?? 0)];
+    }
+
+    /** Таблиця висновку: ознака, значення, n, норма, відповідає чи ні, «не виміряно». Норми лише з таблиці норм сайту. */
+    private static function table(array $o): array
+    {
+        $sid = (int)$o['sample_id'];
+        $s = DB::row('SELECT morph_manual, colony_id FROM samples WHERE id = ?', [$sid]);
+        $m = Morph::forSample(Forms::sampleSheets($sid), json_decode((string)($s['morph_manual'] ?? ''), true) ?: []);
+        $st = $m['stats'];
+        $src = $m['verdict'][0] ?? null;           // перше ввімкнене джерело (зазвичай наказ № 234/2015)
+        $races = $src ? $src['races'] : [];
+        $pick = null;
+        if ($o['compare']) foreach ($races as $r) if ($r['id'] === $o['compare']) $pick = $r;
+        if (!$pick) {
+            $decl = mb_strtolower((string)DB::val('SELECT breed_declared FROM colonies WHERE id = ?', [$s['colony_id']]));
+            foreach ($races as $r) if ($decl !== '' && str_contains($decl, mb_substr(mb_strtolower($r['name']), 0, 6))) { $pick = $r; break; }
+        }
+        if (!$pick && $races) { $pick = $races[0]; foreach ($races as $r) if ($r['n'] && $r['k'] / $r['n'] > ($pick['n'] ? $pick['k'] / $pick['n'] : -1)) $pick = $r; }
+        $nOf = fn(string $tk) => match ($tk) { 'ci' => $st['ci_alpatov']['n'] ?? null, 'ds' => $st['ds_pos']['n'] ?? null, default => $st[$tk]['n'] ?? null };
+        $rows = [];
+        foreach (($pick['checks'] ?? []) as $c) $rows[] = ['label' => $c['label'], 'value' => $c['ok'] === null && str_starts_with($c['value'], '…') ? null : $c['value'],
+            'n' => $nOf($c['trait']), 'norm' => $c['norm'], 'ok' => $c['ok'], 'must' => $c['must']];
+        // Обовʼязкові за 09 ознаки, для яких у цьому джерелі норми немає, теж у таблиці: значення або «не виміряно».
+        $have = array_column($rows, 'label');
+        $req = ['wm5_curved' => ['Вигнутий край воскового дзеркальця S5', '%', 0, true], 't3_longitudinal' => ['Довжина 3-го тергіта уздовж тіла', 'мм', 3, false]];
+        foreach ($req as $k => [$lab, $unit, $d, $share]) {
+            if (in_array($lab, $have, true) || in_array(Morph::TRAITS[$k]['label'] ?? '-', $have, true)) continue;
+            $v = $share ? ($st[$k]['share'] ?? null) : ($st[$k]['mean'] ?? null);
+            $rows[] = ['label' => $lab, 'value' => $v === null ? null : str_replace('.', ',', (string)round($v, $d)) . ' ' . $unit, 'n' => $st[$k]['n'] ?? 0,
+                       'norm' => '', 'ok' => null, 'must' => true];
+        }
+        $extra = [];
+        foreach (Morph::EXTRA as $k => $e) {
+            if (in_array($k, ['ci_a', 'ci_b', 't3_longitudinal'], true) || empty($st[$k]['n'])) continue;
+            $extra[] = ['label' => $e['label'], 'value' => str_replace('.', ',', (string)round($st[$k]['mean'], $e['d'])) . ($e['unit'] ? ' ' . $e['unit'] : ''),
+                        'sd' => $st[$k]['sd'] ?? null, 'n' => $st[$k]['n']];
+        }
+        $nBees = (int)DB::val('SELECT COUNT(DISTINCT bee_no) FROM (SELECT bee_no FROM wings WHERE sample_id = ? AND landmarks IS NOT NULL AND excluded = 0 UNION SELECT bee_no FROM bee_traits WHERE sample_id = ?) t', [$sid, $sid]);
+        return ['source' => $src['name'] ?? null, 'race' => $pick['id'] ?? null, 'race_name' => $pick['name'] ?? null,
+                'races' => array_map(fn($r) => ['id' => $r['id'], 'name' => $r['name']], $races),
+                'rows' => $rows, 'extra' => $extra, 'n_bees' => $nBees, 'min_bees' => self::minBees(), 'must_missing' => $m['must_missing']];
     }
 
     /** Клієнт скасовує, доки кафедра не взялася за роботу; адмін - до підтвердження. */
@@ -337,7 +492,7 @@ class Orders
             DB::tx(function () use ($id, $o, $u) {
                 self::move($id, ['review'], ['status' => 'approved']);
                 DB::insert('order_versions', ['order_id' => $id, 'ver' => (int)$o['ver'], 'text' => (string)$o['text'],
-                    'snapshot' => json_encode(self::snapshot((int)$o['sample_id']), JSON_UNESCAPED_UNICODE),
+                    'snapshot' => json_encode(self::snapshot((int)$o['sample_id'], $o), JSON_UNESCAPED_UNICODE),
                     'author_id' => $o['scientist_id'], 'approved_by' => $u['id'], 'approved_at' => self::utc()]);
                 self::log($id, (int)$u['id'], 'approved', 'версія ' . $o['ver']);
             });
