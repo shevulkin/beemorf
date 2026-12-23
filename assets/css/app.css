@@ -442,3 +442,10 @@ canvas.thumb-pts { max-width: 100%; height: auto; border-radius: 8px; background
 .race-list .rl-x li { border: 0; padding: .15rem 0; }
 .race-list .rc-ok b { color: #15803d; } .race-list .rc-bad b { color: #b91c1c; } .race-list .rc-na { color: var(--muted); }
 @media (max-width: 600px) { .race-list .rl-s { grid-template-columns: 1fr auto; } }
+.q-fam { margin-top: 1rem; padding: .8rem .9rem; border: 1px solid var(--line); border-radius: 12px; }
+.q-fam h4 { margin: 0 0 .45rem; }
+.q-fam-bar { position: relative; height: 8px; border-radius: 4px; background: #e5e7eb; margin-bottom: .35rem; }
+.q-fam-bar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; background: #15803d; }
+.q-fam-bar span { position: absolute; top: -3px; bottom: -3px; width: 2px; background: #6b7280; }
+.q-fam-warn { color: #b91c1c; background: #fef2f2; border-radius: 8px; padding: .45rem .6rem; font-size: .9rem; }
+.q-fam-hist svg { max-width: 100%; height: auto; }

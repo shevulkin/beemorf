@@ -1066,11 +1066,48 @@
     var tab = Q.tab && TABS.some(function (t) { return t[0] === Q.tab; }) ? Q.tab : null, n = done.length;
     var head = stdVerdict(done);
     var body = tab === 'cv' ? cvPlot(done, c) : tab === 'ci' ? ciHist(done) : tab === 'xy' ? coordTable(done) : tab === 'prob' ? probBars(c, n) + uaHint(done) : tab === 'std' ? stdScheme(done) : '';
-    return '<div class="card q-sum">' + head +
+    return '<div class="card q-sum">' + head + familyBox(done) +
       '<p class="small muted" style="margin:.8rem 0 0">Детальніше (для фахівців):</p><nav class="tabs q-tabs">' + TABS.map(function (t) { return '<a role="button" tabindex="0" data-tab="' + t[0] + '"' + (t[0] === tab ? ' class="on"' : '') + '>' + t[1] + '</a>'; }).join('') + '</nav>' +
       (body ? '<div class="q-panel">' + body + '</div>' : '') + '</div>';
   }
 
+  /* Висновок по сімʼї: скільки крил, застереження, коли менше 10, розкид КІ і крила, що випадають з решти.
+     Поки «випадає» - просте правило (медіана ± 3,5 MAD кубітального індексу, від 5 крил). Коли тред автоточок
+     передасть розрахунок по сімʼї (помісі, нахилені фото), його поля підставляються тут. */
+  var FAM_MIN = 10, FAM_OK = 20;
+  function plural(n, one, few, many) { var a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; }
+  function famOutliers(done) {
+    var w = done.filter(function (x) { return x.r && x.r.ci_goetze != null; });
+    if (w.length < 5) return [];
+    var v = w.map(function (x) { return x.r.ci_goetze; }).sort(function (a, b) { return a - b; });
+    var med = function (a) { var m = a.length >> 1; return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2; };
+    var md = med(v), mad = med(v.map(function (x) { return Math.abs(x - md); }).sort(function (a, b) { return a - b; })) * 1.4826;
+    if (!(mad > 0)) return [];
+    return w.filter(function (x) { return Math.abs(x.r.ci_goetze - md) > 3.5 * mad; });
+  }
+  function familyBox(done) {
+    var n = done.filter(function (x) { return x.r && x.r.ci_goetze != null; }).length;
+    var ex = Q.items.filter(function (x) { return x.excl; });
+    if (n < 2 && !ex.length) return '';
+    var s = stats(done.map(function (x) { return x.r && x.r.ci_goetze; })), out = famOutliers(done);
+    var pct = Math.min(100, Math.round(100 * n / FAM_OK));
+    var h = '<div class="q-fam"><h4>Висновок по сімʼї: ' + n + ' ' + plural(n, 'крило', 'крила', 'крил') + '</h4>' +
+      '<div class="q-fam-bar" aria-hidden="true"><i style="width:' + pct + '%"></i><span style="left:' + (100 * FAM_MIN / FAM_OK) + '%"></span></div>' +
+      '<p class="small muted">Потрібно ' + FAM_MIN + '–' + FAM_OK + ' крил бджіл з одного вулика, тоді висновок стосується сімʼї, а не окремої бджоли.</p>';
+    if (n < FAM_MIN) h += '<p class="q-fam-warn">⚠ Поки ' + n + ' ' + plural(n, 'крило', 'крила', 'крил') + ': це ще не висновок по сімʼї. Додайте ще ' + (FAM_MIN - n) + ' ' + plural(FAM_MIN - n, 'фото', 'фото', 'фото') +
+      ' крил з цього вулика. <label for="q-file" class="btn xs">+ Додати фото</label></p>';
+    if (s.n > 1) h += '<p class="small">Кубітальний індекс по сімʼї: середній <b>' + fmt(s.mean, 2) + '</b>, розкид ± ' + fmt(s.sd, 2) + ' (від ' +
+      fmt(Math.min.apply(null, done.filter(function (x) { return x.r && x.r.ci_goetze != null; }).map(function (x) { return x.r.ci_goetze; })), 2) + ' до ' +
+      fmt(Math.max.apply(null, done.filter(function (x) { return x.r && x.r.ci_goetze != null; }).map(function (x) { return x.r.ci_goetze; })), 2) + ').</p>';
+    if (s.n >= 5) h += '<details class="q-fam-hist"' + (s.n >= FAM_MIN ? ' open' : '') + '><summary class="small">Як розподілився кубітальний індекс по крилах</summary>' + ((ciHist(done).match(/<svg[\s\S]*<\/svg>/) || [''])[0]) +
+      '<p class="small muted">Кожен стовпчик - крила з таким індексом, червона лінія - середнє по сімʼї. Окремий стовпчик далеко від решти - крило, яке варто перевірити.</p></details>';
+    if (out.length) h += '<p class="q-fam-warn">⚠ Сильно відрізняються від решти сімʼї: ' + out.map(function (x) {
+      return esc(x.file) + ' (КІ ' + fmt(x.r.ci_goetze, 2) + ') <button type="button" class="btn xs" data-excl="' + x.id + '">Не враховувати</button>';
+    }).join(', ') + '. Перевірте точки: можливо, точка стала не на свій перетин, або це бджола з іншої сімʼї.</p>';
+    if (ex.length) h += '<p class="small muted">Не враховано: ' + ex.map(function (x) {
+      return esc(x.file) + ' <button type="button" class="linkbtn" data-incl="' + x.id + '">повернути</button>'; }).join(', ') + '.</p>';
+    return h + verTag() + '</div>';
+  }
   function probBars(c, n) {
     n = n || 1;
     if (!c) return '<p class="muted">Класифікація недоступна.</p>';
@@ -1214,6 +1251,8 @@
       var f = qs('canvas.q-fig[data-t="' + it.id + '"]', host); if (f) figure(f, it, 420);
     });
     var byId = function (id) { return Q.items.filter(function (x) { return x.id === +id; })[0]; };
+    qsa('[data-excl]', host).forEach(function (a) { a.addEventListener('click', function () { var it = Q.items.filter(function (x) { return x.id === +a.getAttribute('data-excl'); })[0]; if (it) { it.excl = 'other'; render(); } }); });
+    qsa('[data-incl]', host).forEach(function (a) { a.addEventListener('click', function () { var it = Q.items.filter(function (x) { return x.id === +a.getAttribute('data-incl'); })[0]; if (it) { it.excl = null; render(); } }); });
     qsa('[data-q]', host).forEach(function (a) { a.addEventListener('click', function (e) { e.stopPropagation(); openFix(+a.getAttribute('data-q')); }); });
     qsa('[data-z]', host).forEach(function (a) { a.addEventListener('click', function (e) { e.stopPropagation(); zoomFig(byId(a.getAttribute('data-z'))); }); });
     qsa('canvas[data-t]', host).forEach(function (c) { c.addEventListener('click', function (e) { e.stopPropagation(); var it = byId(c.getAttribute('data-t')); if (it && it.landmarks) zoomFig(it); }); });
