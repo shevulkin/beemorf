@@ -16,7 +16,7 @@
   var MODEL = null, loading = null;
   // Версія модуля (MAJOR.MINOR.PATCH). MAJOR — змінилися точки чи визначення раси (старі й нові виміри не порівнювати без перерахунку);
   // MINOR — додано можливість без зміни попередніх результатів; PATCH — дрібне виправлення. Історія — CHANGELOG.md.
-  var VERSION = '2.2.1';
+  var VERSION = '3.0.0';
   function versions() { return { auto: VERSION, model: MODEL && MODEL.semver || null, nn: NN && NN.semver || null, ref: REF && REF.semver || null }; }
   var CANW = 900, FIXWEAK = !(global.BMAuto && global.BMAuto.noFixWeak);
 
@@ -414,6 +414,94 @@
     return { pts: rf.pts, ncc: rf.ncc, f: rf.f, ncc2: n2, sd: sd, sdPre: rf.sdPre, reliable: n2 >= MODEL.shape.ncc_th && sd <= MODEL.shape.dth };
   }
 
+  /* ---------- локальний коригувальник точок 1, 2, 4 (кубітальний індекс) ---------- */
+  // КІ дуже чутливий: зсув точки 2 на 1–2 пікселі змінює його на 5–10 %. Шаблони ставлять точки 1, 2, 4 з точністю ~1–2 пікс.,
+  // тож після них мала згорткова мережа (50 тис. параметрів) кілька разів дивиться на ділянку 32×32 навколо кожної з цих точок
+  // і каже, на скільки її зсунути. Ділянку беремо в рамці крила (вісь і масштаб за 19 точками), тож розмір і поворот фото не важать.
+  // Перевірка 23.12.2026 на 178 крилах відкладених сімей (не бачених ні в навчанні, ні під час вибору варіанта):
+  // похибка КІ медіана 5,0 → 3,2 %, 90-й процентиль 12,8 → 7,9 %.
+  var CIR = null;
+  function ciNet() {
+    if (CIR || !MODEL || !MODEL.ciRefine) return CIR;
+    var J = MODEL.ciRefine, W = {};
+    Object.keys(J.w).forEach(function (k) {
+      var b = J.w[k], bin = typeof atob === 'function' ? atob(b) : Buffer.from(b, 'base64').toString('binary'), u = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+      W[k] = new Float32Array(u.buffer);
+    });
+    CIR = { J: J, W: W }; return CIR;
+  }
+  function ciConv3(x, C, H, Wd, w, b, O) { // 3×3, відступ 1, ReLU
+    var y = new Float32Array(O * H * Wd);
+    for (var o = 0; o < O; o++) for (var yy = 0; yy < H; yy++) for (var xx = 0; xx < Wd; xx++) {
+      var s = b[o];
+      for (var c = 0; c < C; c++) { var wb = (o * C + c) * 9, xb = c * H * Wd;
+        for (var ky = -1; ky <= 1; ky++) { var iy = yy + ky; if (iy < 0 || iy >= H) continue;
+          for (var kx = -1; kx <= 1; kx++) { var ix = xx + kx; if (ix < 0 || ix >= Wd) continue; s += w[wb + (ky + 1) * 3 + kx + 1] * x[xb + iy * Wd + ix]; } } }
+      y[(o * H + yy) * Wd + xx] = s > 0 ? s : 0;
+    }
+    return y;
+  }
+  function ciPool2(x, C, H, Wd) { var h = H >> 1, w = Wd >> 1, y = new Float32Array(C * h * w);
+    for (var c = 0; c < C; c++) for (var i = 0; i < h; i++) for (var j = 0; j < w; j++) { var b = c * H * Wd + 2 * i * Wd + 2 * j;
+      y[(c * h + i) * w + j] = Math.max(x[b], x[b + 1], x[b + Wd], x[b + Wd + 1]); }
+    return y; }
+  function ciForward(N, q, k) {
+    var W = N.W, x = ciConv3(q, 1, 32, 32, W['f.0.weight'], W['f.0.bias'], 16);
+    x = ciPool2(ciConv3(x, 16, 32, 32, W['f.2.weight'], W['f.2.bias'], 16), 16, 32, 32);
+    x = ciPool2(ciConv3(x, 16, 16, 16, W['f.5.weight'], W['f.5.bias'], 32), 32, 16, 16);
+    x = ciPool2(ciConv3(x, 32, 8, 8, W['f.8.weight'], W['f.8.bias'], 32), 32, 8, 8);
+    var h = new Float32Array(64), w1 = W['h.1.weight'], b1 = W['h.1.bias'], w2 = W['h.3.weight'], b2 = W['h.3.bias'], i, j;
+    for (i = 0; i < 64; i++) { var s = b1[i]; for (j = 0; j < 512; j++) s += w1[i * 512 + j] * x[j]; h[i] = s > 0 ? s : 0; }
+    var out = [0, 0]; for (var t = 0; t < 2; t++) { var r = 2 * k + t, s2 = b2[r]; for (j = 0; j < 64; j++) s2 += w2[r * 64 + j] * h[j]; out[t] = s2; }
+    return out;
+  }
+  // g — сіре зображення (оригінал), P — 19 точок у його координатах. Повертає нові точки (змінено лише 1, 2, 4) або null.
+  function refineCI(g, P) {
+    var N = ciNet(); if (!N) return null;
+    var J = N.J, K = [0, 1, 3], i, k;
+    for (i = 0; i < 19; i++) if (!P[i]) return null;
+    var cx = 0, cy = 0; P.forEach(function (p) { cx += p[0] / 19; cy += p[1] / 19; });
+    var sxx = 0, sxy = 0, syy = 0; P.forEach(function (p) { var dx = p[0] - cx, dy = p[1] - cy; sxx += dx * dx; sxy += dx * dy; syy += dy * dy; });
+    var cs = Math.sqrt(sxx + syy), th = 0.5 * Math.atan2(2 * sxy, sxx - syy), ax = [Math.cos(th), Math.sin(th)];
+    if (ax[0] * (P[15][0] - P[0][0]) + ax[1] * (P[15][1] - P[0][1]) < 0) ax = [-ax[0], -ax[1]];
+    var ey = [-ax[1], ax[0]], v1 = [P[0][0] - cx, P[0][1] - cy];
+    if (ax[0] * v1[1] - ax[1] * v1[0] < 0) ey = [-ey[0], -ey[1]]; // дзеркальне крило: дивимось на ділянку дзеркально, як у навчанні
+    var st = J.SP * cs, PS = J.PS, sig = Math.max(J.blurMin, cs * J.blurK), rb = Math.round(4 * sig);
+    // фон (сильне розмиття) мінус зображення — лише на ділянці навколо трьох точок
+    var reach = (PS + 1) * st * 1.5 + J.iters * J.clip * st * 1.5 + rb + 2, x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    K.forEach(function (k) { x0 = Math.min(x0, P[k][0]); y0 = Math.min(y0, P[k][1]); x1 = Math.max(x1, P[k][0]); y1 = Math.max(y1, P[k][1]); });
+    x0 = Math.max(0, Math.floor(x0 - reach)); y0 = Math.max(0, Math.floor(y0 - reach)); x1 = Math.min(g.w - 1, Math.ceil(x1 + reach)); y1 = Math.min(g.h - 1, Math.ceil(y1 + reach));
+    if (x1 - x0 < 8 || y1 - y0 < 8) return null;
+    var cw = x1 - x0 + 1, ch = y1 - y0 + 1, crop = new Img(cw, ch);
+    for (var yy = 0; yy < ch; yy++) for (var xx = 0; xx < cw; xx++) crop.d[yy * cw + xx] = g.d[(yy + y0) * g.w + xx + x0];
+    // межі ділянки, що не є межами фото, дають інше розмиття лише в смузі rb, а точки звідти не беремо
+    var bg = blur(crop, sig, Math.min(rb, Math.floor(Math.min(cw, ch) / 2) - 1)), f = new Img(cw, ch);
+    for (i = 0; i < f.d.length; i++) f.d[i] = bg.d[i] - crop.d[i];
+    var L = P.map(function (p) { return p.slice(); }), q = new Float32Array(33 * 33), qq = new Float32Array(32 * 32);
+    for (var it = 0; it < J.iters; it++) {
+      var moves = K.map(function (k, ki) {
+        var bx = L[k][0] - x0 - PS * (ax[0] + ey[0]) * st, by = L[k][1] - y0 - PS * (ax[1] + ey[1]) * st, m = 0, s2 = 0, a, b;
+        for (b = 0; b < 33; b++) for (a = 0; a < 33; a++) { var v = bilin(f, bx + (a * ax[0] + b * ey[0]) * st, by + (a * ax[1] + b * ey[1]) * st); q[b * 33 + a] = v; m += v; }
+        m /= 1089; for (i = 0; i < 1089; i++) s2 += (q[i] - m) * (q[i] - m);
+        var sd = Math.sqrt(s2 / 1089) + 1e-6;
+        for (b = 0; b < 32; b++) for (a = 0; a < 32; a++) qq[b * 32 + a] = (q[b * 33 + a] - m) / sd;
+        return ciForward(N, qq, ki);
+      });
+      K.forEach(function (k, ki) { var d0 = Math.max(-J.clip, Math.min(J.clip, moves[ki][0])), d1 = Math.max(-J.clip, Math.min(J.clip, moves[ki][1]));
+        L[k] = [L[k][0] + (d0 * ax[0] + d1 * ey[0]) * st, L[k][1] + (d0 * ax[1] + d1 * ey[1]) * st]; });
+    }
+    var maxMove = 0; K.forEach(function (k) { maxMove = Math.max(maxMove, Math.hypot(L[k][0] - P[k][0], L[k][1] - P[k][1]) / cs); });
+    if (maxMove > J.maxMove) return null; // так далеко точку не зсуваємо: це вже не уточнення
+    // Запобіжник: нова точка має лишитися на жилці. Порівнюємо «темність жилки» (фон мінус зображення, легко розмите) у новому й старому
+    // положенні. На відкладених крилах бази відношення < 0,75 лише у 2 % крил (dev, 23.12.2026); на мікроскопному фото Євгена
+    // точку 4 зсувало з жилки (0,64). Тоді жодної з трьох точок не міняємо, щоб КІ лишався узгодженим.
+    var fs2 = blur(f, Math.max(1, cs * 0.0015), 3), ratio = 9;
+    K.forEach(function (k) { var vo = bilin(fs2, P[k][0] - x0, P[k][1] - y0), vn = bilin(fs2, L[k][0] - x0, L[k][1] - y0); ratio = Math.min(ratio, vn / Math.max(1e-6, vo)); });
+    if (ratio < J.minVein) return null;
+    return { pts: L, move: maxMove, vein: ratio };
+  }
+
   /* ---------- пошук крил на довільному фото ---------- */
   function diskOffsets(k) { var r = (k - 1) / 2, o = []; for (var dy = -r; dy <= r; dy++) for (var dx = -r; dx <= r; dx++) if ((dx * dx) / ((r + 0.5) * (r + 0.5)) + (dy * dy) / ((r + 0.5) * (r + 0.5)) <= 1) o.push([dx, dy]); return o; }
   function grayMorph(im, offs, isMax) {
@@ -742,6 +830,19 @@
           if (info.issues && info.issues.indexOf('atypical') < 0) info.issues.push('atypical');
         }
         // Точки за межами кадру не віддаємо (null): їх не видно, лише вгадано. Тоді крило — неповне.
+        // Уточнення точок 1, 2, 4 для кубітального індексу. Лише для крила з кодом ok (форма й шаблони в межах бази, на чому коригувальник
+        // перевірено). Для «непевних», неповних, розтягнутих крил і «лише нейромережі» точки не міняємо: там ефект не перевірено,
+        // а на мікроскопному фото Євгена (код uncertain) коригувальник зсував точку 4 з жилки.
+        if (res.landmarks && info.code === 'ok' && !info.aspectFix && info.method !== 'нейромережа' && opts.ciRefine !== false) {
+          var af = info.aspectFix, fxA = af && af.axis === 'x' ? 1 / af.factor : 1, fyA = af && af.axis === 'y' ? 1 / af.factor : 1;
+          var Pm = af ? res.landmarksMeasure : res.landmarks, inF = Pm && [0, 1, 3].every(function (k) { var p = res.landmarks[k]; return p && p[0] >= 0 && p[1] >= 0 && p[0] <= g0.w - 1 && p[1] <= g0.h - 1; });
+          var rr = inF ? refineCI(af ? resizeXY(g0, fxA, fyA) : g0, Pm) : null;
+          if (rr) {
+            if (af) { res.landmarksMeasure = rr.pts; res.landmarks = res.landmarks.map(function (p, i) { return (i === 0 || i === 1 || i === 3) ? [(rr.pts[i][0] + 0.5) / fxA - 0.5, (rr.pts[i][1] + 0.5) / fyA - 0.5] : p; }); }
+            else { if (res.landmarksMeasure === res.landmarks) res.landmarksMeasure = rr.pts; res.landmarks = rr.pts; }
+            info.ciRefined = { version: MODEL.ciRefine.version, maxMovePct: +(rr.move * 100).toFixed(3), vein: +rr.vein.toFixed(3) };
+          } else info.ciRefined = null;
+        }
         if (res.landmarks && !res.landmarksMeasure) res.landmarksMeasure = res.landmarks;
         if (res.landmarks) {
           var out = []; res.landmarks.forEach(function (p, i) { if (p && !(p[0] >= 0 && p[1] >= 0 && p[0] <= g0.w - 1 && p[1] <= g0.h - 1)) out.push(i); });
@@ -1351,5 +1452,6 @@
   // для діаграми канонічних змінних на сайті
   api.features = function (Ls) { if (typeof Ls[0][0] === 'number') Ls = [Ls]; return Ls.map(function (L) { return Array.prototype.slice.call(feats(L)); }); };
   api.classifier = function () { return MODEL ? MODEL.classifier : null; };
+  api._refineCI = function (id, P) { return ready().then(function () { return refineCI(toGray(id), P); }); }; // для перевірки
   global.BMAuto = api;
 })(typeof window !== 'undefined' ? window : globalThis);

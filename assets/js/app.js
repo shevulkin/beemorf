@@ -343,7 +343,9 @@
       return onProg(stage, f);
     };
     return detectData(x.getImageData(0, 0, c.width, c.height), prog).then(function (r) {
-      var info = (r && r.info) || {};
+      var info = (r && r.info) || {}, vv = info.versions || {};
+      // Модуль і модель мають бути однієї версії (3.0: ваги уточнення КІ - у wing_model.json). Інакше - стара модель з кешу.
+      if (vv.auto && vv.model && parseInt(vv.auto, 10) !== parseInt(vv.model, 10)) return { landmarks: null, reliable: false, info: info, reason: 'Браузер тримає стару версію розпізнавання. Оновіть сторінку (потягніть униз або Ctrl+F5) і додайте фото знову.' };
       if (!r || !r.landmarks || r.landmarks.length !== BMWing.N) return { landmarks: null, reliable: false, info: info, reason: info.reason || NOWING };
       // null: точка поза кадром
       return { landmarks: r.landmarks.map(function (p) { return p ? [+(+p[0]).toFixed(2), +(+p[1]).toFixed(2)] : null; }), reliable: !!r.reliable, info: info, warning: info.warning || '',
@@ -2048,8 +2050,14 @@
     var parts = ['Відбір бджіл: <b>' + esc(s.date ? fmtDay(s.date) : fmtDay(String(s.created_at).slice(0, 10)) + ' (дата створення)') + '</b>'];
     if (last) parts.push('аналіз: <b>' + esc(fmtWhen(last)) + '</b>');
     var a = Object.keys(algos);
+    /* Розпізнавання 3.0 уточнює точки 1, 2, 4 за фото, тож кубітальний індекс старих автоматичних точок (2.x) не перерахувати
+       без знімка, а фото на сервері немає. Кажемо людині, скільки таких крил і що зробити. */
+    var curM = parseInt(S.algoVer || '0', 10), old = (d.wings || []).filter(function (w) {
+      return w.landmarks && (w.lm_source === 'auto' || w.lm_source === 'check') && (!w.algo_ver || parseInt(w.algo_ver, 10) < curM); });
+    var oldTxt = old.length && curM >= 3 ? '<p class="small bad-t">⚠ ' + old.length + ' ' + plural(old.length, 'крило', 'крила', 'крил') + ' розпізнано попередньою версією: ' +
+      'кубітальний індекс у них може відрізнятися на кілька відсотків, зазвичай трохи завищений. Щоб перерахувати точніше, завантажте ці фото ще раз (фото на сервері не зберігаються).</p>' : '';
     var ver = (a.length ? 'розпізнавання ' + a.join(', ') : '') + (d.morph && d.morph.norms_ver ? (a.length ? '; ' : '') + 'норми ' + d.morph.norms_ver : '');
-    return '<div class="small muted s-dates">' + parts.join(' · ') + (ver ? ' <details class="ver-tag"><summary>' + esc(a.length ? 'розпізнавання ' + a.join(', ') : 'версії') + '</summary>' + esc(ver) + '. Якщо сайт оновить розпізнавання чи норми, буде видно, що змінились бджоли, а не сайт.</details>' : '') + '</div>';
+    return '<div class="small muted s-dates">' + parts.join(' · ') + (ver ? ' <details class="ver-tag"><summary>' + esc(a.length ? 'розпізнавання ' + a.join(', ') : 'версії') + '</summary>' + esc(ver) + '. Якщо сайт оновить розпізнавання чи норми, буде видно, що змінились бджоли, а не сайт.</details>' : '') + '</div>' + oldTxt;
   }
 
   function sample(id, tab) {

@@ -39,6 +39,8 @@ class Wing
             $head = (string)fread($h, 200);
             fseek($h, max(0, (int)@filesize($p) - 200)); $tail = (string)fread($h, 200); fclose($h);
             if (preg_match('/"semver"\s*:\s*"([^"]{1,20})"/', $tail, $m)) return $m[1];
+            // 3.0: після "semver" іде ще ключ ciRefine (ваги мережі), тож шукаємо в усьому файлі (≈ 0,5 МБ, раз на запит).
+            if (preg_match('/"semver"\s*:\s*"([^"]{1,20})"/', (string)@file_get_contents($p), $m)) return $m[1];
             return preg_match('/"version"\s*:\s*"([^"]{1,20})"/', $head, $m) ? $m[1] : '?';
         };
         // Версія auto.js + версії моделей (як «збірка»): 2.0.0+m2.0.0.n1.0.0.r1.0.0 (до 2.0.0 були дати: 1.0.0+t2026-12-21.n2026-12-22)
