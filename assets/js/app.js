@@ -248,16 +248,18 @@
       (note ? '<p class="hero-note">' + esc(note) + '</p>' : '') +
       '<div class="btns hero-act">' + act + (sub ? sub : '') + '</div>' + verTag() + '</section>' +
       '<h2>Що визначає BeeMorf</h2>' +
-      '<p>Расу бджіл за сукупністю ознак методики: форма крила, кубітальний індекс і дискоїдальне зміщення, хоботок, тергіти, воскове дзеркальце, опушення, маса. ' +
-      'Висновок порівнює пробу з нормами наказу № 234/2015 та інших джерел.</p>' +
-      '<p>Крило - найшвидша ознака: 19 точок і індекси за методикою, сумісною з IdentiFly і відкритою базою крил Європи (Oleksa et al. 2023).</p>' +
-      installBlock() +
+      '<div class="feat">' +
+      '<div class="card"><b>Крило за секунди</b><p>Кубітальний індекс та інші ознаки крила з одного фото, і з якими расами вони збігаються.</p></div>' +
+      '<div class="card"><b>Уся проба</b><p>Хоботок, тергіти, воскове дзеркальце, опушення, маса: висновок за сукупністю ознак, з нормами наказу № 234/2015 та інших джерел.</p></div>' +
+      '<div class="card"><b>Дані у вас</b><p>Фото не залишають пристрій. Проби зберігаються в кабінеті, вивантаження в Excel, CSV і TPS.</p></div>' +
+      '</div>' +
       '<h2>Як це працює</h2><ol class="steps">' +
       '<li>Сфотографуйте або відскануйте праве переднє крило (основою праворуч, переднім краєм угору).</li>' +
-      '<li>BeeMorf сам знаходить 19 точок на крилі, визначає лінію й підвид і рахує індекси.</li>' +
-      '<li>Отримайте індекси одразу на телефоні. Розрахунок іде на вашому пристрої, фото нікуди не надсилається.</li>' +
-      '<li>У кабінеті зберігайте проби, друкуйте бланки й вивантажуйте дані в TPS, CSV і Excel за шаблоном методичних рекомендацій.</li></ol>' +
-      '<p class="muted small">Методика: 19 точок правого переднього крила (Nawrocka et al. 2018, IdentiFly), класичні ознаки за наказом Мінагрополітики № 234/2015.</p>'
+      '<li>BeeMorf сам ставить 19 точок і рахує індекси. Точки можна поправити вручну.</li>' +
+      '<li>Отримайте результат одразу, навіть на телефоні. Можна завантажити одразу всі крила сімʼї.</li>' +
+      '<li>У кабінеті зберігайте проби, друкуйте бланки й вивантажуйте дані за шаблоном методичних рекомендацій.</li></ol>' +
+      installBlock() +
+      '<p class="muted small home-src">Методика: 19 точок правого переднього крила (Nawrocka et al. 2018), формат відкритої бази крил Європи (Oleksa et al. 2023), класичні ознаки за наказом Мінагрополітики № 234/2015.</p>'
     );
     bindInstall();
   }
@@ -266,10 +268,11 @@
     var standalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone;
     if (standalone) return '';
     var ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-    if (ios) return '<div class="callout info"><b>Встановити як застосунок:</b> у Safari натисніть «Поділитися» ' +
-      '<span aria-hidden="true">⬆</span>, потім «На початковий екран».</div>';
-    return '<div id="install" class="callout info' + (S.installEvt ? '' : ' hidden') + '"><b>BeeMorf можна встановити як застосунок</b> ' +
-      'без магазину: значок на екрані, відкривається на весь екран.<div class="btns"><button class="btn primary" id="install-btn">Встановити</button></div></div>';
+    // Компактний рядок, другорядна кнопка: не сперечається з головною дією сторінки.
+    var ic = '<span class="inst-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v7m-3-3 3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 18.5h4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>';
+    if (ios) return '<div class="inst">' + ic + '<div class="inst-t"><b>Встановити як застосунок</b><span>У Safari: «Поділитися» ⬆, потім «На початковий екран».</span></div></div>';
+    return '<div id="install" class="inst' + (S.installEvt ? '' : ' hidden') + '">' + ic + '<div class="inst-t"><b>Встановити як застосунок</b><span>Без магазину: значок на екрані, відкривається на весь екран.</span></div>' +
+      '<button class="btn sm" id="install-btn">Встановити</button></div>';
   }
   function bindInstall() {
     var b = qs('#install-btn');
