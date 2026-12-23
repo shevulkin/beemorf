@@ -479,3 +479,8 @@ canvas.thumb-pts { max-width: 100%; height: auto; border-radius: 8px; background
   .body-tbl td[data-l="Бджола"] { background: var(--bg, #f6f6f6); font-size: 1rem; }
 }
 .manual-d { margin-top: 1rem; } .manual-d > summary { cursor: pointer; padding: .6rem 0; color: var(--muted); }
+/* Головна: кнопка дії одразу під заголовком, видно без прокручування на телефоні й комп'ютері. */
+.hero-top { padding: 1.6rem 0 1.4rem; }
+.hero-top h1 { font-size: clamp(2rem, 6vw, 3.2rem); }
+.hero-note { font-size: 1rem !important; color: var(--ink) !important; background: var(--p-soft); border-radius: var(--r); padding: .6rem .9rem; max-width: 34rem !important; }
+.hero-act { flex-direction: column; align-items: stretch; max-width: 26rem; margin: 1.2rem auto 0; gap: .6rem; }

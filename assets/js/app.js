@@ -202,16 +202,27 @@
 
   // ───────────────────────────────────────────── сторінки ───
   function home() {
+    /* Головна дія видна одразу без прокручування: заголовок, одне речення, кнопка. Опис методики нижче.
+       Закритий тест: гість не може завантажити фото, тому головна кнопка для нього - «Увійти через Google». */
+    var gate = S.closed && !S.access, one = gate && S.guestSingle, act, sub = '', note = '';
+    if (!gate) act = '<a class="btn primary big" href="' + PUB('quick') + '">Завантажити фото крил</a>';
+    else if (one) { act = '<a class="btn primary big" href="' + PUB('quick') + '">Перевірити одне крило</a>';
+      note = 'Сайт у закритому тестуванні: без входу можна перевірити одне крило. Сімʼї й проби - для учасників тестування.'; }
+    else if (!S.me) { act = '<a class="btn primary big" href="#/login">Увійти через Google</a>';
+      note = 'Сайт у закритому тестуванні. Щоб завантажити фото крил, увійдіть і попросіть доступ.'; }
+    else { act = '<a class="btn primary big" href="#/quick">Попросити доступ</a>';
+      note = 'Сайт у закритому тестуванні. Завантажувати фото можуть учасники тестування.'; }
+    if (S.me && !gate) sub = '<a class="btn big" href="#/cabinet">Мій кабінет: пасіки, сім\'ї, проби</a>';
+    else if (!S.me && (!gate || one)) sub = '<a class="btn big" href="#/login">Увійти, щоб зберігати пасіки й проби</a>';
     set(
-      '<section class="hero"><h1>Морфологія медоносної бджоли</h1>' +
-      '<p>BeeMorf визначає расу бджіл за сукупністю ознак методики: форма крила, кубітальний індекс і дискоїдальне зміщення, хоботок, тергіти, воскове дзеркальце, опушення, маса. ' +
+      '<section class="hero hero-top"><h1>Морфологія медоносної бджоли</h1>' +
+      '<p>Сфотографуйте праве переднє крило, і BeeMorf сам поставить 19 точок, порахує індекси й порівняє з нормами рас.</p>' +
+      (note ? '<p class="hero-note">' + esc(note) + '</p>' : '') +
+      '<div class="btns hero-act">' + act + (sub ? sub : '') + '</div>' + verTag() + '</section>' +
+      '<h2>Що визначає BeeMorf</h2>' +
+      '<p>Расу бджіл за сукупністю ознак методики: форма крила, кубітальний індекс і дискоїдальне зміщення, хоботок, тергіти, воскове дзеркальце, опушення, маса. ' +
       'Висновок порівнює пробу з нормами наказу № 234/2015 та інших джерел.</p>' +
-      '<p>Крило - найшвидша ознака: завантажте фото правого переднього крила, і BeeMorf сам поставить 19 точок і порахує індекси за методикою, сумісною з IdentiFly і відкритою базою крил Європи (Oleksa et al. 2023).</p></section>' +
-      (S.closed && !S.access ? '<div class="callout info"><b>Сайт у закритому тестуванні.</b> Користуватися ним можуть учасники тестування. ' +
-        (S.me ? '<a href="#/quick">Попросити доступ</a>' : '<a href="#/login">Увійдіть через Google</a>, щоб попросити доступ.') + '</div>' : '') +
-      '<div class="btns"><a class="btn primary big" href="' + PUB('quick') + '">Завантажити фото крил</a></div>' +
-      (S.me ? '<div class="btns"><a class="btn big" href="#/cabinet">Мій кабінет: пасіки, сім\'ї, проби</a></div>'
-            : '<div class="btns"><a class="btn big" href="#/login">Увійти, щоб зберігати пасіки й проби</a></div>') +
+      '<p>Крило - найшвидша ознака: 19 точок і індекси за методикою, сумісною з IdentiFly і відкритою базою крил Європи (Oleksa et al. 2023).</p>' +
       installBlock() +
       '<h2>Як це працює</h2><ol class="steps">' +
       '<li>Сфотографуйте або відскануйте праве переднє крило (основою праворуч, переднім краєм угору).</li>' +
@@ -2677,7 +2688,7 @@
   function logout() {
     if (S.editor && S.editorDirty && !window.confirm('Є незбережені зміни точок. Все одно вийти?')) { history.back(); return; }
     window.onbeforeunload = null;
-    BMApi.post('/auth/logout').then(function () { S.me = null; S.norms = null; go(''); toast('Ви вийшли'); })
+    BMApi.post('/auth/logout').then(function () { S.me = null; S.norms = null; S.access = !S.closed; go(''); toast('Ви вийшли'); })
       .catch(function (e) { if (e && e.status === 401) { S.me = null; go(''); } else fail(e); });
   }
 
