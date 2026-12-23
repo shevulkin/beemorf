@@ -16,9 +16,9 @@
   var MODEL = null, loading = null;
   // Версія модуля (MAJOR.MINOR.PATCH). MAJOR — змінилися точки чи визначення раси (старі й нові виміри не порівнювати без перерахунку);
   // MINOR — додано можливість без зміни попередніх результатів; PATCH — дрібне виправлення. Історія — CHANGELOG.md.
-  var VERSION = '2.1.0';
+  var VERSION = '2.1.1';
   function versions() { return { auto: VERSION, model: MODEL && MODEL.semver || null, nn: NN && NN.semver || null, ref: REF && REF.semver || null }; }
-  var CANW = 900;
+  var CANW = 900, FIXWEAK = !(global.BMAuto && global.BMAuto.noFixWeak);
 
   function modelUrl() {
     if (global.BMAuto && global.BMAuto.modelUrl) return global.BMAuto.modelUrl;
@@ -317,6 +317,40 @@
     }
     return { pts: out, ncc: ncc, f: f };
   }
+  // Слабкі точки (NCC < WEAK): шаблон «з'їхав» уздовж жилки. Передбачаємо точку з решти точок за моделлю форми
+  // і шукаємо шаблон лише поблизу передбачення. Нове положення беремо, лише якщо форма крила стала ближчою до моделі.
+  function tplAt(f, k, cx, cy, SR, pen) {
+    var HP = MODEL.HP, N = 2 * HP + 1, W = 2 * SR + 1, w = f.w, h = f.h, T = MODEL.tplF[k], r = HP + SR, x = Math.round(cx), y = Math.round(cy), i;
+    if (!(x >= r && x < w - r && y >= r && y < h - r)) return null;
+    var tm = 0; for (i = 0; i < T.length; i++) tm += T[i]; tm /= T.length; var tn = 0; for (i = 0; i < T.length; i++) tn += (T[i] - tm) * (T[i] - tm);
+    var best = -9, bp = null, bc = 0;
+    for (var oy = 0; oy < W; oy++) for (var ox = 0; ox < W; ox++) {
+      var x0 = x - r + ox, y0 = y - r + oy, s = 0, ss = 0, st = 0, n = N * N;
+      for (var ty = 0; ty < N; ty++) { var row = (y0 + ty) * w + x0; for (var tx = 0; tx < N; tx++) { var v = f.d[row + tx]; s += v; ss += v * v; st += v * (T[ty * N + tx] - tm); } }
+      var vv = ss - s * s / n, c = vv > 1e-9 ? st / Math.sqrt(vv * tn) : 0, ddx = ox - SR, ddy = oy - SR, sc = c - pen * (ddx * ddx + ddy * ddy);
+      if (sc > best) { best = sc; bc = c; bp = [x + ddx, y + ddy]; }
+    }
+    return { p: bp, ncc: bc };
+  }
+  var WEAKSR = 30, WEAKNCC = 0.6;
+  function fixWeak(rf, msk) {
+    var weak = [], i; for (i = 0; i < 19; i++) if (rf.ncc[i] === rf.ncc[i] && rf.ncc[i] < WEAK) weak.push(i);
+    if (!weak.length || weak.length > 4) return rf;
+    var vis = rf.ncc.map(function (v, q) { return v === v && weak.indexOf(q) < 0; }), cnt = vis.filter(Boolean).length;
+    if (cnt < 15) return rf;
+    var pred = modelFill(rf.pts, vis), pts = rf.pts.map(function (p) { return p.slice(); }), ncc = rf.ncc.slice(), changed = false;
+    var fill = function (P) { return msk ? modelFill(P, rf.ncc.map(function (v) { return v === v; })) : P; };
+    var sd0 = shapeDist(fill(pts));
+    weak.forEach(function (k) {
+      // ширший пошук (до ~3 % розмаху) з легким штрафом за відстань; беремо, лише якщо шаблон збігся впевнено
+      var t = tplAt(rf.f, k, pts[k][0], pts[k][1], WEAKSR, 0.0003); if (!t) return;
+      var trial = pts.map(function (p) { return p.slice(); }); trial[k] = t.p;
+      var sd1 = shapeDist(fill(trial));
+      if (t.ncc >= WEAKNCC && t.ncc >= ncc[k] + 0.3 && (sd1 <= sd0 + 1 || (t.ncc >= 0.8 && sd1 <= PUNC.sd))) { pts = trial; ncc[k] = t.ncc; sd0 = sd1; changed = true; }
+    });
+    if (!changed) return rf;
+    return { pts: pts, ncc: ncc, f: rf.f, sdPre: shapeDist(fill(rf.pts)) };
+  }
   function procrustesTo(S, ref) { // вирівнює S (19x2) до ref, повертає 38 чисел
     var n = S.length, mx = 0, my = 0, i; for (i = 0; i < n; i++) { mx += S[i][0] / n; my += S[i][1] / n; }
     var a = [], ss = 0; for (i = 0; i < n; i++) { a.push([S[i][0] - mx, S[i][1] - my]); ss += a[i][0] * a[i][0] + a[i][1] * a[i][1]; }
@@ -365,9 +399,10 @@
       var rf = refine(g, cur, fpre, msk), vn = rf.ncc.filter(function (v) { return v === v; }), m = vn.reduce(function (a, b) { return a + b; }, 0) / Math.max(1, vn.length);
       if (!best || m > best.m + 1e-9) best = { rf: rf, m: m };
     });
+    if (FIXWEAK) best.rf = fixWeak(best.rf, msk);
     if (msk) return { pts: best.rf.pts, ncc: best.rf.ncc, f: best.rf.f };
     var rf = best.rf, n2 = rf.ncc.slice().sort(function (a, b) { return a - b; })[1], sd = shapeDist(rf.pts);
-    return { pts: rf.pts, ncc: rf.ncc, f: rf.f, ncc2: n2, sd: sd, reliable: n2 >= MODEL.shape.ncc_th && sd <= MODEL.shape.dth };
+    return { pts: rf.pts, ncc: rf.ncc, f: rf.f, ncc2: n2, sd: sd, sdPre: rf.sdPre, reliable: n2 >= MODEL.shape.ncc_th && sd <= MODEL.shape.dth };
   }
 
   /* ---------- пошук крил на довільному фото ---------- */
@@ -505,6 +540,10 @@
   var VALID = { ncc2: 0.4, nccm: 0.6, veinMin: 0.5, sd: 6 };
   var PUNC = { nccm: 0.65, sd: 12 };
   var UNCERTAIN = { nccm: 0.6, ncc2: 0.1, sd: 6.5 };
+  // Непевний рівень. Друга умова: крило вже проходило непевний рівень, але повторний пошук слабкої точки (fixWeak) знайшов її
+  // з упевненим збігом шаблону, і форма стала незвичнішою (до 12). Шаблони мають збігатися дуже добре (nccMean >= 0,65; в інших комах не вище 0,42).
+  function uncOk(w) { return w.ncc2 >= UNCERTAIN.ncc2 && ((w.nccMean >= UNCERTAIN.nccm && w.shapeDist <= UNCERTAIN.sd) ||
+    (w.sdPre != null && w.sdPre <= UNCERTAIN.sd && w.nccMean >= PUNC.nccm && w.shapeDist <= PUNC.sd)); }
   // Номери точок, де шаблон збігся слабо (сайт обводить їх червоним). Поріг 0,4 — як для другої найгіршої точки у VALID.
   var WEAK = 0.4;
   function weakOf(ncc) { var o = []; (ncc || []).forEach(function (v, i) { if (v === v && v < WEAK) o.push(i + 1); }); return o; }
@@ -624,7 +663,7 @@
             });
             var valid = ncs[1] >= VALID.ncc2 && nccm >= VALID.nccm && vs.min >= VALID.veinMin && res.sd <= VALID.sd;
             wings.push({ landmarks: pts, valid: valid, reliable: valid && res.reliable, mirrored: flip, ncc: res.ncc,
-              ncc2: ncs[1], nccMean: nccm, veinMean: vs.mean, veinMin: vs.min, shapeDist: res.sd, upscale: scale,
+              ncc2: ncs[1], nccMean: nccm, veinMean: vs.mean, veinMin: vs.min, shapeDist: res.sd, sdPre: res.sdPre, upscale: scale,
               wingLengthPx: Math.hypot(pts[18][0] - pts[16][0], pts[18][1] - pts[16][1]), rotationDeg: Math.atan2(s, c) * 180 / Math.PI });
           }
           prog('landmarks', (hi + 1) / hsel.length);
@@ -669,7 +708,7 @@
       }
       var g0o = g0, pyro = pyr;
       runPass(false);
-      var good = function (w) { return w.valid || (w.nccMean >= UNCERTAIN.nccm && w.ncc2 >= UNCERTAIN.ncc2 && w.shapeDist <= UNCERTAIN.sd); };
+      var good = function (w) { return w.valid || uncOk(w); };
       // Другий прохід (лише якщо перший нічого не дав): поріг жилок по світлих ділянках — для фото бджоли на тлі тіла.
       if (!wings.some(good) && opts.robustPass !== false) { runPass(true); }
       prog('check', 0);
@@ -680,6 +719,13 @@
         wings: wings.map(function (w) { return { valid: w.valid, mirrored: w.mirrored, ncc2: w.ncc2, nccMean: w.nccMean, veinMin: w.veinMin, shapeDist: w.shapeDist, wingLengthPx: w.wingLengthPx }; }) };
       var sideOf = function (m) { return m ? 'праве (якщо фото зверху)' : 'ліве (якщо фото зверху) або розправлене крило'; };
       var done = function (res) {
+        // Форма крила далека від бази (відхилення > 6,5; у прийнятих крил бази не більше 6,5): точки можуть бути правильні,
+        // але класифікатор раси тут працює за межами навчальних даних. Расу не називаємо, індекси показуємо.
+        if (res.landmarks && info.shapeDist > UNCERTAIN.sd && info.raceOk) {
+          res.raceOk = info.raceOk = false;
+          info.raceNote = 'Форма крила нетипова (відхилення від бази ' + info.shapeDist.toFixed(1) + '), тому расу не визначаємо. Кубітальний індекс та інші виміри показано, але перевірте точки.';
+          if (info.issues && info.issues.indexOf('atypical') < 0) info.issues.push('atypical');
+        }
         // Точки за межами кадру не віддаємо (null): їх не видно, лише вгадано. Тоді крило — неповне.
         if (res.landmarks && !res.landmarksMeasure) res.landmarksMeasure = res.landmarks;
         if (res.landmarks) {
@@ -711,7 +757,7 @@
       }
       // Проміжний рівень: шаблони точок загалом збігаються (у інших комах на 1051 фото nccMean не вище 0,42),
       // але одна-дві точки непевні. Повертаємо точки з позначкою «перевірити», а не відмову.
-      var unc = wings.filter(function (w) { return w.nccMean >= UNCERTAIN.nccm && w.ncc2 >= UNCERTAIN.ncc2 && w.shapeDist <= UNCERTAIN.sd; });
+      var unc = wings.filter(uncOk);
       if (unc.length) {
         unc.sort(function (a, b) { return (b.mirrored - a.mirrored) || (b.nccMean - a.nccMean); });
         var u = unc[0];

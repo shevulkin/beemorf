@@ -299,7 +299,9 @@
       // null: точка поза кадром
       return { landmarks: r.landmarks.map(function (p) { return p ? [+(+p[0]).toFixed(2), +(+p[1]).toFixed(2)] : null; }), reliable: !!r.reliable, info: info, warning: info.warning || '',
         // raceOk=false: крило знайдено, але точки надто приблизні (нечітке фото), тож расу й КІ не показуємо, поки точки не виправлено вручну.
-        raceOk: r.raceOk !== false && info.raceOk !== false, raceNote: info.raceNote || '' };
+        raceOk: r.raceOk !== false && info.raceOk !== false, raceNote: info.raceNote || '',
+        // atyp (auto.js 2.1.1): форма крила далека від бази - расу не називаємо, але точки нормальні, індекси показуємо.
+        atyp: (info.issues || []).indexOf('atypical') >= 0 };
     }).catch(function () { return { landmarks: null, reliable: false, info: {}, reason: NOWING }; });
   }
   /* Лінія й підвид: LDA модуля BMAuto на еталоні Nawrocka et al. 2018 (як в IdentiFly/DeepWings).
@@ -444,11 +446,12 @@
     if (!L || L.length !== 19) return out;
     // Неповне крило (auto.js 2.0): частини точок немає в кадрі. Кажемо, яких саме і що пораховано.
     var inf = it.info || {}, miss = BMWing.missing(L);
+    if (it.atyp) out.msgs.push('Форма крила незвична порівняно з крилами в базі, тому расу за ним не визначаємо. Кубітальний індекс показано. Перевірте, чи всі точки стоять на своїх перетинах жилок.');
     if (it.asp && it.st !== 'fixed') out.msgs.push('Фото розтягнуте ' + (it.asp.axis === 'x' ? 'по ширині' : 'по висоті') + ', пропорції ми виправили самі. Надсилайте фото з камери без зміни розміру.');
     if (miss.length && it.st !== 'fixed') {
       var pm = (inf.partial && inf.partial.missing && inf.partial.missing.length) ? inf.partial.missing.join('; ') : (miss.length === 1 ? 'точка ' : 'точки ') + miss.join(', ');
       out.msgs.push('Крило в кадрі не повністю, бракує: ' + pm + '. ' +
-        (it.r && it.r.ci_goetze != null ? 'Індекс і расу пораховано ' + (miss.length > 1 ? 'без них' : 'без неї') + '. ' : 'Кубітального індексу без цих точок немає. ') +
+        (it.r && it.r.ci_goetze != null ? (it.atyp ? 'Індекс пораховано ' : 'Індекс і расу пораховано ') + (miss.length > 1 ? 'без них' : 'без неї') + '. ' : 'Кубітального індексу без цих точок немає. ') +
         'Наступного разу зніміть крило цілком, від основи до верхівки.');
     }
     if (it.w && it.h) {
@@ -487,7 +490,7 @@
   function calc(it) {
     needRef(it.landmarks);
     it.r = it.landmarks ? BMWing.compute(mL(it), parseFloat(Q.ppm) || null) : null;
-    it.cls = it.landmarks && !rough(it) ? classifyLm([mL(it)]) : null;
+    it.cls = it.landmarks && !rough(it) && !it.atyp ? classifyLm([mL(it)]) : null;
     it.iss = photoIssues(it);
     it.ind = null;
     if (it.landmarks && autoAvailable() && window.BMAuto.indices) { try { it.ind = window.BMAuto.indices(mL(it)); } catch (e) { it.ind = null; } }
@@ -554,7 +557,7 @@
       return tick().then(function () { setStage(it, 'search', 0); return autoDetect(img, function (stage, f) { real = true; setStage(it, stage, f); }); })
         .then(function (r) { clearInterval(timer); setStage(it, 'classify', 0); return autoAvailable() && window.BMAuto.ready ? window.BMAuto.ready().then(function () { return r; }, function () { return r; }) : r; });
     }).then(function (r) {
-      if (r && r.landmarks) { it.landmarks = r.landmarks; it.asp = (r.info && r.info.aspectFix) || null; it.st = r.reliable ? 'ok' : 'check'; it.info = r.info; it.warn = r.warning; it.noRace = !r.raceOk; it.raceNote = r.raceNote; } else { it.st = 'need'; it.reason = r && r.reason; it.info = r && r.info; }
+      if (r && r.landmarks) { it.landmarks = r.landmarks; it.asp = (r.info && r.info.aspectFix) || null; it.st = r.reliable ? 'ok' : 'check'; it.info = r.info; it.warn = r.warning; it.atyp = !!r.atyp; it.noRace = !r.raceOk && !r.atyp; it.raceNote = r.raceNote; } else { it.st = 'need'; it.reason = r && r.reason; it.info = r && r.info; }
       calc(it); it.pct = 100;
     }).catch(function () { it.st = 'need'; it.bad = true; })
       .then(function () { clearInterval(timer); running = false; render(); run(); });
@@ -718,7 +721,7 @@
   }
   function normEval(done) {
     // Норми - за кубітальним індексом: крила без нього (неповне крило без точок 1, 2 або 4) у висновок не входять.
-    done = done.filter(function (x) { return x.r && x.r.ci_goetze != null; });
+    done = done.filter(function (x) { return x.r && x.r.ci_goetze != null && !x.atyp; }); // нетипова форма - расу не називаємо
     var N = normsOf(), n = done.length;
     if (!n) return null;
     var m = function (k) { return stats(done.map(function (x) { return x.r[k]; })); };
@@ -757,6 +760,9 @@
   /* Перший екран: одна відповідь, наскільки їй вірити, що робити далі, і проста схема по расах. Без скорочень. */
   function stdVerdict(done) {
     var E = normEval(done);
+    if (!E && done.length && done.every(function (x) { return x.atyp; })) return '<div class="q-verdict low"><span class="q-badge">Расу не визначаємо</span><h3>Форма крила незвична, расу за ним не визначаємо</h3>' +
+      '<p>Крило помітно відрізняється від тисяч крил у базі, з якою ми порівнюємо. Так буває, коли точка стала не на свій перетин жилок, крило пошкоджене, зігнуте або зняте під кутом. Кубітальний індекс показано нижче.</p>' +
+      '<p class="small"><b>Що далі:</b> Натисніть «Виправити точки» й перевірте, чи кожна точка стоїть на своєму перетині. Або сфотографуйте інше крило рівно, згори.</p>' + verTag() + '</div>';
     if (!E && done.length) return '<div class="q-verdict low"><span class="q-badge">Немає кубітального індексу</span><h3>Расу за нормами визначити не вдалося</h3>' +
       '<p>Крило в кадрі не повністю: немає точки 1, 2 або 4, а без них кубітальний індекс не порахувати.</p>' +
       '<p class="small"><b>Що далі:</b> Сфотографуйте крило цілком, від основи до верхівки, і додайте фото знову.</p></div>';
@@ -903,6 +909,7 @@
       '</div></div></td></tr>';
   }
   function stdCell(list) {
+    if (list.length && list.every(function (x) { return x.atyp; })) return '<td><span class="muted">не визначаємо (незвична форма)</span></td>';
     var E = normEval(list); if (!E || !E.rows.length) return '<td></td>';
     var h = E.hits.map(function (o) { return raceUk(o.rc).toLowerCase(); });
     return '<td>' + (h.length ? esc(h.length > 3 ? h.slice(0, 3).join(', ') + ' та ще ' + (h.length - 3) : h.join(', ')) : '<span class="muted">жодній</span>') + '</td>';
@@ -1838,7 +1845,7 @@
     }).then(function (r) {
       URL.revokeObjectURL(url);
       out.thumb = r[0];
-      if (r[1] && r[1].landmarks) { out.landmarks = r[1].landmarks; out.asp = BMWing.aspStr((r[1].info || {}).aspectFix); out.reliable = r[1].reliable; out.raceOk = r[1].raceOk; }
+      if (r[1] && r[1].landmarks) { out.landmarks = r[1].landmarks; out.asp = BMWing.aspStr((r[1].info || {}).aspectFix); out.reliable = r[1].reliable; out.raceOk = r[1].raceOk; out.atyp = r[1].atyp; }
       LOCAL[out.sha256] = f;
       return out;
     }, function (e) { URL.revokeObjectURL(url); throw e; });
@@ -1899,11 +1906,11 @@
           ['sha256', 'width', 'height', 'mime'].forEach(function (k) { fd.append(k, w[k]); });
           fd.append('orig_name', f.name); fd.append('rel_path', f.webkitRelativePath || ''); fd.append('side', qs('#f-side').value); fd.append('px_per_mm', qs('#f-ppm').value);
           if (arch) fd.append('archive_path', arch.replace(/[\\/]+$/, '') + (arch.indexOf('\\') >= 0 ? '\\' : '/') + f.name);
-          if (w.landmarks && w.raceOk !== false) { fd.append('landmarks', JSON.stringify(w.landmarks)); fd.append('lm_source', w.reliable ? 'auto' : 'check'); if (w.asp) fd.append('aspect_fix', w.asp); }
+          if (w.landmarks && (w.raceOk !== false || w.atyp)) { fd.append('landmarks', JSON.stringify(w.landmarks)); fd.append('lm_source', w.reliable ? 'auto' : 'check'); if (w.asp) fd.append('aspect_fix', w.asp); }
           else if (w.landmarks) roughN++;
           return BMApi.upload('/samples/' + id + '/wings', fd).then(function (res) {
             okN++;
-            if (w.landmarks && w.raceOk === false && res && res.wing && res.wing.id) sessionStorage.setItem('bm-nolm-' + res.wing.id, '1');
+            if (w.landmarks && w.raceOk === false && !w.atyp && res && res.wing && res.wing.id) sessionStorage.setItem('bm-nolm-' + res.wing.id, '1');
           });
         }).catch(function (e) { toast(f.name + ': ' + e.message, true); }).then(next);
       }
@@ -1918,7 +1925,7 @@
         var w = todo[k];
         if (st0) st0.innerHTML = '<div class="small">Розпізнаю крила: ' + (k + 1) + ' з ' + todo.length + '…</div>';
         loadImage(BMApi.url('/wings/' + w.id + '/image')).then(autoDetect).then(function (r) {
-          if (!r || !r.landmarks || !r.raceOk) { sessionStorage.setItem('bm-nolm-' + w.id, '1'); return; }
+          if (!r || !r.landmarks || (!r.raceOk && !r.atyp)) { sessionStorage.setItem('bm-nolm-' + w.id, '1'); return; }
           return BMApi.post('/wings/' + w.id, { landmarks: r.landmarks, lm_source: r.reliable ? 'auto' : 'check', aspect_fix: BMWing.aspStr((r.info || {}).aspectFix) });
         }).catch(function () { sessionStorage.setItem('bm-nolm-' + w.id, '1'); }).then(function () { step(k + 1); });
       })(0);
@@ -2305,7 +2312,7 @@
           if (!r || !r.landmarks) { qs('#ed').innerHTML = '<div class="empty">' + esc((r && r.reason) || NOWING) + '</div>'; return; }
           // Нечітке фото: приблизні точки не зберігаємо, а відкриваємо в редакторі, щоб людина їх виправила й зберегла сама.
           var asp = (r.info || {}).aspectFix || null;
-          if (!r.raceOk) { toast(r.raceNote || 'Фото нечітке: точки приблизні, виправте їх і збережіть.', true); openEd(r.landmarks, asp); return; }
+          if (!r.raceOk && !r.atyp) { toast(r.raceNote || 'Фото нечітке: точки приблизні, виправте їх і збережіть.', true); openEd(r.landmarks, asp); return; }
           return BMApi.post('/wings/' + id, { landmarks: r.landmarks, lm_source: r.reliable ? 'auto' : 'check', aspect_fix: BMWing.aspStr(asp) }).then(function () { wingPage(id); });
         }).catch(fail);
       } else openEd(w.landmarks || []);
