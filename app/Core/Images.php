@@ -56,7 +56,7 @@ class Images
             $p = str_replace('\\', '/', $f->getPathname());
             if (!preg_match('/\.(png|jpe?g)$/i', $p)) continue;
             // Іконки PWA мають бути PNG (вимога маніфесту); демо-крило - дані для розпізнавання, без втрат.
-            if (str_contains($p, '/assets/icons/') || str_contains($p, '/assets/demo/AT-') || str_ends_with($p, '/assets/og.jpg')) continue;  // og.jpg: соцмережі чекають JPG
+            if (str_contains($p, '/assets/icons/') || str_contains($p, '/assets/demo/AT-') || preg_match('~/assets/og(-en)?(-\d+)?\.jpg$~', $p)) continue;  // og.jpg: соцмережі чекають JPG
             $webp = preg_replace('/\.(png|jpe?g)$/i', '.webp', $p);
             if (is_file($webp) && filemtime($webp) >= filemtime($p)) continue;
             $im = @imagecreatefromstring((string)file_get_contents($p));

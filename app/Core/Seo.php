@@ -72,7 +72,7 @@ class Seo
         $url = $site . ($path === '/' ? '/' : $path);
         $title = $p['title'] ?? 'Сторінку не знайдено | BeeMorf';
         $desc = $p['description'] ?? '';
-        $img = $site . '/assets/og.jpg';
+        $img = $site . '/assets/og-2.jpg';
         $h = [];
         $h[] = '<title>' . self::attr($title) . '</title>';
         if ($desc) $h[] = '<meta name="description" content="' . self::attr($desc) . '">';
@@ -95,7 +95,7 @@ class Seo
     private static function jsonLd(string $path, array $p, string $url): array
     {
         $site = self::site();
-        $org = ['@type' => 'Organization', '@id' => $site . '/#org', 'name' => 'BeeMorf', 'url' => $site . '/', 'logo' => $site . '/assets/icons/icon-512.png'];
+        $org = ['@type' => 'Organization', '@id' => $site . '/#org', 'name' => 'BeeMorf', 'url' => $site . '/', 'logo' => $site . '/assets/icons/icon-512-2.png'];
         $graph = [$org, ['@type' => 'WebSite', '@id' => $site . '/#site', 'url' => $site . '/', 'name' => 'BeeMorf', 'inLanguage' => self::LANG, 'publisher' => ['@id' => $site . '/#org']]];
         if ($p['type'] === 'app') {
             $graph[] = ['@type' => 'WebApplication', 'name' => 'BeeMorf', 'url' => $url, 'applicationCategory' => 'ScienceApplication',
