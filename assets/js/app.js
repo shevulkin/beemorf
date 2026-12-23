@@ -3498,6 +3498,10 @@
     e.preventDefault(); S.installEvt = e;
     var i = document.getElementById('install'); if (i) i.classList.remove('hidden');
   });
+  // після встановлення блок зникає одразу, без перезавантаження сторінки
+  window.addEventListener('appinstalled', function () {
+    S.installEvt = null; var i = document.getElementById('install'); if (i) i.classList.add('hidden');
+  });
   window.addEventListener('hashchange', route);
 
   var formsReq = fetch(BMApi.base + 'assets/data/forms.json', { credentials: 'same-origin' }).then(function (r) { return r.json(); });
