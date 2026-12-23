@@ -752,7 +752,7 @@
       o.met = c; o.total = t; o.ok = t > 0 && c === t; o.noIntl = t === 0;
       return o;
     }).sort(function (a, b) { return (a.noIntl - b.noIntl) || (b.met / (b.total || 1)) - (a.met / (a.total || 1)) || ((a.rc.group || 'ua') === 'ua' ? -1 : 1) - ((b.rc.group || 'ua') === 'ua' ? -1 : 1) || b.total - a.total; });
-    return { n: n, goe: goe, alp: alp, dsa: dsa, pos: pos, neg: neg, rows: rows, races: races,
+    return { n: n, goe: goe, alp: alp, dsa: dsa, pos: pos, neg: neg, dsN: done.filter(function (x) { return x.r.ds_sign != null; }).length, rows: rows, races: races,
       hits: races.filter(function (o) { return o.ok; }), check: done.some(function (x) { return x.st === 'check'; }) };
   }
   function listUk(a) { return a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' і ' + a[a.length - 1]; }
@@ -782,14 +782,38 @@
     var dots = function (o) { var s = ''; for (var i = 0; i < o.total; i++) s += i < o.met ? '●' : '○'; return s; };
     var list = E.races.map(function (o) {
       if (o.noIntl) return '<li><span class="rl-n">' + esc(raceUk(o.rc)) + '</span><span class="rl-d"></span><span class="rl-t muted">міжнародної норми немає</span></li>';
-      return '<li class="' + (o.ok ? 'on' : o.met ? 'half' : '') + '"><span class="rl-n">' + esc(raceUk(o.rc)) + '</span><span class="rl-d" aria-hidden="true">' + dots(o) + '</span>' +
-        '<span class="rl-t">' + (o.ok ? '✓ ' + (o.total === 1 ? 'збігається' : 'збігаються всі ' + o.total) : o.met + ' з ' + o.total) + '</span></li>';
+      return '<li class="' + (o.ok ? 'on' : o.met ? 'half' : '') + '"><details><summary class="rl-s"><span class="rl-n">' + esc(raceUk(o.rc)) + '</span><span class="rl-d" aria-hidden="true">' + dots(o) + '</span>' +
+        '<span class="rl-t">' + (o.ok ? '✓ ' + (o.total === 1 ? 'збігається' : 'збігаються всі ' + o.total) : o.met + ' з ' + o.total) + '</span></summary>' + raceChecks(o, E) + '</details></li>';
     }).join('');
     return '<div class="q-verdict ' + k + '"><span class="q-badge">' + esc(badge) + '</span><h3>' + esc(title) + '</h3>' + (why ? '<p>' + why + '</p>' : '') +
       '<p class="small"><b>Що далі:</b> ' + esc(next) + '</p>' + verTag() + '</div>' +
       '<div class="q-races"><h4>Скільки норм кожної раси збігається з вашим крилом</h4><ul class="race-list">' + list + '</ul>' +
       '<p class="small muted">Порівнюємо <b>кубітальний індекс</b>: у скільки разів один відрізок жилки на крилі довший за сусідній (у вас ' + fmt(E.goe.mean, 2) + '). ' +
-      'Для кожної раси норм кілька, бо їх дають різні джерела: ● - норма збігається, ○ - ні. Раса «відповідає», лише коли збігаються всі її норми.</p></div>';
+      'Для кожної раси норм кілька, бо їх дають різні джерела: ● - норма збігається, ○ - ні. Раса «відповідає», лише коли збігаються всі її норми. ' +
+      '<b>Натисніть на расу</b>, щоб побачити, які перевірки пройдено, а які ні.</p></div>';
+  }
+  /* Перевірки однієї раси простими словами: ознака, стан (відповідає / не відповідає / не вдалося виміряти).
+     Діапазони норм і назви джерел тут не показуємо - вони в «Детальніше» і в адмінці. */
+  function raceChecks(o, E) {
+    var ci = o.rows.filter(function (r) { return r.hasCi && !r.off; }), ds = o.rows.filter(function (r) { return r.hasDs && !r.off; });
+    var li = function (st, t) { return '<li class="rc-' + st + '"><b>' + (st === 'ok' ? '✓' : st === 'bad' ? '✗' : '–') + '</b> ' + t + '</li>'; };
+    var out = [];
+    if (ci.length) {
+      var okN = ci.filter(function (r) { return r.ciOk; }).length, lo = 0, hi = 0;
+      ci.forEach(function (r) { if (r.ciOk) return; var v = r.scale === 'goe' ? E.goe.mean : E.alp.mean; if (r.g.ci_min != null && v < r.g.ci_min) lo++; else hi++; });
+      var dir = lo && !hi ? 'замалий' : hi && !lo ? 'завеликий' : 'поза нормою';
+      var K = 'Кубітальний індекс ' + fmt(E.goe.mean, 2);
+      out.push(okN === ci.length ? li('ok', K + ' відповідає' + (ci.length > 1 ? ' (за всіма ' + ci.length + ' джерелами)' : ''))
+        : !okN ? li('bad', K + ' не відповідає: для цієї раси він ' + dir + (ci.length > 1 ? ' (за всіма ' + ci.length + ' джерелами)' : ''))
+        : li('bad', K + ' відповідає лише за ' + okN + ' з ' + ci.length + ' джерел, за ' + (ci.length - okN === 1 ? 'іншим' : 'іншими') + ' він ' + dir));
+    }
+    if (ds.length) {
+      var dOk = ds.filter(function (r) { return r.dsOk; }).length;
+      out.push(!E.dsN ? li('na', 'Дискоїдальне зміщення: не вдалося виміряти (бракує точок на фото)')
+        : li(dOk === ds.length ? 'ok' : 'bad', 'Дискоїдальне зміщення ' + (dOk === ds.length ? 'відповідає' : 'не відповідає') + ' <span class="muted">(попередньо, у висновок поки не входить)</span>'));
+    }
+    out.push(li('na', 'Хоботок, ширина тергітів, опушення: за фото крила не виміряти'));
+    return '<ul class="rl-x">' + out.join('') + '</ul>';
   }
   /* «Детальніше»: шкали з нормою кожної раси за кожним джерелом і лінія «ваше крило». */
   function stdScheme(done) {
