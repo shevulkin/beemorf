@@ -855,7 +855,7 @@
       N.races.forEach(function (rc) {
         var g = (src.ranges || {})[rc.id]; if (!g) return;
         var hasCi = g.ci_min != null || g.ci_max != null, hasDs = g.pos_min != null || g.pos_max != null || g.neg_min != null || g.neg_max != null;
-        if (!hasCi && !hasDs) return;
+        if (!hasCi && !hasDs && !Object.keys(g).some(function (k) { return /_(min|max)$/.test(k) && g[k] != null; })) return;
         var v = src.scale === 'goe' ? goe.mean : alp.mean, e = 1e-9;
         var ciOk = !hasCi || ((g.ci_min == null || v >= g.ci_min - e) && (g.ci_max == null || v <= g.ci_max + e));
         var dsOk = !hasDs || dsOkN(g, pos, neg);
@@ -867,15 +867,53 @@
     /* Раса «відповідає», лише якщо не порушено жодної її відомої норми кубітального індексу (усі джерела).
        Дискоїдальне зміщення у висновок поки не входить: джерела по-різному описують його опорну точку
        (методика 09, п. 8.3.6), тож його показуємо лише в «Детальніше» з позначкою «попередньо». */
+    var E0 = { goe: goe, alp: alp, hi: stats(done.map(hantel)), dsN: done.filter(function (x) { return x.r.ds_sign != null; }).length, pos: pos, neg: neg };
+    /* Чек-лист показників раси (raceInd): «відповідає нормі за N з M показників», де M - виміряні показники, для яких
+       в основному джерелі раси є норма. Немає норми або не виміряно - не провал. */
     var races = Object.keys(byRace).map(function (k) {
-      var o = byRace[k], c = 0, t = 0;
-      // Норми наказу № 234/2015 у висновок не входять: КІ там в іншій шкалі й не збігається з сучасними вимірами (Galatyuk 2023).
-      o.rows.forEach(function (r) { if (r.hasCi && !r.off) { t++; if (r.ciOk) c++; } });
-      o.met = c; o.total = t; o.ok = t > 0 && c === t; o.noIntl = t === 0;
+      var o = byRace[k];
+      o.ind = raceInd(o, E0);
+      var m = o.ind.filter(function (x) { return x.st === 'ok' || x.st === 'bad'; });
+      o.met = m.filter(function (x) { return x.st === 'ok'; }).length; o.total = m.length;
+      o.ok = o.total > 0 && o.met === o.total; o.noIntl = o.total === 0;
       return o;
     }).sort(function (a, b) { return (a.noIntl - b.noIntl) || (b.met / (b.total || 1)) - (a.met / (a.total || 1)) || ((a.rc.group || 'ua') === 'ua' ? -1 : 1) - ((b.rc.group || 'ua') === 'ua' ? -1 : 1) || b.total - a.total; });
-    return { n: n, goe: goe, alp: alp, dsa: dsa, pos: pos, neg: neg, dsN: done.filter(function (x) { return x.r.ds_sign != null; }).length, rows: rows, races: races,
+    return { n: n, goe: goe, alp: alp, hi: E0.hi, dsa: dsa, pos: pos, neg: neg, dsN: E0.dsN, rows: rows, races: races,
       hits: races.filter(function (o) { return o.ok; }), check: done.some(function (x) { return x.st === 'check'; }) };
+  }
+  /* Показники чек-листа. Крило вимірюємо на фото; ознаки тіла поки вносять вручну в кабінеті (проба), на сторінці «Крило» - «не виміряно».
+     Новий показник: поля X_min / X_max у нормах адмінки (Settings::UA_NORM_FIELDS, NF) і рядок тут. */
+  var IND_BODY = [['prob', 'Довжина хоботка', 'мм'], ['t3', 'Ширина 3-го тергіта', 'мм'], ['wm', 'Вигнутий край воскового дзеркальця', '%'],
+    ['hair', 'Довжина волосків 5-го тергіта', 'мм'], ['mass', 'Маса бджоли', 'мг']];
+  function hasF(g, k) { return g[k + '_min'] != null || g[k + '_max'] != null; }
+  function inF(g, k, v) { var e = 1e-9; return (g[k + '_min'] == null || v >= g[k + '_min'] - e) && (g[k + '_max'] == null || v <= g[k + '_max'] + e); }
+  function srcShort(s) { return s.name === 'чинна методика' ? 'методичні рекомендації 2009' : s.name; }
+  // Основне джерело: для українських рас - державна норма (наказ № 234/2015), для інших - усі інші ввімкнені джерела.
+  function mainRows(o) {
+    var ua = (o.rc.group || 'ua') !== 'intl', off = o.rows.filter(function (r) { return r.off; });
+    return ua && off.length ? off : o.rows.filter(function (r) { return !r.off; });
+  }
+  function raceInd(o, E) {
+    var main = mainRows(o), other = o.rows.filter(function (r) { return main.indexOf(r) < 0; }), out = [];
+    var ciR = main.filter(function (r) { return r.hasCi; });
+    out.push({ k: 'ci', name: 'Кубітальний індекс', val: E.goe.mean, rows: ciR, other: other.filter(function (r) { return r.hasCi; }),
+      st: E.goe.mean == null ? 'na' : !ciR.length ? 'nonorm' : ciR.every(function (r) { return r.ciOk; }) ? 'ok' : 'bad' });
+    var hiR = main.filter(function (r) { return hasF(r.g, 'hi'); }), hv = E.hi.mean;
+    out.push({ k: 'hi', name: 'Гантельний індекс', pre: true, val: hv, rows: hiR,
+      st: hv == null ? 'na' : !hiR.length ? 'nonorm' : hiR.every(function (r) { return inF(r.g, 'hi', hv); }) ? 'ok' : 'bad' });
+    var dsR = main.filter(function (r) { return r.hasDs; });
+    out.push({ k: 'ds', name: 'Дискоїдальне зміщення', rows: dsR,
+      st: !DS_ON ? 'prep' : !E.dsN ? 'na' : !dsR.length ? 'nonorm' : dsR.every(function (r) { return r.dsOk; }) ? 'ok' : 'bad' });
+    IND_BODY.forEach(function (b) { var r = main.filter(function (x) { return hasF(x.g, b[0]); }); if (r.length) out.push({ k: b[0], name: b[1], unit: b[2], body: true, rows: r, st: 'none' }); });
+    return out;
+  }
+  function rangeTxt(g, k, scale, unit) {
+    var a = g[k + '_min'], b = g[k + '_max'];
+    // Стільки знаків, скільки в самій нормі (0,923; 6,3; 105), але не менше двох для індексів у шкалі Гетце.
+    var dp = function (v) { var s = String(v), i = s.indexOf('.'); return i < 0 ? 0 : Math.min(3, s.length - i - 1); };
+    var d = Math.max(a != null ? dp(a) : 0, b != null ? dp(b) : 0, (k === 'ci' && scale === 'goe') || k === 'hi' ? 2 : 0);
+    var u = k === 'ci' ? (scale === 'goe' ? '' : ' % за Алпатовим') : unit ? ' ' + unit : '';
+    return (a != null && b != null ? fmt(a, d) + '–' + fmt(b, d) : a != null ? 'від ' + fmt(a, d) : 'менше ' + fmt(b, d)) + u;
   }
   function listUk(a) { return a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' і ' + a[a.length - 1]; }
   function dsWord(E) { return E.n === 1 ? (E.pos ? 'вправо' : E.neg ? 'вліво' : 'не зміщена') : 'вправо в ' + fmt(E.pos, 0) + ' % бджіл'; }
@@ -891,8 +929,8 @@
     if (!E || !E.rows.length) return '';
     var nm = function (o) { return raceUk(o.rc).toLowerCase(); }, best = E.races[0];
     var k, badge, title;
-    if (E.hits.length === 1) { title = 'Крило відповідає нормам раси: ' + nm(E.hits[0]); k = 'ok'; }
-    else if (E.hits.length > 1) { title = 'Крило відповідає нормам кількох рас: ' + listUk(E.hits.map(nm)); k = 'mid'; }
+    if (E.hits.length === 1) { title = 'Відповідає нормам раси за всіма виміряними показниками: ' + nm(E.hits[0]); k = 'ok'; }
+    else if (E.hits.length > 1) { title = 'Відповідає нормам кількох рас за всіма виміряними показниками: ' + listUk(E.hits.map(nm)); k = 'mid'; }
     else { title = 'Расу визначити не вдалося'; k = 'low'; }
     if (E.check || E.n < 20) k = k === 'ok' ? 'mid' : k;
     badge = E.check ? 'Спершу перевірте точки' : E.n < 20 ? 'Орієнтовно: ' + (E.n === 1 ? 'одне крило' : E.n + ' крил') : E.hits.length ? 'Надійно' : 'Не відповідає нормам';
@@ -902,43 +940,41 @@
       : single() ? 'Норми рас задані для середнього по 20–30 бджолах однієї сімʼї. Висновок по сімʼї з багатьох крил доступний учасникам закритого тестування.'
       : E.n < 20 ? 'Норми рас задані для середнього по 20–30 бджолах однієї сімʼї. Сфотографуйте ще ' + (20 - E.n) + ' крил бджіл з цього вулика, і висновок стане надійним.'
       : 'Для повного висновку за нормами потрібні ще довжина хоботка, ширина тергітів і опушення: їх за фото крила не виміряти.';
-    var dots = function (o) { var s = ''; for (var i = 0; i < o.total; i++) s += i < o.met ? '●' : '○'; return s; };
+    var dots = function (o) { return o.ind.filter(function (x) { return !x.body; }).map(function (x) { return x.st === 'ok' ? '●' : x.st === 'bad' ? '○' : '·'; }).join(''); };
     var list = E.races.map(function (o) {
-      if (o.noIntl) return '<li><span class="rl-n">' + esc(raceUk(o.rc)) + '</span><span class="rl-d"></span><span class="rl-t muted">міжнародної норми немає</span></li>';
+      var sum = o.noIntl ? '<span class="muted">норми для крила немає</span>' : (o.ok ? '✓ ' : '') + 'пройшло ' + o.met + ' з ' + o.total;
       return '<li class="' + (o.ok ? 'on' : o.met ? 'half' : '') + '"><details><summary class="rl-s"><span class="rl-n">' + esc(raceUk(o.rc)) + '</span><span class="rl-d" aria-hidden="true">' + dots(o) + '</span>' +
-        '<span class="rl-t">' + (o.ok ? '✓ ' + (o.total === 1 ? 'збігається' : 'збігаються всі ' + o.total) : o.met + ' з ' + o.total) + '</span></summary>' + raceChecks(o, E) + '</details></li>';
+        '<span class="rl-t">' + sum + '</span></summary>' + raceChecks(o, E) + '</details></li>';
     }).join('');
     return '<div class="q-verdict ' + k + '"><span class="q-badge">' + esc(badge) + '</span><h3>' + esc(title) + '</h3>' + (why ? '<p>' + why + '</p>' : '') +
       '<p class="small"><b>Що далі:</b> ' + esc(next) + '</p>' + verTag() + '</div>' +
-      '<div class="q-races"><h4>Скільки норм кожної раси збігається з вашим крилом</h4><ul class="race-list">' + list + '</ul>' +
-      '<p class="small muted">Порівнюємо <b>кубітальний індекс</b>: у скільки разів один відрізок жилки на крилі довший за сусідній (у вас ' + fmt(E.goe.mean, 2) + '). ' +
-      'Для кожної раси норм кілька, бо їх дають різні джерела: ● - норма збігається, ○ - ні. Раса «відповідає», лише коли збігаються всі її норми. ' +
-      '<b>Натисніть на расу</b>, щоб побачити, які перевірки пройдено, а які ні.</p></div>';
+      '<div class="q-races"><h4>Перевірка по расах: вимірюємо 3 показники крила</h4>' +
+      '<p class="small">Кубітальний індекс, гантельний індекс' + (DS_ON ? ' і дискоїдальне зміщення' : '; дискоїдальне зміщення готується') + '. Рахуємо лише показники, для яких у раси є норма: ● пройшов, ○ ні, · немає норми або ще не міряємо.</p>' +
+      '<ul class="race-list">' + list + '</ul>' +
+      '<p class="small muted">Норми: для українських рас державні (наказ № 234/2015), для інших - міжнародні стандарти й наукові джерела; версія норм ' + esc(S.normsVer || '') + '. ' +
+      'Раса «відповідає», коли пройдено всі показники, для яких є норма. Якщо підходять кілька рас, показуємо всі. <b>Натисніть на расу</b>, щоб побачити, що пройшло, а що ні. ' +
+      'Хоботок і ширину 3-го тергіта можна внести вручну в пробі в кабінеті.</p></div>';
   }
   /* Перевірки однієї раси простими словами: ознака, стан (відповідає / не відповідає / не вдалося виміряти).
      Діапазони норм і назви джерел тут не показуємо - вони в «Детальніше» і в адмінці. */
   function raceChecks(o, E) {
-    var ci = o.rows.filter(function (r) { return r.hasCi && !r.off; }), ds = o.rows.filter(function (r) { return r.hasDs && !r.off; });
-    var li = function (st, t) { return '<li class="rc-' + st + '"><b>' + (st === 'ok' ? '✓' : st === 'bad' ? '✗' : '–') + '</b> ' + t + '</li>'; };
-    var out = [];
-    if (ci.length) {
-      var okN = ci.filter(function (r) { return r.ciOk; }).length, lo = 0, hi = 0;
-      // «замалий / завеликий» - у шкалі Гетце (a/b), яку бачить пасічник; Алпатов (100·b/a) іде у зворотний бік.
-      ci.forEach(function (r) { if (r.ciOk) return; var v = r.scale === 'goe' ? E.goe.mean : E.alp.mean, below = r.g.ci_min != null && v < r.g.ci_min;
-        if (below === (r.scale === 'goe')) lo++; else hi++; });
-      var dir = lo && !hi ? 'замалий' : hi && !lo ? 'завеликий' : 'поза нормою';
-      var K = 'Кубітальний індекс ' + fmt(E.goe.mean, 2);
-      out.push(okN === ci.length ? li('ok', K + ' відповідає' + (ci.length > 1 ? ' (за всіма ' + ci.length + ' джерелами)' : ''))
-        : !okN ? li('bad', K + ' не відповідає: для цієї раси він ' + dir + (ci.length > 1 ? ' (за всіма ' + ci.length + ' джерелами)' : ''))
-        : li('bad', K + ' відповідає лише за ' + okN + ' з ' + ci.length + ' джерел, за ' + (ci.length - okN === 1 ? 'іншим' : 'іншими') + ' він ' + dir));
-    }
-    if (!DS_ON) out.push(li('na', DS_PREP));
-    else if (ds.length) {
-      var dOk = ds.filter(function (r) { return r.dsOk; }).length;
-      out.push(!E.dsN ? li('na', 'Дискоїдальне зміщення: не вдалося виміряти (бракує точок на фото)')
-        : li(dOk === ds.length ? 'ok' : 'bad', 'Дискоїдальне зміщення ' + (dOk === ds.length ? 'відповідає' : 'не відповідає') + ' <span class="muted">(попередньо, у висновок поки не входить)</span>'));
-    }
-    out.push(li('na', 'Хоботок, ширина тергітів, опушення: за фото крила не виміряти'));
+    var li = function (st, t) { return '<li class="rc-' + (st === 'ok' ? 'ok' : st === 'bad' ? 'bad' : 'na') + '"><b>' + (st === 'ok' ? '✓' : st === 'bad' ? '✗' : '–') + '</b> ' + t + '</li>'; };
+    var pre = ' <span class="muted">(попередньо)</span>';
+    var out = o.ind.map(function (x) {
+      if (x.st === 'prep') return li('na', esc(x.name) + ': готується, формулу звіряємо. У підсумок не входить.');
+      if (x.body) return li('na', esc(x.name) + ': не виміряно. Норма для цієї раси є (' + esc(rangeTxt(x.rows[0].g, x.k, null, x.unit)) + '): внесіть вимір у пробі в кабінеті, і висновок буде повнішим.');
+      var v = x.val == null ? '' : ' ' + fmt(x.val, 2);
+      if (x.st === 'na') return li('na', esc(x.name) + ': не вдалося виміряти (бракує точок на фото).');
+      if (x.st === 'nonorm') return li('na', esc(x.name) + v + ': норми для цієї раси немає' + (x.pre ? pre : '') + '.');
+      var r = x.rows[0], okF = function (q) { return x.k === 'ci' ? q.ciOk : x.k === 'hi' ? inF(q.g, 'hi', x.val) : q.dsOk; }, t;
+      if (x.rows.length === 1) t = esc(x.name) + v + (x.st === 'ok' ? ': відповідає нормі ' : ': не відповідає нормі ') + esc(rangeTxt(r.g, x.k, r.scale)) + ' <span class="muted">(' + esc(srcShort(r.src)) + ')</span>' + (x.pre ? pre : '');
+      else { var nOk = x.rows.filter(okF).length;
+        t = esc(x.name) + v + (x.st === 'ok' ? ': відповідає нормам усіх ' + x.rows.length + ' джерел' : ': відповідає ' + nOk + ' з ' + x.rows.length + ' норм') + (x.pre ? pre : '') +
+          '<br><span class="small muted">' + x.rows.map(function (q) { return esc(srcShort(q.src)) + ': ' + esc(rangeTxt(q.g, x.k, q.scale)) + (okF(q) ? ' (так)' : ' (ні)'); }).join('; ') + '</span>'; }
+      if (x.k === 'ci' && x.other && x.other.length) t += '<br><span class="small muted">Інші джерела: ' + x.other.map(function (q) {
+        return esc(srcShort(q.src)) + ' ' + esc(rangeTxt(q.g, 'ci', q.scale)) + (q.ciOk ? ' (так)' : ' (ні)'); }).join('; ') + '</span>';
+      return li(x.st, t);
+    });
     return '<ul class="rl-x">' + out.join('') + '</ul>';
   }
   /* «Детальніше»: шкали з нормою кожної раси за кожним джерелом і лінія «ваше крило». */
@@ -2724,7 +2760,7 @@
   var NF = [['ci_min', 'КІ від'], ['ci_max', 'КІ до'], ['pos_min', 'ДЗ+ від, %'], ['pos_max', 'ДЗ+ до, %'], ['neg_min', 'ДЗ− від, %'], ['neg_max', 'ДЗ− до, %'],
     ['prob_min', 'Хоботок від, мм'], ['prob_max', 'Хоботок до, мм'], ['t3_min', 'T3 від, мм'], ['t3_max', 'T3 до, мм'],
     ['wm_min', 'Дзеркальце S5 вигнуте від, %'], ['wm_max', 'Дзеркальце S5 вигнуте до, %'], ['hair_min', 'Волоски T5 від, мм'], ['hair_max', 'Волоски T5 до, мм'],
-    ['mass_min', 'Маса від, мг'], ['mass_max', 'Маса до, мг'], ['wl_min', 'Крило від, мм'], ['wl_max', 'Крило до, мм']];
+    ['mass_min', 'Маса від, мг'], ['mass_max', 'Маса до, мг'], ['wl_min', 'Крило від, мм'], ['wl_max', 'Крило до, мм'], ['hi_min', 'Гантельний від'], ['hi_max', 'Гантельний до']];
   var COLOURS = ['сірий', 'світло-сірий', 'темно-сірий'];
   function adminNorms(host) {
     BMApi.get('/admin/norms').then(function (d) { draw(JSON.parse(JSON.stringify(d.norms))); }).catch(fail);
@@ -3074,7 +3110,7 @@
       '<tr><th>Кубітальний індекс за Гетце</th><td>a / b: a - відрізок між точками 2 і 4, b - між точками 1 і 2; поруч 90 % межі з урахуванням похибки точок</td><td>Ruttner, Tassencourt, Louveaux 1978 (<a href="https://doi.org/10.1051/apido:19780408" target="_blank" rel="noopener">DOI</a>); Tofilski, <a href="https://honeybee.drawwing.org/book/cubital-index" target="_blank" rel="noopener">Cubital index</a></td></tr>' +
       '<tr><th>Кубітальний індекс за Алпатовим</th><td>100 · b / a, %</td><td>наказ № 234/2015; монографія 2021; методика 09, 8.2</td></tr>' +
       '<tr><th>Дискоїдальне зміщення</th><td>готується: формулу для 19 точок звіряємо з перевіреним джерелом, тому на сайті поки не показуємо. Координати точок зберігаються, тож пізніше його можна буде перерахувати</td><td>наказ № 234/2015; методика 09, 8.3</td></tr>' +
-      '<tr><th>Гантельний індекс</th><td>(1–4) / (3–6), <span class="muted">формула попередня, у висновках не використовується</span></td><td>методика 09, 8.3; норма &gt; 0,923 - Herdebuchreglement apisuisse 2013 (<a href="https://apis-mellifera-mellifera.de/downloads/herdebuchreglement_2013d1.pdf" target="_blank" rel="noopener">PDF</a>)</td></tr>' +
+      '<tr><th>Гантельний індекс</th><td>(1–4) / (3–6), <span class="muted">попередньо; у чек-листі рас лише там, де є норма</span></td><td>методика 09, 8.3; для темної лісової менше 0,923 - Herdebuchreglement apisuisse 2013 (<a href="https://apis-mellifera-mellifera.de/downloads/herdebuchreglement_2013d1.pdf" target="_blank" rel="noopener">PDF</a>)</td></tr>' +
       '</tbody></table></div></div>' +
       '<div class="card"><h2>3. Норми міжнародних підвидів</h2><p class="small muted">Довідково: за кубітальним індексом підвиди сильно перекриваються, тому головне - форма крила (розділ 1). Значення з методики BeeMorf 09, додаток Е.</p>' + grp('intl') + '</div>' +
       '<div class="card"><h2>4. Норми українських рас</h2><p class="small muted">Методика BeeMorf 09, таблиця 2.4. Звʼязок рас з підвидами: ' +

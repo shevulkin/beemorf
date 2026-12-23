@@ -88,18 +88,19 @@ class Settings
             // Племінний стандарт темної лісової бджоли, Швейцарія: КІ за Гетце в середньому нижче 2, дискоїдальне зміщення відʼємне
             // (у середньому по сімʼї; тут - більшість бджіл з відʼємним ДЗ).
             ['name' => 'Стандарт темної лісової, apisuisse 2013', 'cite' => 'apisuisse. Herdebuchreglement für die Dunkle Biene (Apis mellifera mellifera), 14.03.2013, п. 2.3. https://apis-mellifera-mellifera.de/downloads/herdebuchreglement_2013d1.pdf', 'enabled' => true, 'scale' => 'goe', 'ranges' => [
-                'mellifera' => ['ci_max' => 2.0, 'neg_min' => 50]]],
+                // Гантельний індекс < 0,923 (той самий п. 2.3); на сайті формула (1–4)/(3–6), шкала збігається з Galatyuk 2023.
+                'mellifera' => ['ci_max' => 2.0, 'neg_min' => 50, 'hi_max' => 0.923]]],
             // Сіра гірська кавказька за методичними рекомендаціями 2014 [4] (09, табл. Е.4): КІ 1,8–2,0; ДЗ позитивне у 3–5 %.
             ['name' => 'Методичні рекомендації 2014, кавказька (09, Е.4)', 'cite' => 'Метлицька О. І., Поліщук В. П., Головецький І. І., Палькіна М. Д. Методичні рекомендації з морфо-генетичної ідентифікації українських бджіл. Полтава, 2014. 30 с.', 'enabled' => true, 'scale' => 'goe', 'ranges' => [
                 'caucasica' => ['ci_min' => 1.8, 'ci_max' => 2.0, 'pos_min' => 3, 'pos_max' => 5, 'prob_min' => 6.7, 'prob_max' => 7.2, 'wm_min' => 100, 'mass_min' => 90, 'colour' => 'сірий']]],
         ],
     ];
     public const UA_NORM_FIELDS = ['ci_min', 'ci_max', 'pos_min', 'pos_max', 'neg_min', 'neg_max',
-        'prob_min', 'prob_max', 't3_min', 't3_max', 'wm_min', 'wm_max', 'hair_min', 'hair_max', 'mass_min', 'mass_max', 'wl_min', 'wl_max'];
+        'prob_min', 'prob_max', 't3_min', 't3_max', 'wm_min', 'wm_max', 'hair_min', 'hair_max', 'mass_min', 'mass_max', 'wl_min', 'wl_max', 'hi_min', 'hi_max'];
     /** Відтінок опушення (паспорт, owner_hair_shade): ті самі значення, що в бланку. */
     public const COLOURS = ['сірий', 'світло-сірий', 'темно-сірий'];
     /** Версія набору ознак у нормах: збережені адміном норми старішої версії доповнюються новими ознаками з типових. */
-    public const NORMS_REV = 4;
+    public const NORMS_REV = 5;
 
     /** Версія норм, з якими пораховано висновок: редакція типових норм + відбиток збережених (адміністратор міг змінити). */
     public static function normsVersion(): string

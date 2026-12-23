@@ -6,7 +6,7 @@ declare(strict_types=1);
  * рахунок бджіл і середні починаються заново (бджоли нової матки - інша генетика).
  * Рахуємо за крилами: кубітальний індекс і дискоїдальне зміщення. Висновок про расу - за тим самим правилом,
  * що й на сторінці «Крило»: раса відповідає, лише коли збігаються всі її міжнародні норми КІ;
- * норми наказу № 234/2015 показуються, але у висновок не входять.
+ * для українських рас основна норма - наказ № 234/2015, для інших - міжнародні джерела.
  */
 class Family
 {
@@ -82,19 +82,27 @@ class Family
         $st = Morph::stats(['body' => $body, 'passport' => [[]]], []);
         $n = count($bees);
         $ver = Morph::verdict($st, Settings::uaNorms());
-        // Висновок: лише міжнародні джерела (не наказ 234/2015) і лише КІ, як на сторінці «Крило».
-        $races = [];
+        // Висновок за КІ, як на сторінці «Крило» (raceInd у app.js): для українських рас основна норма - наказ № 234/2015,
+        // для інших рас - міжнародні джерела. Показник пройдено, якщо КІ в межах усіх норм основного джерела.
+        $grp = [];
+        foreach (Settings::uaNorms()['races'] as $rc) $grp[$rc['id']] = $rc['group'] ?? 'ua';
+        $acc = [];
         foreach ($ver as $src) {
             $off = (bool)preg_match('/234\/2015/u', $src['name']);
             foreach ($src['races'] as $r) {
                 foreach ($r['checks'] as $ch) {
                     if ($ch['trait'] !== 'ci' || $ch['ok'] === null) continue;
-                    $o = $races[$r['id']] ?? ['id' => $r['id'], 'name' => $r['name'], 'met' => 0, 'total' => 0, 'order' => null];
-                    if ($off) $o['order'] = $ch['ok'];
-                    else { $o['total']++; if ($ch['ok']) $o['met']++; }
-                    $races[$r['id']] = $o;
+                    $acc[$r['id']]['name'] = $r['name'];
+                    $acc[$r['id']][$off ? 'off' : 'oth'][] = (bool)$ch['ok'];
                 }
             }
+        }
+        $races = [];
+        foreach ($acc as $id => $a) {
+            $main = (($grp[$id] ?? 'ua') !== 'intl' && !empty($a['off'])) ? $a['off'] : ($a['oth'] ?? []);
+            $ok = $main && !in_array(false, $main, true);
+            $races[$id] = ['id' => $id, 'name' => $a['name'], 'met' => $main ? ($ok ? 1 : 0) : 0, 'total' => $main ? 1 : 0,
+                           'order' => isset($a['off']) ? !in_array(false, $a['off'], true) : null];
         }
         $fit = array_values(array_filter($races, fn($r) => $r['total'] > 0 && $r['met'] === $r['total']));
         return ['n_bees' => $n, 'n_wings' => count($body), 'size' => self::sizeWords($n),
