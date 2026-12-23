@@ -16,7 +16,7 @@
   var MODEL = null, loading = null;
   // Версія модуля (MAJOR.MINOR.PATCH). MAJOR — змінилися точки чи визначення раси (старі й нові виміри не порівнювати без перерахунку);
   // MINOR — додано можливість без зміни попередніх результатів; PATCH — дрібне виправлення. Історія — CHANGELOG.md.
-  var VERSION = '2.1.1';
+  var VERSION = '2.2.0';
   function versions() { return { auto: VERSION, model: MODEL && MODEL.semver || null, nn: NN && NN.semver || null, ref: REF && REF.semver || null }; }
   var CANW = 900, FIXWEAK = !(global.BMAuto && global.BMAuto.noFixWeak);
 
@@ -332,21 +332,30 @@
     }
     return { p: bp, ncc: bc };
   }
-  var WEAKSR = 30, WEAKNCC = 0.6;
+  var WEAKSR = 30, WEAKNCC = 0.6, WEAKCAND = 0.7;
   function fixWeak(rf, msk) {
-    var weak = [], i; for (i = 0; i < 19; i++) if (rf.ncc[i] === rf.ncc[i] && rf.ncc[i] < WEAK) weak.push(i);
-    if (!weak.length || weak.length > 4) return rf;
-    var vis = rf.ncc.map(function (v, q) { return v === v && weak.indexOf(q) < 0; }), cnt = vis.filter(Boolean).length;
-    if (cnt < 15) return rf;
-    var pred = modelFill(rf.pts, vis), pts = rf.pts.map(function (p) { return p.slice(); }), ncc = rf.ncc.slice(), changed = false;
+    // кандидати — точки зі збігом < 0,7: лише вони можуть покращитись на 0,3 до впевненого рівня
+    var weak = [], i; for (i = 0; i < 19; i++) if (rf.ncc[i] === rf.ncc[i] && rf.ncc[i] < WEAKCAND) weak.push(i);
+    if (!weak.length || weak.length > 12) return rf;
+    var pts = rf.pts.map(function (p) { return p.slice(); }), ncc = rf.ncc.slice(), changed = false;
     var fill = function (P) { return msk ? modelFill(P, rf.ncc.map(function (v) { return v === v; })) : P; };
-    var sd0 = shapeDist(fill(pts));
+    var sd0 = shapeDist(fill(pts)), cand = {};
     weak.forEach(function (k) {
       // ширший пошук (до ~3 % розмаху) з легким штрафом за відстань; беремо, лише якщо шаблон збігся впевнено
-      var t = tplAt(rf.f, k, pts[k][0], pts[k][1], WEAKSR, 0.0003); if (!t) return;
-      var trial = pts.map(function (p) { return p.slice(); }); trial[k] = t.p;
+      var t = tplAt(rf.f, k, pts[k][0], pts[k][1], WEAKSR, 0.0003);
+      if (t && t.ncc >= WEAKNCC && t.ncc >= ncc[k] + 0.3) cand[k] = t;
+    });
+    var ks = Object.keys(cand).map(Number), okSd = function (sd1, ts) { return sd1 <= sd0 + 1 || (ts.every(function (t) { return t.ncc >= 0.8; }) && sd1 <= PUNC.sd); };
+    // спершу всі впевнені точки разом: часто зсунута ціла група (наприклад, 1, 2, 4 на сусідній жилці), і по одній форма лише гіршає
+    if (ks.length > 1) {
+      var tr = pts.map(function (p) { return p.slice(); }); ks.forEach(function (k) { tr[k] = cand[k].p; });
+      var sdj = shapeDist(fill(tr));
+      if (sdj <= sd0 + 1 || (ks.every(function (k) { return cand[k].ncc >= 0.75; }) && sdj <= PUNC.sd)) { pts = tr; ks.forEach(function (k) { ncc[k] = cand[k].ncc; }); sd0 = sdj; changed = true; ks = []; }
+    }
+    ks.forEach(function (k) {
+      var t = cand[k], trial = pts.map(function (p) { return p.slice(); }); trial[k] = t.p;
       var sd1 = shapeDist(fill(trial));
-      if (t.ncc >= WEAKNCC && t.ncc >= ncc[k] + 0.3 && (sd1 <= sd0 + 1 || (t.ncc >= 0.8 && sd1 <= PUNC.sd))) { pts = trial; ncc[k] = t.ncc; sd0 = sd1; changed = true; }
+      if (okSd(sd1, [t])) { pts = trial; ncc[k] = t.ncc; sd0 = sd1; changed = true; }
     });
     if (!changed) return rf;
     return { pts: pts, ncc: ncc, f: rf.f, sdPre: shapeDist(fill(rf.pts)) };
@@ -719,6 +728,12 @@
         wings: wings.map(function (w) { return { valid: w.valid, mirrored: w.mirrored, ncc2: w.ncc2, nccMean: w.nccMean, veinMin: w.veinMin, shapeDist: w.shapeDist, wingLengthPx: w.wingLengthPx }; }) };
       var sideOf = function (m) { return m ? 'праве (якщо фото зверху)' : 'ліве (якщо фото зверху) або розправлене крило'; };
       var done = function (res) {
+        // Точки 1, 2 і 4 задають кубітальний індекс. Якщо котрась із них слабка, CI ненадійний (перевірка 23.12.2026: фото, розтягнуте
+        // на 2–6 %, давало CI 1,2–3,8 замість 2,05 саме тоді, коли точка 1 або 2 була слабкою).
+        if (res.landmarks && info.weakPts && info.weakPts.some(function (n) { return n === 1 || n === 2 || n === 4; })) {
+          info.ciReliable = false; if (info.issues && info.issues.indexOf('ci_weak') < 0) info.issues.push('ci_weak');
+          info.ciNote = 'Кубітальний індекс ненадійний: точка ' + info.weakPts.filter(function (n) { return n === 1 || n === 2 || n === 4; }).join(', ') + ' розпізнана погано. Перевірте її.';
+        } else if (res.landmarks) info.ciReliable = true;
         // Форма крила далека від бази (відхилення > 6,5; у прийнятих крил бази не більше 6,5): точки можуть бути правильні,
         // але класифікатор раси тут працює за межами навчальних даних. Расу не називаємо, індекси показуємо.
         if (res.landmarks && info.shapeDist > UNCERTAIN.sd && info.raceOk) {
@@ -1170,6 +1185,141 @@
     return { lineage: lin, subspecies: sub, n: Ls.length, source: C.source, pointsUsed: keep ? keep.length : 19,
       method: (opts && opts.exact ? 'LDA' : 'LDA з урахуванням похибки точок (' + NDRAW + ' зсувів)') + (keep ? '; перенавчено на еталоні без точок ' + [].concat.apply([], [Array.from({ length: 19 }, function (_, i) { return i; }).filter(function (i) { return keep.indexOf(i) < 0; }).map(function (i) { return i + 1; })]).join(', ') : '') };
   }
+  /* ---------- кілька крил на одному фото ---------- */
+  // Ділимо фото на окремі «сітки жилок» (зв'язні області на зменшеній копії), кожну вирізаємо з оригіналу з полями
+  // і розпізнаємо окремо як звичайне фото. Крила, що торкаються одне одного, потрапляють в одну область — тоді знайдеться лише одне з них.
+  function wingBoxes(g0, maxN) {
+    var f = 1000 / Math.max(g0.w, g0.h), g = resize(g0, f), w = g.w, h = g.h;
+    var CA = candidates(g), CB = candidatesBH(g), m = new Uint8Array(w * h), i;
+    for (i = 0; i < w * h; i++) m[i] = CA.mask[i] || CB.mask[i] ? 1 : 0;
+    m = morph(m, w, h, true);
+    var lab = new Int32Array(w * h), st = [null], stack = [], n = 0, L = Math.max(w, h), boxes = [];
+    for (i = 0; i < w * h; i++) {
+      if (!m[i] || lab[i]) continue; n++; var b = { x0: 1e9, y0: 1e9, x1: -1, y1: -1, a: 0 }; st.push(b); lab[i] = n; stack.push(i);
+      while (stack.length) { var p = stack.pop(), x = p % w, y = (p - x) / w; b.a++; if (x < b.x0) b.x0 = x; if (x > b.x1) b.x1 = x; if (y < b.y0) b.y0 = y; if (y > b.y1) b.y1 = y;
+        for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) { var xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue; var q = yy * w + xx; if (m[q] && !lab[q]) { lab[q] = n; stack.push(q); } } }
+    }
+    for (var k = 1; k <= n; k++) { var c = st[k], bw = c.x1 - c.x0 + 1, bh = c.y1 - c.y0 + 1;
+      if (Math.max(bw, bh) < 0.04 * L || c.a / (bw * bh) > 0.45) continue;
+      var e = 0.2 * Math.max(bw, bh);
+      boxes.push({ x0: Math.max(0, Math.floor((c.x0 - e) / f)), y0: Math.max(0, Math.floor((c.y0 - e) / f)), x1: Math.min(g0.w, Math.ceil((c.x1 + 1 + e) / f)), y1: Math.min(g0.h, Math.ceil((c.y1 + 1 + e) / f)), a: c.a }); }
+    boxes.sort(function (u, v) { return v.a - u.a; });
+    return boxes.slice(0, maxN);
+  }
+  function cropImageData(id, b) {
+    var w = b.x1 - b.x0, h = b.y1 - b.y0, d = new Uint8ClampedArray(w * h * 4), W = id.width;
+    for (var y = 0; y < h; y++) { var s0 = ((b.y0 + y) * W + b.x0) * 4; d.set(id.data.subarray(s0, s0 + w * 4), y * w * 4); }
+    return { width: w, height: h, data: d };
+  }
+  // result.wings = [{ landmarks, landmarksMeasure, raceOk, info, box }] — у координатах усього фото, зліва направо, згори вниз.
+  function detectMany(imageData, opts) {
+    opts = opts || {};
+    return ready().then(function () {
+      var t0 = Date.now(), g0 = toGray(imageData), boxes = wingBoxes(g0, opts.maxWings || 30), out = [], i = 0;
+      var prog = typeof opts.onProgress === 'function' ? opts.onProgress : null;
+      var sub = {}; for (var k in opts) if (k !== 'onProgress' && k !== 'maxWings') sub[k] = opts[k];
+      function next() {
+        if (i >= boxes.length) return finish();
+        var b = boxes[i++], idx = i;
+        if (prog) { try { prog('wing', (idx - 1) / boxes.length, idx, boxes.length); } catch (e) { /* колбек не має ламати розрахунок */ } }
+        return detect(cropImageData(imageData, b), sub).then(function (r) {
+          if (r.landmarks) {
+            var sh = function (L) { return L.map(function (p) { return p ? [p[0] + b.x0, p[1] + b.y0] : null; }); };
+            var L = sh(r.landmarks), LM = r.info.aspectFix ? api.toMeasure(L, r.info) : L;
+            out.push({ landmarks: L, landmarksMeasure: LM, raceOk: r.raceOk, reliable: r.reliable, info: r.info, box: [b.x0, b.y0, b.x1, b.y1] });
+          }
+          return next();
+        });
+      }
+      function finish() {
+        // одне крило могло потрапити у дві області: лишаємо те, де більше точок і кращий код
+        var cen = function (w) { var x = 0, y = 0, n = 0; w.landmarks.forEach(function (p) { if (p) { x += p[0]; y += p[1]; n++; } }); return [x / n, y / n]; };
+        var span = function (w) { var L = w.landmarks; return L[16] && L[18] ? Math.hypot(L[18][0] - L[16][0], L[18][1] - L[16][1]) : 0; };
+        var rank = { ok: 3, partial: 2, uncertain: 1 }, keep = [];
+        out.sort(function (a, b) { return (rank[b.info.code] || 0) - (rank[a.info.code] || 0); }).forEach(function (w) {
+          var c = cen(w), sp = span(w) || 100;
+          if (!keep.some(function (q) { var d = cen(q); return Math.hypot(c[0] - d[0], c[1] - d[1]) < 0.3 * sp; })) keep.push(w);
+        });
+        keep.sort(function (a, b) { var ca = cen(a), cb = cen(b), row = 0.5 * (span(a) || 100); return Math.abs(ca[1] - cb[1]) > row ? ca[1] - cb[1] : ca[0] - cb[0]; });
+        if (prog) { try { prog('wing', 1, boxes.length, boxes.length); } catch (e) { /* */ } }
+        return { wings: keep, info: { regions: boxes.length, wingsFound: keep.length, ms: Date.now() - t0, version: VERSION } };
+      }
+      return next();
+    });
+  }
+
+  /* ---------- висновок по сім'ї з кількох крил ---------- */
+  // Пороги з власних даних (2342 крила, 258 сімей Nawrocka + Oleksa; перевірка з виключенням сім'ї, 23.12.2026):
+  //  OUT = 0,034 — відстань крила до середньої форми решти крил сім'ї (Procrustes, одиничний розмір); 99,5-й процентиль чистих сімей.
+  //        Ловить зсув однієї точки на 3 % розміру в 60 % випадків, на 5 % — у 100 %.
+  //  TILT = 1,063 — відношення осей афінного розтягу крила відносно решти сім'ї; 99,5-й процентиль.
+  //        Фото навскоси під 20° ловить у 59 %, під 25° — у 99 %; під 10–15° — майже ні (2–10 %).
+  //  HYB: імовірність гілки за середньою формою < 0,8 або частка крил, що належать до тієї самої гілки, < 0,7.
+  //        Чисті сім'ї: позначено 5 % (лише гілки A та O, зокрема syriaca; гілки C та M — 0 %).
+  //        Синтетичні змішані сім'ї (половина крил із сім'ї іншої гілки): 96 %; синтетична проміжна форма: 66 %.
+  //  ATYP = 26,5 — квадрат відстані Махаланобіса середньої форми до найближчої гілки; 99-й процентиль (чисті сім'ї: 1,2 %).
+  var COL = { minFlag: 5, out: 0.034, tilt: 1.063, hybP: 0.8, hybAgree: 0.7, atyp: 26.5 };
+  function normS(S) { var n = S.length, mx = 0, my = 0, ss = 0, i; for (i = 0; i < n; i++) { mx += S[i][0] / n; my += S[i][1] / n; }
+    var a = S.map(function (p) { return [p[0] - mx, p[1] - my]; }); a.forEach(function (p) { ss += p[0] * p[0] + p[1] * p[1]; }); ss = Math.sqrt(ss);
+    return a.map(function (p) { return [p[0] / ss, p[1] / ss]; }); }
+  function affStretch(ref, W) { // афінна підгонка ref -> W, відношення сингулярних чисел лінійної частини
+    var n = ref.length, M = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], R = [[0, 0], [0, 0], [0, 0]], i, j;
+    for (i = 0; i < n; i++) { var v = [ref[i][0], ref[i][1], 1]; for (j = 0; j < 3; j++) { for (var k = 0; k < 3; k++) M[j][k] += v[j] * v[k]; R[j][0] += v[j] * W[i][0]; R[j][1] += v[j] * W[i][1]; } }
+    var X = solve3(M, R), a = X[0][0], b = X[1][0], c = X[0][1], d = X[1][1]; // x' = a x + b y; y' = c x + d y
+    var s1 = a * a + b * b + c * c + d * d, det = Math.abs(a * d - b * c), q = Math.sqrt(Math.max(0, s1 * s1 / 4 - det * det));
+    var l1 = Math.sqrt(s1 / 2 + q), l2 = Math.sqrt(Math.max(1e-12, s1 / 2 - q)); return l1 / l2;
+  }
+  // wings: масив крил; кожне — 19 точок [x, y] (координати для вимірів, null — точки немає) або { landmarks, name }.
+  function colony(wings, opts) {
+    if (!MODEL) throw new Error('BMAuto: спершу ready()');
+    opts = opts || {};
+    var W = wings.map(function (w, i) { var L = Array.isArray(w) ? w : (w.landmarksMeasure || w.landmarks); return { i: i, name: (w && w.name) || String(i + 1), L: L }; })
+      .filter(function (w) { return w.L && w.L.length === 19; });
+    if (!W.length) throw new Error('BMAuto.colony: немає крил з точками');
+    var full = W.filter(function (w) { return w.L.every(function (p) { return p; }); });
+    var perWing = W.map(function (w) { return { index: w.i, name: w.name, ci: null, outlier: false, tilted: false, dist: null, stretch: null, lineage: null }; });
+    var byI = {}; perWing.forEach(function (p) { byI[p.index] = p; });
+    W.forEach(function (w) { byI[w.i].ci = indices(w.L).ci; });
+    // 1) крила, що випадають, і фото навскоси — лише якщо повних крил не менше 5
+    if (full.length >= COL.minFlag) {
+      var ref = MODEL.classifier.ref, A = full.map(function (w) { return unflat(procrustesTo(w.L, ref)); });
+      full.forEach(function (w, k) {
+        var o = [], j, q; for (q = 0; q < 19; q++) o.push([0, 0]);
+        for (j = 0; j < A.length; j++) if (j !== k) for (q = 0; q < 19; q++) { o[q][0] += A[j][q][0]; o[q][1] += A[j][q][1]; }
+        o = normS(o); var a = unflat(procrustesTo(A[k], o)), d = 0; for (q = 0; q < 19; q++) d += Math.pow(a[q][0] - o[q][0], 2) + Math.pow(a[q][1] - o[q][1], 2);
+        var pw = byI[w.i]; pw.dist = Math.sqrt(d); pw.stretch = affStretch(o, a);
+        pw.tilted = pw.stretch > COL.tilt; pw.outlier = !pw.tilted && pw.dist > COL.out;
+      });
+    }
+    // 2) висновок — з крил, що не випадають (якщо таких лишилось хоча б 5; інакше з усіх)
+    var used = W.filter(function (w) { var p = byI[w.i]; return !(p.outlier || p.tilted); });
+    if (used.length < COL.minFlag) used = W;
+    var Ls = used.map(function (w) { return w.L; }), cls = classify(Ls, opts), clsX = classify(Ls, { exact: true });
+    // 3) гілка кожного крила окремо (повні крила)
+    var cnt = {}, nf = 0;
+    used.forEach(function (w) { if (!w.L.every(function (p) { return p; })) return; var t = post(MODEL.classifier.lineage, feats(w.L))[0].name; byI[w.i].lineage = t; cnt[t] = (cnt[t] || 0) + 1; nf++; });
+    var top = cls.lineage[0], agree = nf ? (cnt[top.name] || 0) / nf : null;
+    var minD2 = Math.min.apply(null, clsX.lineage.map(function (o) { return o.d2; }));
+    var flags = [], notes = [];
+    var hybrid = top.p < COL.hybP || (agree !== null && nf >= COL.minFlag && agree < COL.hybAgree);
+    if (hybrid) { flags.push('possible_hybrid');
+      notes.push('Можлива помісь: ' + (agree !== null && agree < COL.hybAgree ? 'крила сім\'ї належать до різних гілок (' + Object.keys(cnt).map(function (k) { return k + ' — ' + cnt[k]; }).join(', ') + ')' : 'середня форма крила між гілками (' + top.name + ' ' + Math.round(top.p * 100) + ' %)') + '.'); }
+    if (minD2 > COL.atyp) { flags.push('atypical'); notes.push('Форма крил сім\'ї не схожа на жодну расу з еталонної бази: можлива місцева форма або помісь.'); }
+    var nOut = perWing.filter(function (p) { return p.outlier; }).length, nTilt = perWing.filter(function (p) { return p.tilted; }).length;
+    if (nOut) { flags.push('outliers'); notes.push('Крил, що відрізняються від решти сім\'ї: ' + nOut + ' (не враховано). Перевірте точки або чи це крило з тієї самої сім\'ї.'); }
+    if (nTilt) { flags.push('tilted'); notes.push('Схоже, ' + nTilt + ' фото знято навскоси (крило розтягнуте в одному напрямку) — не враховано. Кладіть крило рівно під об\'єктив.'); }
+    if (full.length < COL.minFlag) notes.push('Менше 5 повних крил: крила, що випадають, і фото навскоси не перевірялись.');
+    if (used.length < 10) { flags.push('few_wings'); notes.push('Для висновку по сім\'ї бажано 10–20 крил (зараз ' + used.length + ').'); }
+    // назви — за порогами BeeMorf: гілка >= 0,6 для сім'ї; підвид >= 0,7 для середнього з >= 10 крил; не при можливій помісі
+    var lineageName = !hybrid && top.p >= 0.6 ? top.name : null, s0 = cls.subspecies[0];
+    var subName = lineageName && used.length >= 10 && s0.p >= 0.7 && s0.name !== 'macedonica' ? s0.name : null;
+    var cis = used.map(function (w) { return byI[w.i].ci; }).filter(function (v) { return v != null; }), ciS = null;
+    if (cis.length) { var m = cis.reduce(function (a, b) { return a + b; }, 0) / cis.length, sd = cis.length > 1 ? Math.sqrt(cis.reduce(function (a, b) { return a + (b - m) * (b - m); }, 0) / (cis.length - 1)) : null;
+      ciS = { mean: m, sd: sd, se: sd !== null ? sd / Math.sqrt(cis.length) : null, n: cis.length, min: Math.min.apply(null, cis), max: Math.max.apply(null, cis) }; }
+    return { n: W.length, used: used.length, usedIdx: used.map(function (w) { return w.i; }), lineage: lineageName, subspecies: subName,
+      classification: cls, lineageAgree: agree, lineageCounts: cnt, d2: minD2, ci: ciS, flags: flags, notes: notes, wings: perWing,
+      thresholds: COL, version: VERSION };
+  }
   function analyze(imageData) {
     return detect(imageData).then(function (r) {
       if (!(r.landmarks && r.raceOk)) return r;
@@ -1189,7 +1339,7 @@
     return L.map(function (p) { return p ? [(p[0] + 0.5) * fx - 0.5, (p[1] + 0.5) * fy - 0.5] : null; }); };
   api._diag = function (imageData) { return ready().then(nnReady).then(function () { var g0 = toGray(imageData); return diagMetrics(g0, nnDetect(g0)); }); };
   api.refReady = refReady; api._sub = function (keep) { return subsetModel(keep); };
-  api.ready = ready; api.detect = detect; api.indices = indices; api.classify = classify; api.analyze = analyze;
+  api.ready = ready; api.detect = detect; api.indices = indices; api.classify = classify; api.analyze = analyze; api.colony = colony; api.detectMany = detectMany;
   // для діаграми канонічних змінних на сайті
   api.features = function (Ls) { if (typeof Ls[0][0] === 'number') Ls = [Ls]; return Ls.map(function (L) { return Array.prototype.slice.call(feats(L)); }); };
   api.classifier = function () { return MODEL ? MODEL.classifier : null; };

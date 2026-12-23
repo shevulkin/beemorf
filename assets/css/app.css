@@ -463,3 +463,4 @@ canvas.thumb-pts { max-width: 100%; height: auto; border-radius: 8px; background
 .q-coords-d { margin-top: 1rem; }
 .q-coords-d summary { cursor: pointer; font-weight: 500; }
 @media (max-width: 600px) { .q-xyhead { display: block; } .q-xyhead .btn { margin: .3rem 0 .5rem; } }
+.restbl tr.q-msg.info td { background: color-mix(in srgb, var(--accent, #2563eb) 7%, transparent); }
