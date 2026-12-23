@@ -575,9 +575,12 @@ main h2::after { content: ""; display: block; width: 2.4rem; height: 2px; border
 .tbl th { letter-spacing: .02em; }
 .btn.primary { font-weight: 600; }
 
-/* кнопка «Увійти через Google»: біла, тонка чорна рамка, чорний текст, кольорова емблема; однакова в обох темах */
-.btn.g-btn, .btn.btn-google { background: #fff; color: #1a1a1a; border: 1px solid #1a1a1a; font-weight: 600; filter: none; }
-.btn.g-btn:hover, .btn.btn-google:hover { background: #f4f2ee; filter: none; box-shadow: 0 0 0 1px #1a1a1a inset; }
+/* кнопка «Увійти через Google»: чорна #1A1A1A, білий текст, кольорова емблема на білому кружку */
+.btn.g-btn, .btn.btn-google { background: #1a1a1a; color: #fff; border: 1px solid #1a1a1a; font-weight: 600; filter: none; }
+.btn.g-btn:hover, .btn.btn-google:hover { background: #3a3631; border-color: #3a3631; filter: none; }
 .btn.g-btn:focus-visible, .btn.btn-google:focus-visible { outline: 3px solid #e08b00; outline-offset: 2px; }
-.btn.g-btn .g-ic { background: none; padding: 0; }
-.btn.g-btn .g-ic svg { width: 20px; height: 20px; }
+.btn.g-btn .g-ic, .btn.btn-google svg { background: #fff; border-radius: 50%; }
+.btn.g-btn .g-ic { padding: 4px; }
+.btn.g-btn .g-ic svg { width: 18px; height: 18px; }
+.btn.btn-google svg { padding: 3px; width: 24px; height: 24px; }
+@media (prefers-color-scheme: dark) { .btn.g-btn, .btn.btn-google { border-color: rgba(255,240,215,.28); } }
