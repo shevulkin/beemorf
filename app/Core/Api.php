@@ -129,12 +129,15 @@ class Api
     {
         $u = Auth::require();
         if ($u['access'] === 'approved') json_response(['ok' => true, 'access' => 'approved']);
-        if ($u['access'] === 'rejected') api_error('Запит на доступ відхилено.', 403);
         $note = str_in(input(), 'note', 500);
-        DB::update('users', ['access_note' => $note, 'access_requested_at' => $u['access_requested_at'] ?: now()], 'id = ?', [$u['id']]);
-        self::audit('access.request', 'user:' . $u['id'], $u['email']);
-        // Лист: якщо запит уже був (створено при вході) - як доповнення з текстом «про себе».
-        Mailer::accessRequest(['id' => $u['id'], 'name' => $u['name'], 'email' => $u['email'], 'access_note' => $note], (bool)$u['access_requested_at']);
+        $again = $u['access'] === 'rejected'; // відхилений може попросити ще раз: запит знову «чекає», адмін бачить дату відмови
+        DB::update('users', ['access' => 'pending', 'access_note' => $note,
+                             'access_requested_at' => $again ? now() : ($u['access_requested_at'] ?: now())], 'id = ?', [$u['id']]);
+        self::audit($again ? 'access.request.again' : 'access.request', 'user:' . $u['id'], $u['email']);
+        // Лист: не частіше одного на 10 хвилин від однієї людини, щоб не засипати пошту. Запит у базі - завжди.
+        $recent = (int)DB::val("SELECT COUNT(*) FROM audit_log WHERE action = 'mail.sent' AND target = ? AND created_at >= NOW() - INTERVAL 10 MINUTE", ['user:' . $u['id']]);
+        if (!$recent) Mailer::accessRequest(['id' => $u['id'], 'name' => $u['name'], 'email' => $u['email'], 'access_note' => $note,
+                                             'access_rejected_at' => $u['access_rejected_at']], !$again && (bool)$u['access_requested_at']);
         json_response(['ok' => true, 'access' => 'pending']);
     }
 
@@ -986,7 +989,7 @@ class Api
         self::admin();
         $q = '%' . trim((string)($_GET['q'] ?? '')) . '%';
         json_response(['ok' => true, 'roles' => Auth::ROLE_NAMES, 'items' => DB::all(
-            'SELECT u.id, u.email, u.name, u.role, u.access, u.access_note, u.access_requested_at, u.blocked, u.created_at, u.last_login_at, u.google_sub IS NOT NULL AS has_google,
+            'SELECT u.id, u.email, u.name, u.role, u.access, u.access_note, u.access_requested_at, u.access_rejected_at, u.blocked, u.created_at, u.last_login_at, u.google_sub IS NOT NULL AS has_google,
                     (SELECT COUNT(*) FROM samples s WHERE s.user_id = u.id) AS n_samples,
                     (SELECT COUNT(*) FROM wings w WHERE w.user_id = u.id) AS n_wings
              FROM users u WHERE u.email LIKE ? OR u.name LIKE ?
@@ -1025,6 +1028,7 @@ class Api
             if (!in_array($in['access'], ['pending', 'approved', 'rejected'], true)) throw new InvalidArgumentException('Невідомий стан доступу.');
             if ($id === (int)$me['id'] && $in['access'] !== 'approved') throw new InvalidArgumentException('Не можна закрити доступ собі.');
             $data['access'] = $in['access'];
+            if ($in['access'] === 'rejected') $data['access_rejected_at'] = now();
         }
         if (isset($in['blocked'])) {
             if ($id === (int)$me['id']) throw new InvalidArgumentException('Не можна заблокувати себе.');

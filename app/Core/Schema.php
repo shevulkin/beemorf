@@ -10,7 +10,7 @@ declare(strict_types=1);
  */
 class Schema
 {
-    public const VERSION = 10;
+    public const VERSION = 11;
 
     public static function createAll(): void
     {
@@ -232,6 +232,8 @@ class Schema
         self::addColumn('users', 'access', "ENUM('pending','approved','rejected') NOT NULL DEFAULT 'approved' AFTER role");
         self::addColumn('users', 'access_note', "VARCHAR(500) NULL AFTER access");
         self::addColumn('users', 'access_requested_at', "DATETIME NULL AFTER access_note");
+        // v11: коли запит відхилили - адмін бачить це при повторному запиті.
+        self::addColumn('users', 'access_rejected_at', "DATETIME NULL AFTER access_requested_at");
         // 1.6.0 записувала запит лише після кнопки «Попросити доступ»; хто тільки увійшов, в адмінці не було видно.
         DB::query("UPDATE users SET access_requested_at = COALESCE(last_login_at, created_at) WHERE access = 'pending' AND access_requested_at IS NULL");
         DB::query("REPLACE INTO meta (k, v) VALUES ('schema_version', ?)", [(string)self::VERSION]);

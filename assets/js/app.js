@@ -101,12 +101,13 @@
       '<p>Ми перевіряємо точність розпізнавання крил, тому зараз BeeMorf доступний лише учасникам тестування.</p>';
     if (!u) h += '<p>Щоб стати учасником, увійдіть через Google і надішліть запит на доступ.</p>' +
       '<div class="btns"><a class="btn primary big" href="#/login">Увійти через Google</a></div>';
-    else if (u.access === 'rejected') h += '<div class="callout">Запит на доступ відхилено.</div>';
+    else if (u.access === 'rejected') h += '<div class="callout">Попередній запит на доступ відхилено' + (u.access_rejected_at ? ' ' + esc(u.access_rejected_at.slice(0, 16)) : '') +
+      '. Якщо щось змінилось, напишіть коротко про себе й попросіть ще раз.</div>' + accForm('Попросити доступ ще раз');
+    else if (u.access_requested_at && u.access_note == null) h += '<div class="callout info"><b>Запит отримано</b> ' + esc(u.access_requested_at.slice(0, 16)) +
+      '. Щоб адміністраторові було легше вирішити, напишіть коротко про себе.</div>' + accForm('Надіслати');
     else if (u.access_requested_at) h += '<div class="callout info"><b>Запит надіслано</b> ' + esc(u.access_requested_at.slice(0, 16)) +
       '. Доступ відкриється, щойно адміністратор його схвалить. Зайдіть сюди пізніше.</div>';
-    else h += '<form id="acc-f" class="form"><div class="field"><label>Коротко про себе <span class="unit">необовʼязково</span></label>' +
-      '<textarea name="note" maxlength="500" rows="3" placeholder="Наприклад: пасічник, 40 сімей, Полтавська область; або: кафедра бджільництва"></textarea></div>' +
-      '<div class="btns"><button class="btn primary big">Попросити доступ</button></div></form>';
+    else h += accForm('Попросити доступ');
     if (u) h += '<p class="small muted">Ви увійшли як ' + esc(u.email) + '. <a href="#/logout">Вийти</a></p>';
     set(h + '</div><p class="muted small"><a href="' + PUB('') + '">На головну</a> · <a href="' + PUB('help') + '">Довідка</a></p>');
     var f = qs('#acc-f');
@@ -114,6 +115,11 @@
       e.preventDefault();
       BMApi.post('/access/request', formData(f)).then(function () { return loadMe(); }).then(function () { toast('Запит надіслано'); accessGate(); }).catch(fail);
     });
+  }
+  function accForm(btn) {
+    return '<form id="acc-f" class="form"><div class="field"><label>Коротко про себе <span class="unit">необовʼязково</span></label>' +
+      '<textarea name="note" maxlength="500" rows="3" placeholder="Наприклад: пасічник, 40 сімей, Полтавська область; або: кафедра бджільництва"></textarea></div>' +
+      '<div class="btns"><button class="btn primary big">' + esc(btn) + '</button></div></form>';
   }
   function needUser(fn) {
     return function () {
@@ -1108,6 +1114,13 @@
   var FAM_MIN = 10, FAM_OK = 20;
   function plural(n, one, few, many) { var a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; }
   /* Показники компактно: значення (для кількох крил - середнє ± розкид) і де воно щодо норм рас. */
+  /* Гантельний індекс = відстань між точками 1 і 4 / між 3 і 6 (19 точок; збігається зі шкалою Galatyuk 2023,
+     звіт 13). Лише показуємо з позначкою «попередньо»: у висновок про расу не входить. */
+  function hantel(it) {
+    var L = mL(it), d = function (a, b) { return L[a] && L[b] ? Math.hypot(L[a][0] - L[b][0], L[a][1] - L[b][1]) : null; };
+    var p = d(0, 3), q = d(2, 5);
+    return p && q ? p / q : null;
+  }
   function indicesBox(done) {
     var all = done.filter(function (x) { return x.r && x.r.ci_goetze != null; });
     if (!all.length) return '';
@@ -1122,10 +1135,13 @@
     var wd = w.filter(function (x) { return x.r.ds_sign != null; }), dsShare = '';
     if (wd.length) { var pos = wd.filter(function (x) { return x.r.ds_sign > 0; }).length, neg = wd.filter(function (x) { return x.r.ds_sign < 0; }).length;
       dsShare = n === 1 ? (pos ? 'вправо (+)' : neg ? 'вліво (−)' : 'не зміщене') : '+ у ' + Math.round(100 * pos / wd.length) + ' %, − у ' + Math.round(100 * neg / wd.length) + ' % крил'; }
+    var hs = stats(w.map(hantel)), hiTxt = hs.mean == null ? '–' : fmt(hs.mean, 2) + (n > 1 && hs.sd != null ? ' ± ' + fmt(hs.sd, 2) : '');
     var row = function (name, val, where) { return '<tr><th>' + name + '</th><td class="num">' + val + '</td><td>' + where + '</td></tr>'; };
     return '<div class="q-ind"><h4>Показники ' + (n === 1 ? 'крила' : 'сімʼї (' + n + ' ' + plural(n, 'крило', 'крила', 'крил') + ')') + '</h4><table class="q-ind-t">' +
       row('Кубітальний індекс', pm('ci_goetze', 2), ciWhere) +
       row('Кубітальний індекс за Алпатовим', pm('ci_alpatov', 1, ' %'), '<span class="muted">та сама ознака, інша шкала</span>') +
+      row('Гантельний індекс', hiTxt, hs.mean == null ? '<span class="muted">не вдалося виміряти</span>' :
+        (hs.mean < 0.923 ? 'нижче 0,923, як у темної лісової' : 'від 0,923, не як у темної лісової') + ' <span class="muted">(попередньо, у висновок не входить)</span>') +
       row('Дискоїдальне зміщення', wd.length ? pm('ds_angle', 1, '°') : '–', wd.length ? esc(dsShare) + ' <span class="muted">(попередньо)</span>' : '<span class="muted">не вдалося виміряти</span>') +
       '</table>' + (skip ? '<p class="small muted">Без ' + skip + ' ' + plural(skip, 'крила', 'крил', 'крил') + ' незвичної форми (див. нижче).</p>' : '') + '</div>';
   }
@@ -2670,7 +2686,8 @@
       ' Хто входить через Google уперше, одразу зʼявляється тут. Перемикач тесту - «Налаштування» → «Доступ».</p>' +
       (req.length ? req.map(function (u) {
         return '<div class="acc-row" data-id="' + u.id + '"><div><b>' + esc(u.name || u.email) + '</b> <span class="muted small">' + esc(u.email) + ' · ' + esc(u.access_requested_at) + '</span>' +
-          '<div class="small">' + (u.access_note ? '«' + esc(u.access_note) + '»' : '<span class="muted">про себе не написав(ла)</span>') + '</div></div><div class="btns">' +
+          '<div class="small">' + (u.access_note ? '«' + esc(u.access_note) + '»' : '<span class="muted">про себе не написав(ла)</span>') + '</div>' +
+          (u.access_rejected_at ? '<div class="small bad-t">Повторний запит: раніше відхилено ' + esc(u.access_rejected_at.slice(0, 16)) + '</div>' : '') + '</div><div class="btns">' +
           '<label class="small">Роль <select data-arole>' + Object.keys(d.roles).filter(function (r) { return r !== 'admin'; }).map(function (r) { return '<option value="' + r + '"' + (r === 'amateur' ? ' selected' : '') + '>' + esc(d.roles[r]) + '</option>'; }).join('') + '</select></label>' +
           '<button class="btn sm primary" data-acc="approved">✓ Схвалити</button><button class="btn sm danger" data-acc="rejected">Відхилити</button></div></div>';
       }).join('') : '<p class="muted">Нових запитів немає.</p>') + '</div>';

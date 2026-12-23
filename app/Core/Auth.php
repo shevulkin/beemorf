@@ -50,7 +50,7 @@ class Auth
         Security::session();
         $id = (int)($_SESSION['uid'] ?? 0);
         if ($id > 0) {
-            self::$user = DB::row('SELECT id, email, name, picture, role, access, access_note, access_requested_at, ui_mode, created_at FROM users
+            self::$user = DB::row('SELECT id, email, name, picture, role, access, access_note, access_requested_at, access_rejected_at, ui_mode, created_at FROM users
                                    WHERE id = ? AND blocked = 0', [$id]);
             if (!self::$user) unset($_SESSION['uid']);
             elseif (self::expired(self::$user)) { self::logout(); self::$expiredNow = true; }
