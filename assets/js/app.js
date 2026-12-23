@@ -2249,10 +2249,13 @@
 
   function queenFields(c) {
     return '<p class="full small muted" style="margin:.4rem 0 0">Матка цієї сімʼї. Результати рахуємо окремо для кожної матки: після заміни рахунок бджіл починається заново.</p>' +
-      field('queen_beebreed', 'BeeBreed ID матки', c.queen_beebreed, { placeholder: 'якщо є, наприклад UA-12-0034-2025' }) +
-      field('queen_name', 'Або своя назва матки', c.queen_name, { placeholder: 'наприклад, К-17 від Петренка' }) +
+      field('queen_name', 'Назва матки', c.queen_name, { placeholder: 'наприклад, К-17 від Петренка' }) +
       field('queen_year', 'Рік виведення матки', c.queen_year, { type: 'number' }) +
-      field('queen_since', 'Дата підсадки', c.queen_since, { type: 'date' });
+      field('queen_since', 'Дата підсадки', c.queen_since, { type: 'date' }) +
+      // Номер BeeBreed: 5 частин (країна-спілка-селекціонер-номер у книзі-рік). Формат жорстко не перевіряємо.
+      '<details class="full q-more"' + (c.queen_beebreed ? ' open' : '') + '><summary class="small">Додатково</summary>' +
+      field('queen_beebreed', 'Міжнародний номер матки (BeeBreed), якщо є', c.queen_beebreed, { placeholder: 'наприклад, DE-4-12-7-2014',
+        help: 'Лише для маток із європейської бази BeeBreed. Немає номера, лишіть порожнім.' }) + '</details>';
   }
   function queenText(q) {
     var t = [q.beebreed_id || q.queen_beebreed, q.name || q.queen_name].filter(Boolean).join(' · ');
@@ -3018,7 +3021,7 @@
   function admin(tab) {
     if (!isAdmin()) { set('<p>Лише для адміністраторів.</p>'); return; }
     tab = tab || 'overview';
-    var tabs = [['overview', 'Огляд'], ['users', 'Користувачі' + (S.accPending ? ' (' + S.accPending + ' запит)' : '')], ['stats', 'Аналітика'], ['settings', 'Налаштування'], ['norms', 'Норми рас'], ['audit', 'Журнал']];
+    var tabs = [['overview', 'Огляд'], ['users', 'Люди й доступи' + (S.accPending ? ' (' + S.accPending + ')' : '')], ['stats', 'Аналітика'], ['settings', 'Налаштування'], ['norms', 'Норми рас'], ['audit', 'Журнал']];
     set('<h1>Адміністрування</h1><nav class="tabs">' + tabs.map(function (t) {
       return '<a href="#/admin/' + t[0] + '"' + (t[0] === tab ? ' class="on"' : '') + '>' + t[1] + '</a>'; }).join('') + '</nav><div id="tab"></div>');
     var host = qs('#tab');
@@ -3096,7 +3099,7 @@
   function adminOverview(host) {
     Promise.all([BMApi.get('/admin/overview'), BMApi.get('/admin/users')]).then(function (rr) {
       var d = rr[0], s = d.stats, y = d.system;
-      host.innerHTML = accCard(rr[1]) + '<div class="grid">' + [
+      host.innerHTML = peopleCard(rr[1]) + '<div class="grid">' + [
         [s.users, 'Користувачів'], [s.users_7d, 'Заходили за 7 днів'], [s.apiaries, 'Пасік'], [s.colonies, 'Сімей'], [s.samples, 'Проб'],
         [s.samples_submitted, 'На рецензії'], [s.samples_approved, 'Затверджено'], [s.wings, 'Фото крил'], [s.wings_marked, 'Розмічено'], [fmt(s.storage_mb, 1) + ' МБ', 'Фото на диску']
       ].map(function (k) { return kpi(k[0], k[1]); }).join('') + '</div>' +
@@ -3104,8 +3107,16 @@
           ['Версія сайту', (S.versions || {}).site], ['Розпізнавання', S.algoVer], ['Формули індексів', (S.versions || {}).formulas], ['Норми рас', S.normsVer], ['PHP', y.php], ['База', y.db], ['Схема бази', y.schema], ['upload_max_filesize', y.upload_max_filesize], ['post_max_size', y.post_max_size],
           ['curl (потрібен для Google)', y.curl ? 'так' : 'НІ'], ['Адреса повернення Google', y.google_redirect_uri]
         ].map(function (r) { return '<tr><th>' + esc(r[0]) + '</th><td style="white-space:normal;overflow-wrap:anywhere">' + esc(r[1]) + '</td></tr>'; }).join('') + '</tbody></table></div>';
-      accBind(host, function () { adminOverview(host); });
     }).catch(fail);
+  }
+  /* Велика картка на огляді адмінки: скільки людей, скільки чекають, перехід одним натисканням. */
+  function peopleCard(d) {
+    var it = d.items, pend = it.filter(function (u) { return u.access === 'pending' && u.access_requested_at && !+u.blocked; }).length;
+    var withAcc = it.filter(function (u) { return u.access === 'approved' && !+u.blocked; }).length;
+    return '<a class="card people-card' + (pend ? ' acc-req' : '') + '" href="#/admin/users"><div class="pc-t"><b>Люди й доступи</b>' +
+      '<span>' + it.length + ' ' + plural(it.length, 'людина', 'людини', 'людей') + ', з доступом ' + withAcc + '</span></div>' +
+      (pend ? '<span class="badge warn">' + pend + ' ' + plural(pend, 'новий запит', 'нові запити', 'нових запитів') + '</span>' : '<span class="badge">запитів немає</span>') +
+      '<span class="chev"></span></a>';
   }
   /* Норми українських рас для підказки на «Розрахунку». Раси з повʼязаними підвидами і джерела норм
      (вмикаються, редагуються, додаються). Порожня клітинка - межа не задана. Скидання повертає значення методики 09. */
@@ -3215,38 +3226,92 @@
       }).catch(fail);
     }, host);
   }
+  /* Люди й доступи: спершу для телефона. Зверху нові запити, далі пошук і фільтри, кожна людина карткою.
+     Натиснули на картку: роль (з поясненням, що вона може), доступ, блокування. Відхилені окремо внизу, згорнуто.
+     Права перевіряє сервер (себе не можна понизити, заблокувати чи видалити). */
+  var PF = { q: '', role: '', st: '' };
+  function personState(u) {
+    if (+u.blocked) return ['Заблоковано', 'bad'];
+    if (u.access === 'approved') return ['Має доступ', 'ok'];
+    if (u.access === 'rejected') return ['Відхилено', 'bad'];
+    return ['Чекає на доступ', 'warn'];
+  }
   function adminUsers(host) {
     BMApi.get('/admin/users').then(function (d) {
-      var ACC = { approved: 'Схвалено', pending: 'Чекає', rejected: 'Відхилено' };
+      var roles = d.roles, help = d.role_help || {};
+      var roleOpts = function (sel) { return Object.keys(roles).map(function (r) { return '<option value="' + r + '"' + (sel === r ? ' selected' : '') + '>' + esc(roles[r]) + '</option>'; }).join(''); };
+      var main = d.items.filter(function (u) { return u.access !== 'rejected' || +u.blocked; });
+      var rej = d.items.filter(function (u) { return u.access === 'rejected' && !+u.blocked; });
+      var card = function (u) {
+        var st = personState(u), me = u.id == d.me, hasData = +u.n_samples + +u.n_wings + +u.n_apiaries > 0;
+        var seen = +u.has_google ? (u.last_login_at ? 'останній вхід ' + fmtWhen(u.last_login_at) : 'ще не входив(ла)') : 'додано за поштою, ще не входив(ла)';
+        return '<div class="person" data-id="' + u.id + '" data-role-v="' + u.role + '" data-st="' + (+u.blocked ? 'blocked' : u.access) + '" data-find="' + esc(((u.name || '') + ' ' + u.email).toLowerCase()) + '">' +
+          '<button type="button" class="person-h" aria-expanded="false"><span class="grow"><span><b>' + esc(u.name || u.email) + '</b>' + (me ? ' <span class="badge p">це ви</span>' : '') + '</span>' +
+          '<span class="small muted person-mail">' + esc(u.email) + '</span>' +
+          '<span class="small">' + esc(roles[u.role] || u.role) + ' · <span class="badge ' + st[1] + '">' + st[0] + '</span></span>' +
+          '<span class="small muted">' + esc(seen) + (hasData ? ' · проб ' + u.n_samples + ', крил ' + u.n_wings : '') + '</span></span><span class="chev"></span></button>' +
+          '<div class="person-b hidden">' + (me ? '<p class="small muted">Свою роль і доступ змінює інший адміністратор.</p>' :
+            '<label class="small">Роль <select data-prole>' + roleOpts(u.role) + '</select></label><p class="small muted role-help">' + esc(help[u.role] || '') + '</p>' +
+            '<div class="btns">' + (u.access === 'approved' ? '<button class="btn sm" data-pacc="rejected">Закрити доступ</button>' : '<button class="btn sm primary" data-pacc="approved">Відкрити доступ</button>') +
+            '<button class="btn sm' + (+u.blocked ? '' : ' danger') + '" data-pblock="' + (+u.blocked ? 0 : 1) + '">' + (+u.blocked ? 'Розблокувати' : 'Заблокувати') + '</button>' +
+            (u.access === 'rejected' && !+u.blocked ? (hasData || u.role === 'admin' ? '' : '<button class="btn sm danger" data-pdel>Видалити зі списку</button>') : '') + '</div>' +
+            (u.access === 'rejected' && hasData ? '<p class="small muted">Видалити не можна: у людини є пасіки, проби чи крила. Можна заблокувати.</p>' : '')) + '</div></div>';
+      };
       host.innerHTML = accCard(d) +
-        '<form class="card form cols" id="ua"><h3 class="full">Додати людину за поштою</h3>' +
-        field('email', 'Пошта Google', '', { type: 'email', required: true }) + selectField('role', 'Роль', 'expert', d.roles) +
-        '<div class="full btns"><button class="btn primary">Додати</button></div><p class="full small muted">Роль діятиме з першого входу через Google.</p></form>' +
-        '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Пошта</th><th>Імʼя</th><th>Роль</th><th>Проб / крил</th><th>Останній вхід</th><th>Тест</th><th>Доступ</th></tr></thead><tbody>' +
-        d.items.map(function (u) {
-          return '<tr data-id="' + u.id + '"><td>' + esc(u.email) + (+u.has_google ? '' : ' <span class="badge warn">ще не входив</span>') + '</td><td>' + esc(u.name || '') + '</td><td><select data-role>' +
-            Object.keys(d.roles).map(function (r) { return '<option value="' + r + '"' + (u.role === r ? ' selected' : '') + '>' + esc(d.roles[r]) + '</option>'; }).join('') +
-            '</select></td><td class="num">' + u.n_samples + ' / ' + u.n_wings + '</td><td>' + esc(u.last_login_at || '–') + '</td><td><select data-access>' +
-            Object.keys(ACC).map(function (a) { return '<option value="' + a + '"' + (u.access === a ? ' selected' : '') + '>' + ACC[a] + '</option>'; }).join('') + '</select></td><td>' +
-            '<button class="btn sm' + (+u.blocked ? ' primary' : ' danger') + '" data-block="' + (+u.blocked ? 0 : 1) + '">' + (+u.blocked ? 'Розблокувати' : 'Заблокувати') + '</button></td></tr>';
-        }).join('') + '</tbody></table></div>';
-      qs('#ua').addEventListener('submit', function (e) {
-        e.preventDefault();
-        BMApi.post('/admin/users', formData(qs('#ua'))).then(function () { toast('Додано'); adminUsers(host); }).catch(fail);
-      });
-      on('[data-role]', 'change', function () {
-        var id = this.closest('tr').getAttribute('data-id');
-        BMApi.post('/admin/users/' + id, { role: this.value }).then(function () { toast('Роль змінено'); }).catch(function (e) { fail(e); adminUsers(host); });
-      });
-      on('[data-access]', 'change', function () {
-        var id = this.closest('tr').getAttribute('data-id');
-        BMApi.post('/admin/users/' + id, { access: this.value }).then(function () { toast('Доступ змінено'); adminUsers(host); }).catch(function (e) { fail(e); adminUsers(host); });
+        '<div class="btns"><button class="btn" id="p-add">+ Додати людину</button></div><div id="p-form"></div>' +
+        '<div class="people-f"><input type="search" id="p-q" placeholder="Пошук: імʼя або пошта" value="' + esc(PF.q) + '" aria-label="Пошук людей">' +
+        '<select id="p-role" aria-label="Роль"><option value="">Усі ролі</option>' + roleOpts(PF.role) + '</select>' +
+        '<select id="p-st" aria-label="Стан"><option value="">Усі стани</option>' + [['pending', 'Чекають'], ['approved', 'Мають доступ'], ['blocked', 'Заблоковані']].map(function (o) {
+          return '<option value="' + o[0] + '"' + (PF.st === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></div>' +
+        '<div id="p-list">' + main.map(card).join('') + '</div><p class="muted small hidden" id="p-none">Нікого не знайдено.</p>' +
+        (rej.length ? '<details class="people-rej"><summary>Відхилені (' + rej.length + ')</summary><p class="small muted">Їхні запити відхилено, доступу немає. Можна відкрити доступ або прибрати зі списку того, хто не має даних.</p>' + rej.map(card).join('') + '</details>' : '');
+      var filter = function () {
+        var n = 0; PF.q = qs('#p-q').value.trim().toLowerCase(); PF.role = qs('#p-role').value; PF.st = qs('#p-st').value;
+        qsa('#p-list .person', host).forEach(function (el) {
+          var ok = (!PF.q || el.getAttribute('data-find').indexOf(PF.q) >= 0) && (!PF.role || el.getAttribute('data-role-v') === PF.role) && (!PF.st || el.getAttribute('data-st') === PF.st);
+          el.classList.toggle('hidden', !ok); if (ok) n++;
+        });
+        qs('#p-none').classList.toggle('hidden', n > 0);
+      };
+      on('#p-q', 'input', filter, host); on('#p-role', 'change', filter, host); on('#p-st', 'change', filter, host); filter();
+      on('.person-h', 'click', function () {
+        var b = this.nextElementSibling, open = b.classList.toggle('hidden') === false; this.setAttribute('aria-expanded', open ? 'true' : 'false');
+      }, host);
+      var idOf = function (el) { return el.closest('.person').getAttribute('data-id'); };
+      var save = function (id, body, msg) { return BMApi.post('/admin/users/' + id, body).then(function () { toast(msg); adminUsers(host); }).catch(function (e) { fail(e); adminUsers(host); }); };
+      on('[data-prole]', 'change', function () {
+        var sel = this, r = sel.value, row = sel.closest('.person');
+        qs('.role-help', row).textContent = help[r] || '';
+        if ((r === 'expert' || r === 'admin') && !confirm('Дати роль «' + roles[r] + '»? ' + (help[r] || ''))) { sel.value = row.getAttribute('data-role-v'); qs('.role-help', row).textContent = help[sel.value] || ''; return; }
+        save(idOf(sel), { role: r }, 'Роль змінено: ' + roles[r]);
+      }, host);
+      on('[data-pacc]', 'click', function () {
+        var a = this.getAttribute('data-pacc');
+        save(idOf(this), { access: a }, a === 'approved' ? 'Доступ відкрито' : 'Доступ закрито, людину перенесено до відхилених');
+      }, host);
+      on('[data-pblock]', 'click', function () {
+        var b = +this.getAttribute('data-pblock');
+        if (b && !confirm('Заблокувати? Людина не зможе увійти, доки її не розблокують. Дані лишаються.')) return;
+        save(idOf(this), { blocked: b }, b ? 'Заблоковано' : 'Розблоковано');
+      }, host);
+      on('[data-pdel]', 'click', function () {
+        if (!confirm('Прибрати цю людину зі списку? Даних у неї немає. Якщо вона увійде знову, зʼявиться як новий запит.')) return;
+        BMApi.post('/admin/users/' + idOf(this) + '/delete', {}).then(function () { toast('Прибрано зі списку'); adminUsers(host); }).catch(fail);
+      }, host);
+      qs('#p-add').addEventListener('click', function () {
+        var f = qs('#p-form'); if (f.innerHTML) { f.innerHTML = ''; return; }
+        f.innerHTML = '<form class="card form" id="ua"><h3>Додати людину за поштою</h3>' + field('email', 'Пошта Google', '', { type: 'email', required: true }) +
+          '<label class="small">Роль <select name="role" id="ua-role">' + roleOpts('amateur') + '</select></label><p class="small muted" id="ua-help">' + esc(help.amateur || '') + '</p>' +
+          '<div class="btns"><button class="btn primary">Додати</button></div><p class="small muted">Роль діятиме з першого входу через Google.</p></form>';
+        qs('#ua-role').addEventListener('change', function () { qs('#ua-help').textContent = help[this.value] || ''; });
+        qs('#ua').addEventListener('submit', function (e) {
+          e.preventDefault();
+          var r = qs('#ua-role').value;
+          if ((r === 'expert' || r === 'admin') && !confirm('Дати роль «' + roles[r] + '»? ' + (help[r] || ''))) return;
+          BMApi.post('/admin/users', formData(qs('#ua'))).then(function () { toast('Додано'); adminUsers(host); }).catch(fail);
+        });
       });
       accBind(host, function () { adminUsers(host); });
-      on('[data-block]', 'click', function () {
-        var id = this.closest('tr').getAttribute('data-id');
-        BMApi.post('/admin/users/' + id, { blocked: +this.getAttribute('data-block') }).then(function () { adminUsers(host); }).catch(fail);
-      });
     }).catch(fail);
   }
   function adminAudit(host) {

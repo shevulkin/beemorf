@@ -65,6 +65,7 @@ class Api
         ['GET',  '/admin/users',                'adminUsers'],
         ['POST', '/admin/users',                'adminUserAdd'],
         ['POST', '/admin/users/(\d+)',          'adminUserSave'],
+        ['POST', '/admin/users/(\d+)/delete',   'adminUserDelete'],
         ['GET',  '/admin/audit',                'adminAudit'],
         ['GET',  '/admin/stats',                'adminStats'],
         ['GET',  '/admin/stats/rows',           'adminStatsRows'],
@@ -994,10 +995,11 @@ class Api
     {
         self::admin();
         $q = '%' . trim((string)($_GET['q'] ?? '')) . '%';
-        json_response(['ok' => true, 'roles' => Auth::ROLE_NAMES, 'items' => DB::all(
+        json_response(['ok' => true, 'roles' => Auth::ROLE_NAMES, 'role_help' => Auth::ROLE_HELP, 'me' => (int)Auth::user()['id'], 'items' => DB::all(
             'SELECT u.id, u.email, u.name, u.role, u.access, u.access_note, u.access_requested_at, u.access_rejected_at, u.blocked, u.created_at, u.last_login_at, u.google_sub IS NOT NULL AS has_google,
                     (SELECT COUNT(*) FROM samples s WHERE s.user_id = u.id) AS n_samples,
-                    (SELECT COUNT(*) FROM wings w WHERE w.user_id = u.id) AS n_wings
+                    (SELECT COUNT(*) FROM wings w WHERE w.user_id = u.id) AS n_wings,
+                    (SELECT COUNT(*) FROM apiaries a WHERE a.user_id = u.id) AS n_apiaries
              FROM users u WHERE u.email LIKE ? OR u.name LIKE ?
              ORDER BY u.access = \'pending\' AND u.access_requested_at IS NOT NULL DESC, u.id DESC LIMIT 500', [$q, $q]),
             'closed' => Auth::closed()]);
@@ -1040,8 +1042,24 @@ class Api
             if ($id === (int)$me['id']) throw new InvalidArgumentException('Не можна заблокувати себе.');
             $data['blocked'] = $in['blocked'] ? 1 : 0;
         }
+        if (!$data) throw new InvalidArgumentException('Нічого не змінено.');
         DB::update('users', $data, 'id = ?', [$id]);
         self::audit('user.update', 'user:' . $id, $u['email'] . ' ' . json_encode($data, JSON_UNESCAPED_UNICODE));
+        json_response(['ok' => true]);
+    }
+
+    /** Прибрати зі списку людину без жодних даних (наприклад, відхилений запит). Людей з пасіками, пробами чи крилами не видаляємо. */
+    private static function adminUserDelete(int $id): void
+    {
+        $me = self::admin();
+        if ($id === (int)$me['id']) throw new InvalidArgumentException('Не можна видалити себе.');
+        $u = DB::row('SELECT id, email, role FROM users WHERE id = ?', [$id]) ?? api_error('Користувача не знайдено.', 404);
+        if ($u['role'] === 'admin') throw new InvalidArgumentException('Спершу змініть роль адміністратора.');
+        foreach (['apiaries', 'samples', 'wings'] as $t) {
+            if ((int)DB::val("SELECT COUNT(*) FROM `$t` WHERE user_id = ?", [$id])) throw new InvalidArgumentException('У людини є дані (пасіки, проби чи крила), тому її не видаляємо. Можна заблокувати.');
+        }
+        DB::query('DELETE FROM users WHERE id = ?', [$id]);
+        self::audit('user.delete', 'user:' . $id, $u['email']);
         json_response(['ok' => true]);
     }
 

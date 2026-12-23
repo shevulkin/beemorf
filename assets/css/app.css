@@ -585,3 +585,24 @@ main h2::after { content: ""; display: block; width: 2.4rem; height: 2px; border
 .btn.btn-google svg { padding: 3px; width: 24px; height: 24px; }
 @media (prefers-color-scheme: dark) { .btn.g-btn, .btn.btn-google { border-color: rgba(255,240,215,.28); } }
 .steps-mini { margin: .3rem 0 .4rem; padding-left: 1.2rem; } .steps-mini li { margin: .15rem 0; }
+/* Люди й доступи (адмінка): картки, спершу для телефона */
+.people-card { display: flex; align-items: center; gap: .8rem; text-decoration: none; color: var(--ink); border: 1px solid var(--line); }
+.people-card .pc-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .15rem; }
+.people-card .pc-t b { font-family: var(--font-h); font-size: 1.15rem; }
+.people-card .pc-t span { color: var(--muted); font-size: .92em; }
+.people-f { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1rem 0 .6rem; }
+.people-f input { flex: 1 1 100%; }
+.people-f select { flex: 1 1 40%; }
+@media (min-width: 700px) { .people-f input { flex: 2 1 16rem; } .people-f select { flex: 1 1 10rem; } }
+.person { background: var(--card); border-radius: var(--r-sm); box-shadow: var(--shadow); margin: 0 0 .5rem; }
+.person.hidden { display: none; }
+.person-h { display: flex; align-items: center; gap: .6rem; width: 100%; padding: .75rem .9rem; background: none; border: 0; text-align: left; color: inherit; font: inherit; cursor: pointer; }
+.person-h .grow { flex: 1; display: flex; flex-direction: column; gap: .15rem; min-width: 0; }
+.person-mail { overflow-wrap: anywhere; }
+.person-b { padding: 0 .9rem .9rem; border-top: 1px solid var(--line); }
+.person-b label { display: block; margin-top: .7rem; }
+.person-b select { width: 100%; margin-top: .25rem; }
+.role-help { margin: .35rem 0 .6rem; }
+.people-rej { margin-top: 1.4rem; }
+.people-rej summary { cursor: pointer; font-weight: 600; padding: .4rem 0; }
+.q-more summary { cursor: pointer; color: var(--muted); padding: .3rem 0; }
