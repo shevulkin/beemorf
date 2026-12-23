@@ -21,7 +21,7 @@
 </head>
 <body data-base="<?= e(rtrim(base_url(''), '/') . '/') ?>" data-model="<?= e(asset_v('data/wing_model.json')) ?>" data-worker="<?= e(asset_v('js/auto-worker.js')) ?>">
 <header class="top">
-  <a class="brand" href="<?= e(base_url('')) ?>"><img src="<?= e(base_url('assets/icons/icon-192.png')) ?>" alt="" width="28" height="28">BeeMorf</a>
+  <a class="brand" href="<?= e(base_url('')) ?>"><img src="<?= e(base_url('assets/icons/icon-192.png')) ?>" alt="" width="34" height="34">BeeMorf</a>
   <nav id="nav"></nav>
 </header>
 <main id="view" tabindex="-1"><?= Seo::body($page) ?></main>
