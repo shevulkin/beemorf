@@ -3296,7 +3296,7 @@
   function adminOverview(host) {
     Promise.all([BMApi.get('/admin/overview'), BMApi.get('/admin/users')]).then(function (rr) {
       var d = rr[0], s = d.stats, y = d.system;
-      host.innerHTML = peopleCard(rr[1]) + '<div class="grid">' + [
+      host.innerHTML = peopleCard(rr[1]) + testCard(s.test_rows) + '<div class="grid">' + [
         [s.users, 'Користувачів'], [s.users_7d, 'Заходили за 7 днів'], [s.apiaries, 'Пасік'], [s.colonies, 'Сімей'], [s.samples, 'Проб'],
         [s.samples_submitted, 'На рецензії'], [s.samples_approved, 'Затверджено'], [s.wings, 'Фото крил'], [s.wings_marked, 'Розмічено'], [fmt(s.storage_mb, 1) + ' МБ', 'Фото на диску']
       ].map(function (k) { return kpi(k[0], k[1]); }).join('') + '</div>' +
@@ -3766,6 +3766,8 @@
     return BMApi.get('/me').then(function (d) {
       if (d.expired) toast('Сесію закрито через перерву в роботі або закінчення строку входу. Увійдіть ще раз.', true);
       S.me = d.user; S.google = d.google; S.limits = d.limits || {}; S.notice = d.notice; S.ordersOn = !!d.orders_on; S.norms = d.ua_norms || null; S.statsOn = d.stats_on !== false; S.rawOn = d.raw_on !== false; S.algoVer = d.algo_ver || ''; S.closed = !!d.closed; S.access = d.access !== false; S.guestSingle = !!d.guest_single; S.accPending = d.access_pending || 0; S.normsVer = d.norms_ver || ''; S.versions = d.versions || {};
+      S.test = d.test || null; S.canTest = !!d.can_test;
+      testBar();
       var n = document.getElementById('notice');
       if (S.notice) {
         if (!n) { n = document.createElement('div'); n.id = 'notice'; n.className = 'notice'; document.body.insertBefore(n, document.querySelector('main')); }
@@ -3773,6 +3775,44 @@
       } else if (n) n.remove();
     });
   }
+
+  /* Тестовий режим «Спробувати як…»: смуга вгорі на кожній сторінці, перемикання ролі в один дотик і «Повернутися до себе».
+     Роль адміністратора в базі не змінюється: сервер переводить сесію на тестову особу (Test.php). */
+  function testBar() {
+    var b = document.getElementById('testbar');
+    if (!S.test) { if (b) b.remove(); document.body.classList.remove('test-on'); return; }
+    if (!b) { b = document.createElement('div'); b.id = 'testbar'; b.className = 'testbar'; document.body.insertBefore(b, document.querySelector('header.top')); }
+    document.body.classList.add('test-on');
+    b.innerHTML = '<span class="tb-t">Тестовий режим: ви <b>' + esc(S.me.role_name) + '</b></span><span class="tb-r">' +
+      S.test.roles.map(function (r) { return r.role === S.test.role ? '' : '<button type="button" class="tb-b" data-tas="' + r.role + '">' + esc(r.name) + '</button>'; }).join('') +
+      '<button type="button" class="tb-b tb-x" data-texit="1">Повернутися до себе</button></span>';    var fit = function () { var x = document.getElementById('testbar'); document.documentElement.style.setProperty('--tbh', x ? x.offsetHeight + 'px' : '0px'); };
+    fit(); if (!S.tbFit) { S.tbFit = 1; window.addEventListener('resize', fit); }
+  }
+  function testCard(rows) {
+    return '<div class="card test-card"><h3>Спробувати як…</h3><p class="small">Тестовий режим: сайт показує себе так, як бачить людина з цією роллю. Ваша роль адміністратора не змінюється. ' +
+      'Ви працюєте від імені окремої тестової особи (Тестовий клієнт, Тестовий науковець…), бачите лише тестові дані, справжніх людей і проб не торкаєтесь, листи не надсилаються. ' +
+      'У Тестового клієнта вже є проба з 10 демо-крилами, з неї можна замовити висновок.</p><div class="btns">' +
+      [['amateur', 'Користувач'], ['pro', 'Селекціонер'], ['scientist', 'Науковець'], ['expert', 'Керівник']].map(function (r) { return '<button type="button" class="btn sm" data-tas="' + r[0] + '">' + r[1] + '</button>'; }).join('') + '</div>' +
+      (rows ? '<p class="small muted">Тестових записів зараз: ' + rows + '. <button type="button" class="linkish" data-tclear="1">Очистити тестові дані</button></p>' : '') + '</div>';
+  }
+  document.addEventListener('click', function (e) {
+    var t = e.target.closest && e.target.closest('[data-tas],[data-texit],[data-tclear]');
+    if (!t) return;
+    var role = t.getAttribute('data-tas');
+    if (role) {
+      t.disabled = true;
+      BMApi.post('/test/enter', { role: role }).then(loadMe).then(function () {
+        nav(); toast('Тестовий режим: ' + S.me.role_name);
+        var h = role === 'scientist' || role === 'expert' ? '#/orders' : '#/cabinet';
+        if (location.hash === h) route(); else location.hash = h;
+      }).catch(function (er) { t.disabled = false; fail(er); });
+    } else if (t.hasAttribute('data-texit')) {
+      BMApi.post('/test/exit').then(loadMe).then(function () { nav(); toast('Ви знову адміністратор'); if (location.hash === '#/admin/overview') route(); else location.hash = '#/admin/overview'; }).catch(fail);
+    } else {
+      if (!confirm('Стерти всі тестові проби, крила й замовлення? Справжні дані не зміняться. Повернути не вийде.')) return;
+      BMApi.post('/admin/test/clear').then(function (r) { toast('Тестові дані стерто'); route(); }).catch(fail);
+    }
+  });
 
   window.addEventListener('beforeinstallprompt', function (e) {
     e.preventDefault(); S.installEvt = e;

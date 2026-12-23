@@ -35,6 +35,8 @@ class Auth
         return ($lang === 'en' ? self::ROLE_NAMES_EN : self::ROLE_NAMES)[$role] ?? $role;
     }
     private static ?array $user = null;
+    /** Людина, що справді увійшла. У тестовому режимі $user - тестова особа, а $real - адміністратор. */
+    private static ?array $real = null;
     private static bool $loaded = false;
     /** Сесію щойно закрито за строком: фронтенд покаже пояснення замість мовчазного виходу */
     public static bool $expiredNow = false;
@@ -71,13 +73,40 @@ class Auth
         Security::session();
         $id = (int)($_SESSION['uid'] ?? 0);
         if ($id > 0) {
-            self::$user = DB::row('SELECT id, email, name, picture, role, access, access_note, access_requested_at, access_rejected_at, ui_mode, created_at FROM users
-                                   WHERE id = ? AND blocked = 0', [$id]);
+            // Тестова особа (is_test = 1) увійти сама не може: лише через режим адміністратора нижче.
+            self::$user = DB::row('SELECT ' . self::COLS . ' FROM users WHERE id = ? AND blocked = 0 AND is_test = 0', [$id]);
             if (!self::$user) unset($_SESSION['uid']);
             elseif (self::expired(self::$user)) { self::logout(); self::$expiredNow = true; }
         }
+        self::$real = self::$user;
+        // Тестовий режим «Спробувати як…»: роль у базі не змінюється. Перевіряємо на кожному запиті,
+        // що в сесії справжній адміністратор, а особа справді тестова; інакше режим знімаємо.
+        if (self::$user && !empty($_SESSION['test_as'])) {
+            $p = self::$user['role'] === 'admin'
+                ? DB::row('SELECT ' . self::COLS . " FROM users WHERE id = ? AND is_test = 1 AND blocked = 0 AND role <> 'admin'", [(int)$_SESSION['test_as']])
+                : null;
+            if ($p) self::$user = $p; else unset($_SESSION['test_as']);
+        }
         return self::$user;
     }
+
+    private const COLS = 'id, email, name, picture, role, access, access_note, access_requested_at, access_rejected_at, ui_mode, created_at, is_test';
+
+    /** Хто справді увійшов (у тестовому режимі - адміністратор, не тестова особа). */
+    public static function real(): ?array { self::user(); return self::$real; }
+    public static function testMode(): bool { $u = self::user(); return $u !== null && (int)$u['is_test'] === 1; }
+    /** Чи належить запис людині з того самого «світу»: тестові особи бачать лише тестові дані, справжні люди - лише справжні. */
+    public static function sameWorld(int $ownerId): bool
+    {
+        return (int)DB::val('SELECT is_test FROM users WHERE id = ?', [$ownerId]) === (self::testMode() ? 1 : 0);
+    }
+    /** SQL-умова для того самого: $col - стовпець з id власника. */
+    public static function worldSql(string $col): string
+    {
+        return "$col IN (SELECT id FROM users WHERE is_test = " . (self::testMode() ? 1 : 0) . ')';
+    }
+    public static function enterTest(int $personaId): void { $_SESSION['test_as'] = $personaId; self::$loaded = false; }
+    public static function exitTest(): void { unset($_SESSION['test_as']); self::$loaded = false; }
 
     public static function require(): array
     {
@@ -123,6 +152,7 @@ class Auth
         Security::session();
         session_regenerate_id(true);
         $_SESSION['uid'] = $userId;
+        unset($_SESSION['test_as']);
         $_SESSION['auth_started'] = $_SESSION['auth_seen'] = time();
         unset($_SESSION['csrf']);
         DB::update('users', ['last_login_at' => now()], 'id = ?', [$userId]);
@@ -140,6 +170,7 @@ class Auth
           ?? DB::row('SELECT * FROM users WHERE email = ? AND google_sub IS NULL', [$p['email']]);
         if ($u) {
             if ($u['blocked']) return 'Доступ для цього облікового запису закрито.';
+            if (!empty($u['is_test'])) return 'Це тестовий обліковий запис, через Google у нього не увійти.';
             DB::update('users', ['google_sub' => $p['sub'], 'email' => $p['email'],
                                  'name' => $u['name'] ?: $p['name'], 'picture' => $p['picture']], 'id = ?', [$u['id']]);
             $id = (int)$u['id'];

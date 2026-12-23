@@ -67,6 +67,9 @@ class Api
         ['POST', '/orders/(\d+)/revise',        'orderRevise'],
         ['POST', '/orders/(\d+)/cancel',        'orderCancel'],
         ['POST', '/orders/(\d+)/delete',        'orderDelete'],
+        ['POST', '/test/enter',                 'testEnter'],
+        ['POST', '/test/exit',                  'testExit'],
+        ['POST', '/admin/test/clear',           'testClear'],
         ['GET',  '/reports',                    'reports'],
 
         ['GET',  '/admin/overview',             'adminOverview'],
@@ -87,7 +90,7 @@ class Api
         ['GET',  '/admin/raw\.csv',             'adminRawCsv'],
     ];
 
-    private const OPEN = ['me', 'logout', 'meSave', 'accessRequest'];
+    private const OPEN = ['me', 'logout', 'meSave', 'accessRequest', 'testExit'];
 
     public static function dispatch(string $method, string $path): void
     {
@@ -110,11 +113,15 @@ class Api
     {
         $u = Auth::user();
         if ($u) { $u['role_name'] = Auth::roleName($u['role']); $u['role_name_en'] = Auth::roleName($u['role'], 'en'); }
+        $real = Auth::real();
+        $test = $u && Auth::testMode() ? ['role' => $u['role'], 'real_name' => $real['name'], 'roles' => array_map(fn($r) => ['role' => $r, 'name' => Auth::roleName($r)], Test::ROLES)] : null;
+        $canTest = $real && $real['role'] === 'admin';
         json_response(['ok' => true, 'user' => $u, 'csrf' => Security::token(),
             'expired' => Auth::$expiredNow,
             'closed' => Auth::closed(), 'access' => Auth::hasAccess(), 'guest_single' => Auth::guestSingle(),
             'access_pending' => Auth::isAdmin() ? (int)DB::val("SELECT COUNT(*) FROM users WHERE access = 'pending' AND access_requested_at IS NOT NULL AND blocked = 0") : 0,
             'google' => GoogleAuth::configured(),
+            'test' => $test, 'can_test' => $canTest,
             'notice' => Settings::get('notice'), 'orders_on' => Orders::enabled(),
             'stats_on' => Settings::get('stats_enabled') !== '0', 'raw_on' => Settings::get('raw_enabled') !== '0',
             'algo_ver' => Wing::algoVersion(), 'norms_ver' => Settings::normsVersion(), 'versions' => Wing::versions(),
@@ -427,6 +434,7 @@ class Api
         $u = Auth::require();
         if (!Auth::isExpert()) api_error('Лише для керівника й адміністратора.', 403);
         $s = DB::row('SELECT * FROM samples WHERE id = ?', [$id]) ?? api_error('Пробу не знайдено.', 404);
+        if (!Auth::sameWorld((int)$s['user_id'])) api_error('Пробу не знайдено.', 404);
         if ($s['status'] !== 'submitted') throw new InvalidArgumentException('Проба не очікує рецензії.');
         $decision = (input()['decision'] ?? '') === 'approve' ? 'approved' : 'rejected';
         DB::update('samples', ['status' => $decision, 'reviewed_by' => $u['id'], 'reviewed_at' => now()], 'id = ?', [$id]);
@@ -447,6 +455,32 @@ class Api
     private static function orderCancel(int $id): void { Orders::cancel($id); }
     private static function orderDelete(int $id): void { Orders::delete($id); }
 
+    // Тестовий режим «Спробувати як…» (Test.php).
+    private static function testEnter(): void { Test::enter(); }
+    private static function testExit(): void { Test::leave(); }
+
+    /** Стерти всі тестові дані: проби, крила, фото, замовлення тестових осіб. Самі особи лишаються. Лише справжній адмін. */
+    private static function testClear(): void
+    {
+        $r = Auth::real() ?? api_error('Потрібно увійти.', 401);
+        if ($r['role'] !== 'admin' || Auth::testMode()) api_error('Спершу поверніться до себе: очищення робить адміністратор.', 403);
+        $ids = Test::ids();
+        if (!$ids) json_response(['ok' => true, 'deleted' => 0]);
+        $in = implode(',', $ids);
+        $n = (int)DB::val("SELECT COUNT(*) FROM samples WHERE user_id IN ($in)");
+        DB::tx(function () use ($in) {
+            $o = "SELECT id FROM orders WHERE client_id IN ($in)";
+            DB::query("DELETE FROM order_log WHERE order_id IN ($o)");
+            DB::query("DELETE FROM order_versions WHERE order_id IN ($o)");
+            DB::query("DELETE FROM orders WHERE client_id IN ($in)");
+        });
+        self::deleteFilesWhere("s.user_id IN ($in)", []);
+        DB::query("DELETE FROM apiaries WHERE user_id IN ($in)");
+        foreach ($ids as $id) RawLog::purgeUser($id);
+        self::audit('test.clear', null, "стерто тестові дані: проб $n");
+        json_response(['ok' => true, 'deleted' => $n]);
+    }
+
     private const HELD = 'Ця проба має замовлення висновку кафедри, тож видалити її зараз не можна. Якщо замовлення вже не потрібне, попросіть адміністратора його скасувати.';
 
     private static function reviewQueue(): void
@@ -457,7 +491,7 @@ class Api
             "SELECT s.id, s.code, s.purpose, s.date, s.status, u.email, u.name,
                     (SELECT COUNT(*) FROM wings w WHERE w.sample_id = s.id) AS n_wings
              FROM samples s JOIN users u ON u.id = s.user_id
-             WHERE s.status = 'submitted' ORDER BY s.id")]);
+             WHERE s.status = 'submitted' AND " . Auth::worldSql('s.user_id') . " ORDER BY s.id")]);
     }
 
     private static function editableSample(int $id): array
@@ -891,7 +925,9 @@ class Api
 
     public static function audit(string $action, ?string $target = null, ?string $details = null): void
     {
-        $u = Auth::user();
+        // У тестовому режимі в журнал іде справжній адміністратор з позначкою, від чийого імені діяв.
+        $u = Auth::real();
+        if (Auth::testMode() && !str_starts_with($action, 'test.')) $details = '[тестовий режим: ' . Auth::user()['name'] . '] ' . (string)$details;
         DB::insert('audit_log', ['user_id' => $u['id'] ?? null, 'action' => $action, 'target' => $target,
                                  'details' => $details, 'created_at' => now()]);
     }
@@ -900,22 +936,24 @@ class Api
     {
         self::admin();
         $c = fn(string $sql) => (int)DB::val($sql);
+        $real = 'user_id NOT IN (SELECT id FROM users WHERE is_test = 1)';   // тестові дані в статистику не йдуть
         $bytes = 0;
         $dir = cfg('wings_dir');
         if (is_dir($dir)) {
             foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS)) as $f) $bytes += $f->getSize();
         }
         json_response(['ok' => true, 'stats' => [
-            'users' => $c('SELECT COUNT(*) FROM users'),
-            'users_7d' => $c('SELECT COUNT(*) FROM users WHERE last_login_at >= NOW() - INTERVAL 7 DAY'),
+            'users' => $c('SELECT COUNT(*) FROM users WHERE is_test = 0'),
+            'users_7d' => $c('SELECT COUNT(*) FROM users WHERE is_test = 0 AND last_login_at >= NOW() - INTERVAL 7 DAY'),
             'access_pending' => $c("SELECT COUNT(*) FROM users WHERE access = 'pending' AND access_requested_at IS NOT NULL"),
-            'apiaries' => $c('SELECT COUNT(*) FROM apiaries'),
+            'apiaries' => $c('SELECT COUNT(*) FROM apiaries WHERE user_id NOT IN (SELECT id FROM users WHERE is_test = 1)'),
             'colonies' => $c('SELECT COUNT(*) FROM colonies'),
-            'samples' => $c('SELECT COUNT(*) FROM samples'),
-            'samples_submitted' => $c("SELECT COUNT(*) FROM samples WHERE status = 'submitted'"),
-            'samples_approved' => $c("SELECT COUNT(*) FROM samples WHERE status = 'approved'"),
-            'wings' => $c('SELECT COUNT(*) FROM wings'),
-            'wings_marked' => $c('SELECT COUNT(*) FROM wings WHERE landmarks IS NOT NULL'),
+            'samples' => $c("SELECT COUNT(*) FROM samples WHERE $real"),
+            'samples_submitted' => $c("SELECT COUNT(*) FROM samples WHERE status = 'submitted' AND $real"),
+            'samples_approved' => $c("SELECT COUNT(*) FROM samples WHERE status = 'approved' AND $real"),
+            'wings' => $c("SELECT COUNT(*) FROM wings WHERE $real"),
+            'wings_marked' => $c("SELECT COUNT(*) FROM wings WHERE landmarks IS NOT NULL AND $real"),
+            'test_rows' => $c('SELECT COUNT(*) FROM samples WHERE user_id IN (SELECT id FROM users WHERE is_test = 1)') + $c('SELECT COUNT(*) FROM orders WHERE client_id IN (SELECT id FROM users WHERE is_test = 1)'),
             'storage_mb' => round($bytes / 1048576, 1),
         ], 'system' => [
             'php' => PHP_VERSION,
@@ -932,7 +970,7 @@ class Api
     /** Анонімна статистика вимірів: приймання (без входу) і зведення для адміністратора. */
     private static function statsRecord(): void
     {
-        if (Settings::get('stats_enabled') === '0' || !Schema::ready() || !DB::val("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'stats_runs'")) json_response(['ok' => true]);
+        if (Auth::testMode() || Settings::get('stats_enabled') === '0' || !Schema::ready() || !DB::val("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'stats_runs'")) json_response(['ok' => true]);
         Stats::record(input());
         json_response(['ok' => true]);
     }
@@ -1060,7 +1098,7 @@ class Api
                     (SELECT COUNT(*) FROM samples s WHERE s.user_id = u.id) AS n_samples,
                     (SELECT COUNT(*) FROM wings w WHERE w.user_id = u.id) AS n_wings,
                     (SELECT COUNT(*) FROM apiaries a WHERE a.user_id = u.id) AS n_apiaries
-             FROM users u WHERE u.email LIKE ? OR u.name LIKE ?
+             FROM users u WHERE u.is_test = 0 AND (u.email LIKE ? OR u.name LIKE ?)
              ORDER BY u.access = \'pending\' AND u.access_requested_at IS NOT NULL DESC, u.id DESC LIMIT 500', [$q, $q]),
             'closed' => Auth::closed()]);
     }
@@ -1085,7 +1123,7 @@ class Api
     {
         $me = self::admin();
         $in = input();
-        $u = DB::row('SELECT * FROM users WHERE id = ?', [$id]) ?? api_error('Користувача не знайдено.', 404);
+        $u = DB::row('SELECT * FROM users WHERE id = ? AND is_test = 0', [$id]) ?? api_error('Користувача не знайдено.', 404);
         $data = [];
         if (isset($in['role'])) {
             if (!in_array($in['role'], Auth::ROLES, true)) throw new InvalidArgumentException('Невідома роль.');
@@ -1113,7 +1151,7 @@ class Api
     {
         $me = self::admin();
         if ($id === (int)$me['id']) throw new InvalidArgumentException('Не можна видалити себе.');
-        $u = DB::row('SELECT id, email, role FROM users WHERE id = ?', [$id]) ?? api_error('Користувача не знайдено.', 404);
+        $u = DB::row('SELECT id, email, role FROM users WHERE id = ? AND is_test = 0', [$id]) ?? api_error('Користувача не знайдено.', 404);
         if ($u['role'] === 'admin') throw new InvalidArgumentException('Спершу змініть роль адміністратора.');
         foreach (['apiaries', 'samples', 'wings'] as $t) {
             if ($t === 'samples' && (int)DB::val('SELECT COUNT(*) FROM orders WHERE client_id = ? OR scientist_id = ?', [$id, $id])) throw new InvalidArgumentException('Людина повʼязана із замовленнями висновку, тому її не видаляємо. Можна заблокувати.');
@@ -1147,7 +1185,7 @@ class Api
         $s = DB::row('SELECT * FROM samples WHERE id = ?', [$sampleId]);
         if (!$s) api_error('Пробу не знайдено.', 404);
         if ((int)$s['user_id'] === (int)$u['id']) return $s;
-        if (Auth::isExpert() && $s['status'] !== 'draft') return $s;
+        if (Auth::isExpert() && $s['status'] !== 'draft' && Auth::sameWorld((int)$s['user_id'])) return $s;
         // Проба із замовлення висновку: її бачать призначений Науковець, Керівник і адмін (лише перегляд).
         if (Orders::grantsSample($sampleId, $u)) return $s;
         api_error('Пробу не знайдено.', 404);

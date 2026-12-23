@@ -10,7 +10,7 @@ declare(strict_types=1);
  */
 class Schema
 {
-    public const VERSION = 13;
+    public const VERSION = 14;
 
     public static function createAll(): void
     {
@@ -236,6 +236,8 @@ class Schema
         self::addColumn('users', 'access_rejected_at', "DATETIME NULL AFTER access_requested_at");
         // 1.6.0 записувала запит лише після кнопки «Попросити доступ»; хто тільки увійшов, в адмінці не було видно.
         DB::query("UPDATE users SET access_requested_at = COALESCE(last_login_at, created_at) WHERE access = 'pending' AND access_requested_at IS NULL");
+        // v14: тестові особи для режиму «Спробувати як…» (Test.php). Наявні люди лишаються is_test = 0.
+        self::addColumn('users', 'is_test', "TINYINT(1) NOT NULL DEFAULT 0 AFTER blocked");
         // v13: замовлення висновку (Orders.php). Нові таблиці, наявних даних не торкаються.
         self::createOrders();
         // v12: роль «Науковець» (scientist). Лише додаємо значення в ENUM: наявні ролі й записи не змінюються.

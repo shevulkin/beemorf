@@ -42,6 +42,7 @@ class Mailer
 
     private static function send(string $to, string $subj, string $body, string $target): bool
     {
+        if (Auth::testMode()) return false;   // тестовий режим листів не надсилає
         $host = preg_replace('/[^a-z0-9.\-]/i', '', (string)($_SERVER['HTTP_HOST'] ?? 'localhost')) ?: 'localhost';
         $host = preg_replace('/:\d+$/', '', $host);
         $from = (string)cfg('mail_from', 'noreply@' . $host);

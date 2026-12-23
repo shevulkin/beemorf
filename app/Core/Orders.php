@@ -36,7 +36,8 @@ class Orders
      *  helpers now() дає київський час без позначки, тож браузер додав би зсув двічі. */
     private static function utc(): string { return gmdate('Y-m-d H:i:s'); }
 
-    public static function enabled(): bool { return Settings::get('orders_enabled') === '1'; }
+    /** У тестовому режимі замовлення доступні завжди, навіть якщо для клієнтів вимкнені. */
+    public static function enabled(): bool { return Settings::get('orders_enabled') === '1' || Auth::testMode(); }
 
     private static function canOrder(): bool { return Auth::is('amateur', 'pro'); }
     private static function canExecute(string $role): bool { return in_array($role, ['scientist', 'expert'], true); }
@@ -62,19 +63,22 @@ class Orders
 
     private static function load(int $id): array
     {
-        return DB::row('SELECT * FROM orders WHERE id = ?', [$id]) ?? api_error('Замовлення не знайдено.', 404);
+        $o = DB::row('SELECT * FROM orders WHERE id = ?', [$id]) ?? api_error('Замовлення не знайдено.', 404);
+        // Тестові замовлення існують лише в тестовому режимі, справжні - лише поза ним (для кожної дії).
+        if (!Auth::sameWorld((int)$o['client_id'])) api_error('Замовлення не знайдено.', 404);
+        return $o;
     }
 
     /** Хто що бачить: клієнт своє, Науковець призначене йому, Керівник і адмін усе. */
     private static function visible(array $o, array $u): bool
     {
-        return (int)$o['client_id'] === (int)$u['id'] || (int)$o['scientist_id'] === (int)$u['id'] || Auth::isExpert();
+        return (int)$o['client_id'] === (int)$u['id'] || (int)$o['scientist_id'] === (int)$u['id'] || (Auth::isExpert() && Auth::sameWorld((int)$o['client_id']));
     }
 
     /** Чи може людина бачити пробу через замовлення (для Науковця, якому її призначено). */
     public static function grantsSample(int $sampleId, array $u): bool
     {
-        if (Auth::isExpert()) return (bool)DB::val("SELECT 1 FROM orders WHERE sample_id = ? AND status <> 'cancelled' LIMIT 1", [$sampleId]);
+        if (Auth::isExpert()) return (bool)DB::val("SELECT 1 FROM orders o WHERE o.sample_id = ? AND o.status <> 'cancelled' AND " . Auth::worldSql('o.client_id') . " LIMIT 1", [$sampleId]);
         return (bool)DB::val("SELECT 1 FROM orders WHERE sample_id = ? AND scientist_id = ? AND status <> 'cancelled' LIMIT 1", [$sampleId, $u['id']]);
     }
 
@@ -85,7 +89,7 @@ class Orders
                        c.name AS client_name, sc.name AS scientist_name
                 FROM orders o LEFT JOIN samples s ON s.id = o.sample_id JOIN users c ON c.id = o.client_id
                 LEFT JOIN users sc ON sc.id = o.scientist_id";
-        if (Auth::isExpert()) $items = DB::all("$sql ORDER BY FIELD(o.status,'ordered','review','returned','in_work','approved','issued','cancelled'), o.id DESC LIMIT 500");
+        if (Auth::isExpert()) $items = DB::all("$sql WHERE " . Auth::worldSql('o.client_id') . " ORDER BY FIELD(o.status,'ordered','review','returned','in_work','approved','issued','cancelled'), o.id DESC LIMIT 500");
         else $items = DB::all("$sql WHERE o.client_id = ? OR o.scientist_id = ? ORDER BY o.id DESC LIMIT 500", [$u['id'], $u['id']]);
         foreach ($items as &$i) {
             $i['role'] = (int)$i['client_id'] === (int)$u['id'] ? 'client' : ((int)$i['scientist_id'] === (int)$u['id'] ? 'scientist' : 'staff');
@@ -142,7 +146,7 @@ class Orders
                  'statuses' => self::STATUS, 'disclaimer' => self::DISCLAIMER,
                  'own_work' => $staff && $isSci && $o['status'] === 'review'];
         if ($can['assign']) {
-            $resp['scientists'] = DB::all("SELECT id, name, role FROM users WHERE role IN ('scientist','expert') AND blocked = 0 AND id <> ? ORDER BY role DESC, name", [$o['client_id']]);
+            $resp['scientists'] = DB::all("SELECT id, name, role FROM users WHERE role IN ('scientist','expert') AND blocked = 0 AND id <> ? AND is_test = " . (Auth::testMode() ? 1 : 0) . " ORDER BY role DESC, name", [$o['client_id']]);
             foreach ($resp['scientists'] as &$x) { $x['role_name'] = Auth::roleName($x['role']); unset($x['role']); }
             unset($x);
         }
@@ -187,7 +191,7 @@ class Orders
         if (!Auth::isExpert()) api_error('Призначає Керівник або адміністратор.', 403);
         $o = self::load($id);
         $sid = (int)(input()['scientist_id'] ?? 0);
-        $sc = DB::row('SELECT id, name, role FROM users WHERE id = ? AND blocked = 0', [$sid]);
+        $sc = DB::row('SELECT id, name, role FROM users WHERE id = ? AND blocked = 0 AND is_test = ?', [$sid, Auth::testMode() ? 1 : 0]);
         if (!$sc || !self::canExecute($sc['role'])) throw new InvalidArgumentException('Оберіть Науковця або Керівника.');
         if ((int)$sc['id'] === (int)$o['client_id']) throw new InvalidArgumentException('Клієнт не може виконувати власне замовлення.');
         DB::tx(function () use ($id, $o, $sc, $u) {

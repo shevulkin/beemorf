@@ -631,3 +631,16 @@ main h2::after { content: ""; display: block; width: 2.4rem; height: 2px; border
 .fp-row b { font-family: var(--font-h); }
 .fp-add { padding: .5rem 0; }
 .fp-add select { margin: 0 .4rem .4rem; }
+/* Тестовий режим «Спробувати як…» */
+.testbar { position: sticky; top: 0; z-index: 60; display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .6rem; padding: .45rem .8rem; background: #7a3b00; color: #fff; font-size: .92rem; }
+.testbar .tb-t { flex: 1 1 auto; }
+.testbar .tb-r { display: flex; flex-wrap: wrap; gap: .35rem; }
+.testbar .tb-b { background: rgba(255,255,255,.14); color: #fff; border: 1px solid rgba(255,255,255,.4); border-radius: 999px; padding: .3rem .7rem; font: inherit; font-size: .85rem; cursor: pointer; min-height: 34px; }
+.testbar .tb-x { background: #fff; color: #7a3b00; font-weight: 600; }
+.test-card { border-left: 4px solid #b5651d; }
+body.test-on .top { top: var(--tbh, 0px); }
+@media (max-width: 699px) {
+  body.test-on .top { position: relative; top: 0; }
+  .testbar { padding: .35rem .6rem; gap: .3rem .4rem; font-size: .82rem; }
+  .testbar .tb-b { padding: .2rem .55rem; font-size: .78rem; min-height: 30px; }
+}

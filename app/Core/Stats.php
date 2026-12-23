@@ -273,7 +273,7 @@ class Stats
     private static function safeRegions(): array
     {
         $cnt = [];
-        foreach (DB::all('SELECT DISTINCT user_id, region FROM apiaries WHERE region IS NOT NULL') as $a) {
+        foreach (DB::all('SELECT DISTINCT user_id, region FROM apiaries WHERE region IS NOT NULL AND user_id NOT IN (SELECT id FROM users WHERE is_test = 1)') as $a) {
             $c = self::regionCode((string)$a['region']);
             if ($c) $cnt[$c][$a['user_id']] = 1;
         }

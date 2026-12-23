@@ -76,6 +76,7 @@ class RawLog
     /** Запис із кабінету: знімок крила після зміни (або перед видаленням). */
     public static function wing(array $w, string $action): void
     {
+        if (Auth::testMode()) return;   // тестові дані в сирий журнал не пишемо
         try {
             DB::insert('lm_log', ['at' => gmdate('Y-m-d H:i:s'), 'src' => 'cabinet', 'action' => $action,
                 'wing_id' => $w['id'] ?? null, 'sample_id' => $w['sample_id'] ?? null, 'user_id' => $w['user_id'] ?? null,
@@ -93,6 +94,7 @@ class RawLog
     /** Записи зі сторінки «Крило» (гості й зареєстровані, без привʼязки до людини). */
     public static function quick(array $in, int $userId): int
     {
+        if (Auth::testMode()) return 0;
         $run = preg_match('/^[0-9a-f]{32}$/', (string)($in['run'] ?? '')) ? $in['run'] : null;
         $items = is_array($in['items'] ?? null) ? array_slice($in['items'], 0, 200) : [];
         $n = 0;
