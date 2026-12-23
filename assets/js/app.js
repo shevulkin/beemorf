@@ -96,6 +96,7 @@
     [/^\/review$/, needUser(review)],
     [/^\/orders$/, needUser(orders)],
     [/^\/order\/(\d+)$/, needUser(orderPage)],
+    [/^\/form\/(\w+)$/, needUser(formBlank)],
     [/^\/docs(?:\/(\w+))?$/, needUser(docs)],
     [/^\/profile$/, needUser(profile)],
     [/^\/logout$/, logout],
@@ -3337,6 +3338,122 @@
     rows = rows.filter(function (x) { return x[1] != null && x[1] !== ''; });
     return rows.length ? '<table class="tbl ord-tbl ord-facts"><tbody>' + rows.map(function (x) { return '<tr><th>' + esc(x[0]) + '</th><td>' + esc(String(x[1])) + '</td></tr>'; }).join('') + '</tbody></table>' : '';
   }
+  /* Стандартні документи дослідження (assets/data/doc_forms.json): шаблони окремо від коду, з версією.
+     Бланк - порожні поля; заповнений - з даних дослідження, а для виданої версії - із замороженого знімка. */
+  function docForms() {
+    if (S.docForms) return Promise.resolve(S.docForms);
+    return fetch(BMApi.base + 'assets/data/doc_forms.json', { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (j) { S.docForms = j; return j; });
+  }
+  function pVal(k, v) {
+    if (v == null || v === '') return '';
+    var f = ((S.forms && S.forms.sheets.passport.fields) || []).filter(function (x) { return x.key === k; })[0];
+    if (f && f.type === 'enum') return (f.option_labels || {})[v] || v;
+    if (typeof v === 'number') return String(v).replace('.', ',');
+    return String(v);
+  }
+  function rowVal(t, label) { var r = ((t && t.rows) || []).filter(function (x) { return x.label === label; })[0]; return r && r.value ? r.value : ''; }
+  function famVerdict(t) {
+    if (!t || !t.rows) return '';
+    var m = t.rows.filter(function (r) { return r.must && r.norm; }), ok = m.filter(function (r) { return r.ok === true; }).length, have = m.filter(function (r) { return r.value != null; }).length;
+    var miss = m.filter(function (r) { return r.value == null; }).map(function (r) { return r.label.toLowerCase(); });
+    return 'у межах норм раси «' + (t.race_name || '') + '»: ' + ok + ' з ' + have + ' виміряних ознак' + (miss.length ? '; не виміряно: ' + miss.join(', ') : '') + (t.n_bees < t.min_bees ? '; бджіл ' + t.n_bees + ' (менше ' + t.min_bees + ')' : '');
+  }
+  /* Дані для заповнення: o - дослідження, fams - рядки сімей, f/p - одна сімʼя та її паспорт, bees - журнал. */
+  function docCtx(d, fam, sn) {
+    var o = d.order, rq = o.request || {}, rc = o.received || {}, fs = (sn && sn.families) || d.families || [];
+    var pass0 = (fs[0] || {}).passport || {};
+    var ctx = { o: {
+      code: o.code, date: fmtDay(o.created_at), client: o.client_name || (S.me && S.me.id && !isStaff() ? S.me.name : '') || '', kind: o.kind_name,
+      address: rq.address || '', contact: rq.contact || '', dates: rq.dates || '', purpose: pass0.purpose ? (pass0.purpose === 'P' ? 'P - племінне' : 'O - ознайомче') : '',
+      analysis: 'морфометрія', n_fam: fs.length || '', codes: fs.map(function (f) { return f.code; }).join(', '), prev: d.prev ? d.prev.code : '', note: o.note || '',
+      lab: (sn && sn.lab_name) || d.lab_name || '', fixation: pVal('fixation', pass0.fixation), parcel: [rq.carrier, rq.parcel].filter(Boolean).join(', '),
+      recv_date: rc.date ? fmtDay(rc.date) : '', recv_by: rc.by || '', recv_fit: rc.fit ? (rc.fit === 'no' ? 'непридатні' : 'придатні') : '', recv_note: rc.note || '' } };
+    ctx.fams = fs.map(function (f, i) { var t = f.table, r = f.received || {};
+      return { n: i + 1, colony: f.colony || '', hive: r.hive || '', n_bees: r.n_bees || '', code: f.code, proboscis: rowVal(t, 'Довжина хоботка'), t3: rowVal(t, 'Ширина 3-го тергіта'),
+        ci: rowVal(t, 'Кубітальний індекс'), ds: rowVal(t, 'Дискоїдальне зміщення'), mass: rowVal(t, 'Маса одноденної бджоли'), verdict: famVerdict(t) }; });
+    if (fam) {
+      var j = fam.journal || {}, F = {}; ((S.forms && S.forms.sheets.body.fields) || []).forEach(function (x) { F[x.key] = x; });
+      var lab = function (k, v) { return v == null || v === '' ? '' : F[k] && F[k].type === 'enum' ? ((F[k].option_labels || {})[v] || v) : String(v).replace('.', ','); };
+      ctx.f = { code: fam.code, colony: fam.colony || '', operators: (j.operators || []).join(', '), measured: j.measured ? fmtDay(j.measured) : '',
+        scale: j.px_per_mm ? fmt(j.px_per_mm, 3) + ' пікс/мм (фото крил)' : '' };
+      ctx.p = fam.passport || {};
+      ctx.bees = (j.bees || []).map(function (b) { var w = b._wing || {};
+        return { bee: b.bee, side: w.side ? (w.side === 'L' ? 'ліве' : 'праве') : '', ci: w.ci != null ? fmt(w.ci, 1) : '', ds: w.ds != null ? ({ 1: '+', 0: '0', '-1': '−' }[w.ds] || '') : '',
+          proboscis: lab('proboscis', b.proboscis), t3_transverse: lab('t3_transverse', b.t3_transverse), wm5_shape: lab('wm5_shape', b.wm5_shape),
+          tomentum: [b.tomentum_a, b.tomentum_b].filter(function (x) { return x != null; }).map(function (x) { return String(x).replace('.', ','); }).join(' / '),
+          hair_t5: lab('hair_t5', b.hair_t5), note: '', _n: { ci: w.ci, proboscis: b.proboscis, t3_transverse: b.t3_transverse, hair_t5: b.hair_t5 } }; });
+    }
+    return ctx;
+  }
+  function docForm(form, ctx, blank, meta) {
+    var val = function (paths) {
+      if (blank || !paths || !paths.length) return '';
+      return paths.map(function (pth) { var a = pth.split('.'), src = ctx[a[0]] || {}, v = src[a[1]];
+        return a[0] === 'p' ? pVal(a[1], v) : v == null ? '' : String(v); }).filter(Boolean).join(', ');
+    };
+    var h = '<article class="card doc-form">' + (blank ? '' : '<div class="ord-test">' + esc(meta.disclaimer || '') + '</div>') +
+      '<h3>' + esc(form.title) + (meta.sub ? ' <span class="small muted">' + esc(meta.sub) + '</span>' : '') + '</h3>' +
+      '<p class="small muted doc-src">' + (form.proposal ? '<b>Наша пропозиція.</b> ' : '') + 'Джерело: ' + esc(form.source) + ' Шаблон ' + esc(meta.ver || '') + (blank ? ', бланк.' : '.') + '</p>';
+    if (form.fields) h += '<table class="tbl doc-fields"><tbody>' + form.fields.map(function (f) { return '<tr><th>' + esc(f.label) + '</th><td>' + esc(val(f.v)) + '</td></tr>'; }).join('') + '</tbody></table>';
+    if (form.table) {
+      var rows = blank ? [] : (ctx[form.table.rows] || []);
+      if (blank) rows = form.table.rows === 'bees' ? [1, 2, 3, '…', 30].map(function (n) { return { bee: n }; }) : [1, 2, 3].map(function () { return {}; });
+      var cell = function (c, r) { if (!c[1]) return ''; var k = c[1].split('.')[1]; return r[k] == null ? '' : String(r[k]); };
+      h += '<div class="tbl-wrap"><table class="tbl doc-table"><thead><tr>' + form.table.cols.map(function (c) { return '<th>' + esc(c[0]) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+        (rows.length ? rows.map(function (r) { return '<tr>' + form.table.cols.map(function (c) { return '<td>' + esc(cell(c, r)) + '</td>'; }).join('') + '</tr>'; }).join('')
+          : '<tr><td colspan="' + form.table.cols.length + '" class="muted">Даних ще немає.</td></tr>');
+      if (form.table.foot) h += '<tr class="doc-foot">' + form.table.cols.map(function (c, i) {
+        if (!i) return '<th>' + esc(form.table.foot) + '</th>';
+        var k = c[1] ? c[1].split('.')[1] : '', nums = blank ? [] : rows.map(function (r) { return r._n ? r._n[k] : null; }).filter(function (x) { return x != null && x !== '' && !isNaN(x); }).map(Number);
+        return '<td>' + (nums.length ? fmt(nums.reduce(function (a, b) { return a + b; }, 0) / nums.length, k === 'ci' ? 1 : 3) : '') + '</td>'; }).join('') + '</tr>';
+      h += '</tbody></table></div>';
+    }
+    if (form.after) h += '<p class="small">' + esc(form.after) + '</p>';
+    if (form.sign) h += '<div class="doc-sign">' + form.sign.map(function (s) { return '<div><span class="doc-line"></span><span class="small">' + esc(s) + '</span></div>'; }).join('') + '</div>';
+    return h + '<div class="btns no-print"><button class="btn sm" data-docprint>Друкувати</button></div></article>';
+  }
+  function bindDocPrint(root) {
+    qsa('[data-docprint]', root).forEach(function (b) { b.addEventListener('click', function () {
+      var art = b.closest('.doc-form'); art.classList.add('doc-printing'); document.body.classList.add('doc-print'); window.print();
+      setTimeout(function () { document.body.classList.remove('doc-print'); art.classList.remove('doc-printing'); }, 500); }); });
+  }
+  /* Блок «Документи дослідження» на сторінці замовлення. */
+  function ordDocs(d, host) {
+    docForms().then(function (D) {
+      var o = d.order, staff = o.client_name !== undefined, fams = d.families || [];
+      var issued = (d.versions || []).filter(function (v) { return v.issued_at; })[0];
+      var list = D.forms.filter(function (f) { return (!f.kinds || f.kinds.indexOf(o.kind) >= 0) && (f.who !== 'team' || staff); });
+      var items = [];
+      list.forEach(function (f) {
+        if (f.per === 'family') fams.forEach(function (fm, i) { items.push({ f: f, i: i, sub: fams.length > 1 ? 'сімʼя № ' + (fm.colony || '') : '' }); });
+        else items.push({ f: f, i: null, sub: '' });
+      });
+      host.innerHTML = '<div class="card"><h3>Документи дослідження</h3><p class="small muted">Форми за методичними рекомендаціями 09 і наказом № 234/2015; ті, яких там немає, позначено як нашу пропозицію. Шаблони ' + esc(D.version) + '.</p>' +
+        '<ul class="doc-list">' + items.map(function (it, k) {
+          var canFill = it.f.who !== 'issued' || issued;
+          return '<li><span>' + esc(it.f.title) + (it.sub ? ' <span class="small muted">' + esc(it.sub) + '</span>' : '') + (it.f.proposal ? ' <span class="badge">пропозиція</span>' : '') + '</span>' +
+            '<span class="doc-acts">' + (canFill ? '<button type="button" class="btn sm" data-doc="' + k + '">Заповнений</button>' : '<span class="small muted">після видачі</span>') +
+            '<button type="button" class="btn sm" data-doc="' + k + '" data-blank="1">Бланк</button></span></li>'; }).join('') + '</ul></div><div id="doc-view"></div>';
+      qsa('[data-doc]', host).forEach(function (b) { b.addEventListener('click', function () {
+        var it = items[+b.getAttribute('data-doc')], blank = !!b.getAttribute('data-blank');
+        var useSn = issued && (it.f.who === 'issued' || !staff) ? issued.snapshot : null;
+        var fsrc = useSn && useSn.families ? useSn.families : fams, fm = it.i != null ? (fsrc[it.i] || fams[it.i]) : null;
+        var ver = useSn && useSn.forms_ver ? useSn.forms_ver : D.version;
+        var v = qs('#doc-view', host);
+        v.innerHTML = docForm(it.f, docCtx(d, fm, useSn), blank, { disclaimer: d.disclaimer, ver: ver, sub: it.sub + (useSn && !blank ? ' · з виданої версії ' + issued.ver : '') });
+        bindDocPrint(v); v.scrollIntoView({ block: 'start' });
+      }); });
+    }).catch(function () { host.innerHTML = ''; });
+  }
+  /* Бланк будь-якої форми без дослідження (зі сторінки «Документи»). */
+  function formBlank(id) {
+    docForms().then(function (D) {
+      var f = D.forms.filter(function (x) { return x.id === id; })[0];
+      if (!f) { set('<p>Немає такої форми.</p>'); return; }
+      set('<p class="small no-print"><a href="#/docs">← Документи</a></p>' + docForm(f, {}, true, { ver: D.version }));
+      bindDocPrint($view);
+    }).catch(fail);
+  }
   /* Сімʼї дослідження: кожна - своя проба. Команда може додати сімʼю клієнта чи прибрати порожню. */
   function ordFamilies(d) {
     var fams = d.families || [], c = d.can;
@@ -3430,10 +3547,12 @@
         '<button class="btn primary" id="rp-make">Замовити повторне</button><p class="small muted">Повтор за фото: створіть нову пробу в сімʼї, додайте фото й у замовленні вкажіть номер ' + esc(o.code || '') + '.</p></details>';
       if (c.cancel) h += '<div class="btns"><button class="btn danger sm" id="ord-cancel">Скасувати замовлення</button></div>';
       if (c.delete) h += '<div class="btns"><button class="btn danger sm" id="ord-del">Видалити замовлення</button></div><p class="small muted">Наприклад, тестове. Замовлення зникне разом з історією, у журналі адмінки лишиться запис.</p>';
+      if (o.status !== 'cancelled') h += '<div id="ord-docs"></div>';
       h += '<h2>Історія</h2><ul class="ord-log">' + d.log.map(function (l) {
         return '<li><span class="small muted">' + esc(fmtWhen(l.created_at)) + '</span> ' + esc(ORD_ACT[l.action] || l.action) + (l.name ? ' · ' + esc(l.name) + (l.role_name ? ' (' + esc(l.role_name) + ')' : '') : '') +
           (l.note ? '<div class="small">' + esc(l.note) + '</div>' : '') + '</li>'; }).join('') + '</ul>';
       set(h);
+      if (qs('#ord-docs')) ordDocs(d, qs('#ord-docs'));
       if (fam.measure) measureBlock(qs('#ord-meas'), { measure: fam.measure, order: { sample: { id: fam.sample_id } } }, id, fam.sample_id);
       qsa('[data-fam]').forEach(function (b) { b.addEventListener('click', function () { S.ordFam = S.ordFam || {}; S.ordFam[id] = +b.getAttribute('data-fam'); orderPage(id); }); });
       var rs = qs('#ord-race'); if (rs) rs.addEventListener('change', function () { BMApi.post('/orders/' + id + '/compare', { sample_id: fam.sample_id, race: rs.value }).then(function () { orderPage(id); }).catch(fail); });
@@ -3850,7 +3969,9 @@
       set('<h1>Документи і звіти</h1><p class="muted">Протоколи методики заповнюються з ваших даних. Кожен документ можна надрукувати, а таблиці вивантажити в Excel.</p>' +
         '<ul class="list">' + DOCS.map(function (d) {
           return '<li><a href="#/docs/' + d[0] + '"><div class="grow"><div class="title">' + esc(d[1]) + '</div><div class="small muted">' + esc(d[2]) + '</div></div><span class="chev"></span></a></li>';
-        }).join('') + '</ul>');
+        }).join('') + '</ul><h2>Бланки документів дослідження</h2><ul class="list" id="doc-blanks"><li class="muted small">Завантаження…</li></ul>');
+      docForms().then(function (D) { var el = qs('#doc-blanks'); if (el) el.innerHTML = D.forms.map(function (f) {
+        return '<li><a href="#/form/' + f.id + '"><div class="grow"><div class="title">' + esc(f.title) + (f.proposal ? ' <span class="badge">пропозиція</span>' : '') + '</div><div class="small muted">' + esc(f.source) + '</div></div><span class="chev"></span></a></li>'; }).join(''); }).catch(function () {});
       return;
     }
     var meta = DOCS.filter(function (d) { return d[0] === kind; })[0];

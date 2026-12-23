@@ -176,7 +176,13 @@ class Orders
             if ($isClient && !$staff && !$isSci && $f['received']) $f['received'] = array_intersect_key($f['received'], array_flip(['hive', 'n_bees']));
         }
         unset($f);
+        foreach ($fams as &$f) {
+            $f['passport'] = self::docPassport($f['sample_id']);
+            if ($isSci || $staff) $f['journal'] = self::journal($f['sample_id']);
+        }
+        unset($f);
         $resp['families'] = $fams;
+        $resp['lab_name'] = (string)Settings::get('lab_name');
         $resp['can']['families'] = ($staff || $isSci) && in_array($o['status'], ['ordered', 'visit_planned', 'received', 'unfit', 'in_work', 'returned'], true);
         $resp['can']['repeat'] = ($isClient || $staff) && self::enabled() && (bool)array_filter($vers, fn($v) => $v['issued_at'] !== null);
         if ($resp['can']['families']) $resp['colonies'] = DB::all('SELECT c.id, c.code, a.name AS apiary FROM colonies c JOIN apiaries a ON a.id = c.apiary_id WHERE c.user_id = ? ORDER BY a.name, c.code', [$o['client_id']]);
@@ -184,6 +190,43 @@ class Orders
         $resp['next'] = array_values(array_filter(DB::all('SELECT * FROM orders WHERE prev_id = ? ORDER BY id', [$id]), fn($n) => self::visible($n, $u)));
         $resp['next'] = array_map(fn($n) => ['id' => (int)$n['id'], 'code' => $n['code'], 'status' => $n['status']], $resp['next']);
         json_response($resp);
+    }
+
+    public static function formsVersion(): string
+    {
+        $j = json_decode((string)@file_get_contents(dirname(__DIR__, 2) . '/assets/data/doc_forms.json'), true);
+        return (string)($j['version'] ?? '');
+    }
+
+    /** Паспорт проби для документів (09, додаток А): ті самі поля, що в шаблоні даних. */
+    private static function docPassport(int $sid): array
+    {
+        $p = Forms::sampleSheets($sid)['passport'][0] ?? [];
+        return array_filter($p, fn($v) => $v !== null && $v !== '');
+    }
+
+    /** Робочий журнал вимірювань (09, додаток В): одна бджола - один рядок. */
+    private static function journal(int $sid): array
+    {
+        $rows = []; $who = []; $last = null;
+        foreach (DB::all('SELECT bee_no, data, updated_at FROM bee_traits WHERE sample_id = ? ORDER BY bee_no', [$sid]) as $t) {
+            $d = json_decode($t['data'], true) ?: [];
+            foreach (($d['_src'] ?? []) as $x) if (!empty($x['by'])) $who[(int)$x['by']] = 1;
+            unset($d['_src']);
+            $rows[(int)$t['bee_no']] = $d;
+            if ($t['updated_at'] > $last) $last = $t['updated_at'];
+        }
+        $scale = null;
+        foreach (DB::all('SELECT bee_no, side, ci_alpatov, ds_sign, px_per_mm, user_id FROM wings WHERE sample_id = ? AND landmarks IS NOT NULL AND excluded = 0 ORDER BY bee_no, side DESC', [$sid]) as $w) {
+            $b = (int)$w['bee_no'];
+            $who[(int)$w['user_id']] = 1;
+            if ($w['px_per_mm']) $scale = (float)$w['px_per_mm'];
+            if (isset($rows[$b]['_wing'])) continue;
+            $rows[$b] = ($rows[$b] ?? []) + ['_wing' => ['side' => $w['side'], 'ci' => $w['ci_alpatov'] !== null ? (float)$w['ci_alpatov'] : null, 'ds' => $w['ds_sign'] !== null ? (int)$w['ds_sign'] : null]];
+        }
+        ksort($rows);
+        $names = $who ? array_column(DB::all('SELECT name FROM users WHERE id IN (' . implode(',', array_map('intval', array_keys($who))) . ')'), 'name') : [];
+        return ['bees' => array_map(fn($b, $d) => ['bee' => $b] + $d, array_keys($rows), $rows), 'operators' => array_values(array_filter($names)), 'measured' => $last, 'px_per_mm' => $scale];
     }
 
     /** Попереднє дослідження для порівняння: таблиці останньої виданої версії по сімʼях (за сімʼєю, colony_id). */
@@ -210,8 +253,12 @@ class Orders
                  'proboscis_mean', 't3_transverse_mean', 'sampled_on', 'analyzed_at', 'algo_ver'];
         $out = array_intersect_key($r, array_flip($keep));
         if ($o) {
+            // Разом з таблицею заморожуємо дані документів (паспорт, журнал вимірів) і версію їхніх шаблонів.
             $out['families'] = array_map(fn($f) => ['sample_id' => $f['sample_id'], 'code' => $f['code'], 'colony' => $f['colony'], 'colony_id' => $f['colony_id'],
-                                                    'apiary' => $f['apiary'], 'received' => $f['received'], 'table' => self::table($o, $f)], self::families($o));
+                                                    'apiary' => $f['apiary'], 'received' => $f['received'], 'table' => self::table($o, $f),
+                                                    'passport' => self::docPassport($f['sample_id']), 'journal' => self::journal($f['sample_id'])], self::families($o));
+            $out['forms_ver'] = self::formsVersion();
+            $out['lab_name'] = (string)Settings::get('lab_name');
             $out['table'] = $out['families'][0]['table'] ?? null;
             if ($o['prev_id']) $out['prev'] = self::prevInfo($o);
             $out['norms_ver'] = Settings::normsVersion();
