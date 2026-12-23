@@ -10,7 +10,7 @@ declare(strict_types=1);
  */
 class Schema
 {
-    public const VERSION = 9;
+    public const VERSION = 10;
 
     public static function createAll(): void
     {
@@ -228,6 +228,10 @@ class Schema
         // v9: виправлення пропорцій кадру (auto.js 2.1): "x:1.333333"; сирі точки на зображенні, виміри - після виправлення.
         self::addColumn('wings', 'aspect_fix', "VARCHAR(16) NULL AFTER landmarks");
         self::addColumn('lm_log', 'aspect_fix', "VARCHAR(16) NULL AFTER landmarks");
+        // v10: закритий тест. Наявні користувачі отримують 'approved' (DEFAULT), тож доступ ні в кого не зникає.
+        self::addColumn('users', 'access', "ENUM('pending','approved','rejected') NOT NULL DEFAULT 'approved' AFTER role");
+        self::addColumn('users', 'access_note', "VARCHAR(500) NULL AFTER access");
+        self::addColumn('users', 'access_requested_at', "DATETIME NULL AFTER access_note");
         DB::query("REPLACE INTO meta (k, v) VALUES ('schema_version', ?)", [(string)self::VERSION]);
     }
 

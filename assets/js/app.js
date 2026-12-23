@@ -95,6 +95,26 @@
     [/^\/logout$/, logout],
     [/^\/admin(?:\/(\w+))?$/, needUser(admin)]
   ];
+  /* Екран закритого тесту: гість - увійти; увійшов - попросити доступ; запит надіслано - чекати. */
+  function accessGate() {
+    var u = S.me, h = '<h1>Сайт у закритому тестуванні</h1><div class="card">' +
+      '<p>Ми перевіряємо точність розпізнавання крил, тому зараз BeeMorf доступний лише учасникам тестування.</p>';
+    if (!u) h += '<p>Щоб стати учасником, увійдіть через Google і надішліть запит на доступ.</p>' +
+      '<div class="btns"><a class="btn primary big" href="#/login">Увійти через Google</a></div>';
+    else if (u.access === 'rejected') h += '<div class="callout">Запит на доступ відхилено.</div>';
+    else if (u.access_requested_at) h += '<div class="callout info"><b>Запит надіслано</b> ' + esc(u.access_requested_at.slice(0, 16)) +
+      '. Доступ відкриється, щойно адміністратор його схвалить. Зайдіть сюди пізніше.</div>';
+    else h += '<form id="acc-f" class="form"><div class="field"><label>Коротко про себе <span class="unit">необовʼязково</span></label>' +
+      '<textarea name="note" maxlength="500" rows="3" placeholder="Наприклад: пасічник, 40 сімей, Полтавська область; або: кафедра бджільництва"></textarea></div>' +
+      '<div class="btns"><button class="btn primary big">Попросити доступ</button></div></form>';
+    if (u) h += '<p class="small muted">Ви увійшли як ' + esc(u.email) + '. <a href="#/logout">Вийти</a></p>';
+    set(h + '</div><p class="muted small"><a href="' + PUB('') + '">На головну</a> · <a href="' + PUB('help') + '">Довідка</a></p>');
+    var f = qs('#acc-f');
+    if (f) f.addEventListener('submit', function (e) {
+      e.preventDefault();
+      BMApi.post('/access/request', formData(f)).then(function () { return loadMe(); }).then(function () { toast('Запит надіслано'); accessGate(); }).catch(fail);
+    });
+  }
   function needUser(fn) {
     return function () {
       var args = arguments;
@@ -142,6 +162,9 @@
     (h.split('?')[1] || '').split('&').forEach(function (kv) { if (kv) { var p = kv.split('='); query[decodeURIComponent(p[0])] = decodeURIComponent(p[1] || ''); } });
     S.query = query;
     nav(path);
+    // Закритий тест: без схвалення відкриті головна, довідка, критерії, вхід і вихід. Дані однаково захищає сервер.
+    var sect = path.replace(/^\//, '').split('/')[0];
+    if (S.closed && !S.access && ['', 'login', 'logout', 'help', 'criteria'].indexOf(sect) < 0) { accessGate(); $view.focus({ preventScroll: true }); return; }
     for (var i = 0; i < routes.length; i++) {
       var m = path.match(routes[i][0]);
       if (m) { routes[i][1].apply(null, m.slice(1)); $view.focus({ preventScroll: true }); return; }
@@ -177,6 +200,8 @@
       '<p>BeeMorf визначає расу бджіл за сукупністю ознак методики: форма крила, кубітальний індекс і дискоїдальне зміщення, хоботок, тергіти, воскове дзеркальце, опушення, маса. ' +
       'Висновок порівнює пробу з нормами наказу № 234/2015 та інших джерел.</p>' +
       '<p>Крило - найшвидша ознака: завантажте фото правого переднього крила, і BeeMorf сам поставить 19 точок і порахує індекси за методикою, сумісною з IdentiFly і відкритою базою крил Європи (Oleksa et al. 2023).</p></section>' +
+      (S.closed && !S.access ? '<div class="callout info"><b>Сайт у закритому тестуванні.</b> Користуватися ним можуть учасники тестування. ' +
+        (S.me ? '<a href="#/quick">Попросити доступ</a>' : '<a href="#/login">Увійдіть через Google</a>, щоб попросити доступ.') + '</div>' : '') +
       '<div class="btns"><a class="btn primary big" href="' + PUB('quick') + '">Завантажити фото крил</a></div>' +
       (S.me ? '<div class="btns"><a class="btn big" href="#/cabinet">Мій кабінет: пасіки, сім\'ї, проби</a></div>'
             : '<div class="btns"><a class="btn big" href="#/login">Увійти, щоб зберігати пасіки й проби</a></div>') +
@@ -800,7 +825,9 @@
     var out = [];
     if (ci.length) {
       var okN = ci.filter(function (r) { return r.ciOk; }).length, lo = 0, hi = 0;
-      ci.forEach(function (r) { if (r.ciOk) return; var v = r.scale === 'goe' ? E.goe.mean : E.alp.mean; if (r.g.ci_min != null && v < r.g.ci_min) lo++; else hi++; });
+      // «замалий / завеликий» - у шкалі Гетце (a/b), яку бачить пасічник; Алпатов (100·b/a) іде у зворотний бік.
+      ci.forEach(function (r) { if (r.ciOk) return; var v = r.scale === 'goe' ? E.goe.mean : E.alp.mean, below = r.g.ci_min != null && v < r.g.ci_min;
+        if (below === (r.scale === 'goe')) lo++; else hi++; });
       var dir = lo && !hi ? 'замалий' : hi && !lo ? 'завеликий' : 'поза нормою';
       var K = 'Кубітальний індекс ' + fmt(E.goe.mean, 2);
       out.push(okN === ci.length ? li('ok', K + ' відповідає' + (ci.length > 1 ? ' (за всіма ' + ci.length + ' джерелами)' : ''))
@@ -2610,14 +2637,26 @@
   }
   function adminUsers(host) {
     BMApi.get('/admin/users').then(function (d) {
-      host.innerHTML = '<form class="card form cols" id="ua"><h3 class="full">Додати людину за поштою</h3>' +
+      var ACC = { approved: 'Схвалено', pending: 'Чекає', rejected: 'Відхилено' };
+      var req = d.items.filter(function (u) { return u.access === 'pending' && u.access_requested_at; });
+      host.innerHTML = '<div class="card' + (req.length ? ' acc-req' : '') + '"><h3>Запити на доступ' + (req.length ? ' (' + req.length + ')' : '') + '</h3>' +
+        '<p class="small muted">Закритий тест ' + (d.closed ? '<b>увімкнено</b>: інструментами користуються лише схвалені.' : '<b>вимкнено</b>: сайт відкритий для всіх.') +
+        ' Перемикач - у «Налаштування» → «Доступ».</p>' +
+        (req.length ? req.map(function (u) {
+          return '<div class="acc-row" data-id="' + u.id + '"><div><b>' + esc(u.name || u.email) + '</b> <span class="muted small">' + esc(u.email) + ' · ' + esc(u.access_requested_at) + '</span>' +
+            (u.access_note ? '<div class="small">«' + esc(u.access_note) + '»</div>' : '') + '</div><div class="btns">' +
+            '<select data-arole>' + Object.keys(d.roles).filter(function (r) { return r !== 'admin'; }).map(function (r) { return '<option value="' + r + '"' + (r === 'amateur' ? ' selected' : '') + '>' + esc(d.roles[r]) + '</option>'; }).join('') + '</select>' +
+            '<button class="btn sm primary" data-acc="approved">Схвалити</button><button class="btn sm danger" data-acc="rejected">Відхилити</button></div></div>';
+        }).join('') : '<p class="muted">Нових запитів немає.</p>') + '</div>' +
+        '<form class="card form cols" id="ua"><h3 class="full">Додати людину за поштою</h3>' +
         field('email', 'Пошта Google', '', { type: 'email', required: true }) + selectField('role', 'Роль', 'expert', d.roles) +
         '<div class="full btns"><button class="btn primary">Додати</button></div><p class="full small muted">Роль діятиме з першого входу через Google.</p></form>' +
-        '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Пошта</th><th>Імʼя</th><th>Роль</th><th>Проб / крил</th><th>Останній вхід</th><th>Доступ</th></tr></thead><tbody>' +
+        '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Пошта</th><th>Імʼя</th><th>Роль</th><th>Проб / крил</th><th>Останній вхід</th><th>Тест</th><th>Доступ</th></tr></thead><tbody>' +
         d.items.map(function (u) {
           return '<tr data-id="' + u.id + '"><td>' + esc(u.email) + (+u.has_google ? '' : ' <span class="badge warn">ще не входив</span>') + '</td><td>' + esc(u.name || '') + '</td><td><select data-role>' +
             Object.keys(d.roles).map(function (r) { return '<option value="' + r + '"' + (u.role === r ? ' selected' : '') + '>' + esc(d.roles[r]) + '</option>'; }).join('') +
-            '</select></td><td class="num">' + u.n_samples + ' / ' + u.n_wings + '</td><td>' + esc(u.last_login_at || '–') + '</td><td>' +
+            '</select></td><td class="num">' + u.n_samples + ' / ' + u.n_wings + '</td><td>' + esc(u.last_login_at || '–') + '</td><td><select data-access>' +
+            Object.keys(ACC).map(function (a) { return '<option value="' + a + '"' + (u.access === a ? ' selected' : '') + '>' + ACC[a] + '</option>'; }).join('') + '</select></td><td>' +
             '<button class="btn sm' + (+u.blocked ? ' primary' : ' danger') + '" data-block="' + (+u.blocked ? 0 : 1) + '">' + (+u.blocked ? 'Розблокувати' : 'Заблокувати') + '</button></td></tr>';
         }).join('') + '</tbody></table></div>';
       qs('#ua').addEventListener('submit', function (e) {
@@ -2627,6 +2666,15 @@
       on('[data-role]', 'change', function () {
         var id = this.closest('tr').getAttribute('data-id');
         BMApi.post('/admin/users/' + id, { role: this.value }).then(function () { toast('Роль змінено'); }).catch(function (e) { fail(e); adminUsers(host); });
+      });
+      on('[data-access]', 'change', function () {
+        var id = this.closest('tr').getAttribute('data-id');
+        BMApi.post('/admin/users/' + id, { access: this.value }).then(function () { toast('Доступ змінено'); adminUsers(host); }).catch(function (e) { fail(e); adminUsers(host); });
+      });
+      on('[data-acc]', 'click', function () {
+        var row = this.closest('.acc-row'), id = row.getAttribute('data-id'), a = this.getAttribute('data-acc');
+        var body = a === 'approved' ? { access: a, role: qs('[data-arole]', row).value } : { access: a };
+        BMApi.post('/admin/users/' + id, body).then(function () { toast(a === 'approved' ? 'Доступ відкрито' : 'Запит відхилено'); adminUsers(host); }).catch(fail);
       });
       on('[data-block]', 'click', function () {
         var id = this.closest('tr').getAttribute('data-id');
@@ -2876,7 +2924,7 @@
   function loadMe() {
     return BMApi.get('/me').then(function (d) {
       if (d.expired) toast('Сесію закрито через перерву в роботі або закінчення строку входу. Увійдіть ще раз.', true);
-      S.me = d.user; S.google = d.google; S.limits = d.limits || {}; S.notice = d.notice; S.norms = d.ua_norms || null; S.statsOn = d.stats_on !== false; S.rawOn = d.raw_on !== false; S.algoVer = d.algo_ver || ''; S.normsVer = d.norms_ver || ''; S.versions = d.versions || {};
+      S.me = d.user; S.google = d.google; S.limits = d.limits || {}; S.notice = d.notice; S.norms = d.ua_norms || null; S.statsOn = d.stats_on !== false; S.rawOn = d.raw_on !== false; S.algoVer = d.algo_ver || ''; S.closed = !!d.closed; S.access = d.access !== false; S.normsVer = d.norms_ver || ''; S.versions = d.versions || {};
       var n = document.getElementById('notice');
       if (S.notice) {
         if (!n) { n = document.createElement('div'); n.id = 'notice'; n.className = 'notice'; document.body.insertBefore(n, document.querySelector('main')); }

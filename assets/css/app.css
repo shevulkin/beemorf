@@ -449,3 +449,5 @@ canvas.thumb-pts { max-width: 100%; height: auto; border-radius: 8px; background
 .q-fam-bar span { position: absolute; top: -3px; bottom: -3px; width: 2px; background: #6b7280; }
 .q-fam-warn { color: #b91c1c; background: #fef2f2; border-radius: 8px; padding: .45rem .6rem; font-size: .9rem; }
 .q-fam-hist svg { max-width: 100%; height: auto; }
+.acc-req { border-color: #f59e0b; }
+.acc-row { display: flex; flex-wrap: wrap; gap: .5rem 1rem; justify-content: space-between; align-items: center; padding: .55rem 0; border-top: 1px solid var(--line); }

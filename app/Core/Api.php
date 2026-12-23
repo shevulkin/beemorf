@@ -14,6 +14,7 @@ class Api
         ['GET',  '/me',                         'me'],
         ['POST', '/auth/logout',                'logout'],
         ['POST', '/me',                         'meSave'],
+        ['POST', '/access/request',             'accessRequest'],
 
         ['GET',  '/apiaries',                   'apiaries'],
         ['POST', '/apiaries',                   'apiarySave'],
@@ -73,12 +74,16 @@ class Api
         ['GET',  '/admin/raw\.csv',             'adminRawCsv'],
     ];
 
+    private const OPEN = ['me', 'logout', 'meSave', 'accessRequest'];
+
     public static function dispatch(string $method, string $path): void
     {
         if ($method === 'HEAD') $method = 'GET';
         foreach (self::ROUTES as [$m, $re, $fn]) {
             if ($m === $method && preg_match('#^' . $re . '$#', $path, $mm)) {
                 array_shift($mm);
+                // Закритий тест: без схвалення відкриті лише вхід/вихід, свій профіль і запит на доступ.
+                if (!in_array($fn, self::OPEN, true)) Auth::requireAccess();
                 self::$fn(...array_map('intval', $mm));
                 return;
             }
@@ -94,6 +99,7 @@ class Api
         if ($u) $u['role_name'] = Auth::ROLE_NAMES[$u['role']];
         json_response(['ok' => true, 'user' => $u, 'csrf' => Security::token(),
             'expired' => Auth::$expiredNow,
+            'closed' => Auth::closed(), 'access' => Auth::hasAccess(),
             'google' => GoogleAuth::configured(),
             'notice' => Settings::get('notice'),
             'stats_on' => Settings::get('stats_enabled') !== '0', 'raw_on' => Settings::get('raw_enabled') !== '0',
@@ -115,6 +121,17 @@ class Api
         if (array_key_exists('name', $in)) $data['name'] = str_in($in, 'name', 190);
         DB::update('users', $data, 'id = ?', [$u['id']]);
         json_response(['ok' => true]);
+    }
+
+    /** Запит на доступ у закритому тесті: коротко хто ви і навіщо. */
+    private static function accessRequest(): void
+    {
+        $u = Auth::require();
+        if ($u['access'] === 'approved') json_response(['ok' => true, 'access' => 'approved']);
+        if ($u['access'] === 'rejected') api_error('Запит на доступ відхилено.', 403);
+        DB::update('users', ['access_note' => str_in(input(), 'note', 500), 'access_requested_at' => now()], 'id = ?', [$u['id']]);
+        self::audit('access.request', 'user:' . $u['id'], $u['email']);
+        json_response(['ok' => true, 'access' => 'pending']);
     }
 
     private static function logout(): void
@@ -836,6 +853,7 @@ class Api
         json_response(['ok' => true, 'stats' => [
             'users' => $c('SELECT COUNT(*) FROM users'),
             'users_7d' => $c('SELECT COUNT(*) FROM users WHERE last_login_at >= NOW() - INTERVAL 7 DAY'),
+            'access_pending' => $c("SELECT COUNT(*) FROM users WHERE access = 'pending' AND access_requested_at IS NOT NULL"),
             'apiaries' => $c('SELECT COUNT(*) FROM apiaries'),
             'colonies' => $c('SELECT COUNT(*) FROM colonies'),
             'samples' => $c('SELECT COUNT(*) FROM samples'),
@@ -964,10 +982,12 @@ class Api
         self::admin();
         $q = '%' . trim((string)($_GET['q'] ?? '')) . '%';
         json_response(['ok' => true, 'roles' => Auth::ROLE_NAMES, 'items' => DB::all(
-            'SELECT u.id, u.email, u.name, u.role, u.blocked, u.created_at, u.last_login_at, u.google_sub IS NOT NULL AS has_google,
+            'SELECT u.id, u.email, u.name, u.role, u.access, u.access_note, u.access_requested_at, u.blocked, u.created_at, u.last_login_at, u.google_sub IS NOT NULL AS has_google,
                     (SELECT COUNT(*) FROM samples s WHERE s.user_id = u.id) AS n_samples,
                     (SELECT COUNT(*) FROM wings w WHERE w.user_id = u.id) AS n_wings
-             FROM users u WHERE u.email LIKE ? OR u.name LIKE ? ORDER BY u.id DESC LIMIT 500', [$q, $q])]);
+             FROM users u WHERE u.email LIKE ? OR u.name LIKE ?
+             ORDER BY u.access = \'pending\' AND u.access_requested_at IS NOT NULL DESC, u.id DESC LIMIT 500', [$q, $q]),
+            'closed' => Auth::closed()]);
     }
 
     /** Додати людину заздалегідь за поштою (наприклад, експерта): роль діє з першого входу через Google. */
@@ -996,6 +1016,11 @@ class Api
             if (!in_array($in['role'], Auth::ROLES, true)) throw new InvalidArgumentException('Невідома роль.');
             if ($id === (int)$me['id'] && $in['role'] !== 'admin') throw new InvalidArgumentException('Не можна зняти роль адміністратора із себе.');
             $data['role'] = $in['role'];
+        }
+        if (isset($in['access'])) {
+            if (!in_array($in['access'], ['pending', 'approved', 'rejected'], true)) throw new InvalidArgumentException('Невідомий стан доступу.');
+            if ($id === (int)$me['id'] && $in['access'] !== 'approved') throw new InvalidArgumentException('Не можна закрити доступ собі.');
+            $data['access'] = $in['access'];
         }
         if (isset($in['blocked'])) {
             if ($id === (int)$me['id']) throw new InvalidArgumentException('Не можна заблокувати себе.');

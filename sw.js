@@ -8,7 +8,7 @@
  *
  * Змінили список SHELL чи логіку - піднімайте VERSION.
  */
-const VERSION = 'beemorf-v56';
+const VERSION = 'beemorf-v57';
 const SHELL = ['./', 'manifest.webmanifest', 'assets/css/app.css', 'assets/js/wing.js', 'assets/js/api.js', 'assets/js/editor.js',
   'assets/js/xlsx.js', 'assets/js/app.js', 'assets/data/forms.json', 'assets/icons/icon-192.png',
   'assets/demo/AT-0001-031-003678-R.png', 'assets/demo/landmarks.webp', 'assets/demo/good_wing.webp'];
@@ -31,6 +31,7 @@ self.addEventListener('fetch', (e) => {
   const scope = new URL('./', self.registration.scope).pathname;
   const rel = url.pathname.slice(scope.length);
   if (rel.startsWith('api/') || rel.startsWith('auth/')) return;   // лише мережа
+  if (/^assets\/data\/wing_/.test(rel)) return;                   // моделі: доступ перевіряє сервер (закритий тест)
 
   // Сторінка: спершу мережа (щоб бачити оновлення), без мережі - збережена оболонка.
   if (req.mode === 'navigate') {

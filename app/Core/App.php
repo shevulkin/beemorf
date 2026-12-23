@@ -25,9 +25,25 @@ class App
             self::auth($path);
             return;
         }
+        // Моделі розпізнавання: у закритому тесті лише для схвалених (.htaccess пересилає сюди assets/data/wing_*.json).
+        if (preg_match('#^/assets/data/(wing_(?:model|nn|ref)\.json)$#', $path, $m)) { self::model($m[1]); return; }
         if ($path === '/robots.txt') Seo::robots();
         if ($path === '/sitemap.xml') Seo::sitemap();
         self::shell($path);
+    }
+
+    private static function model(string $file): void
+    {
+        if (Schema::ready() && !Auth::hasAccess()) {
+            http_response_code(403); header('Content-Type: text/plain; charset=utf-8'); header('Cache-Control: no-store');
+            exit('Сайт у закритому тестуванні.');
+        }
+        $p = BEEMORF_ROOT . '/assets/data/' . $file;
+        if (!is_file($p)) { http_response_code(404); exit; }
+        header('Content-Type: application/json; charset=utf-8');
+        header('Cache-Control: private, no-cache'); // не в спільний кеш: доступ залежить від входу
+        header('Content-Length: ' . filesize($p));
+        readfile($p);
     }
 
     /** Вхід через Google і одноразові посилання з консолі. Після входу - назад у застосунок. */
@@ -93,6 +109,7 @@ class App
         if (!$page) http_response_code(404);
         header('Content-Type: text/html; charset=utf-8');
         header('Cache-Control: no-cache');
+        if (Seo::noindex()) header('X-Robots-Tag: noindex, nofollow');
         require BEEMORF_ROOT . '/app/Views/shell.php';
     }
 }

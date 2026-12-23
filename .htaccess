@@ -44,6 +44,8 @@ DirectoryIndex index.php
   RewriteRule (^|/)\.(?!well-known) - [R=404,L]
   RewriteRule \.(md|sql|py|bat|ps1|sh|log|lock|ini|bak|yml|yaml)$ - [R=404,L,NC]
   RewriteRule ^config(\.local)?(\.example)?\.php$ - [R=404,L]
+  # Моделі розпізнавання віддає index.php: у закритому тесті - лише схваленим користувачам.
+  RewriteRule ^assets/data/wing_(model|nn|ref)\.json$ index.php [QSA,L]
   # Решта - у index.php (API, вхід, оболонка застосунку).
   RewriteCond %{REQUEST_FILENAME} !-f
   RewriteCond %{REQUEST_FILENAME} !-d

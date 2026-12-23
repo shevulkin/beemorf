@@ -50,7 +50,7 @@ class Auth
         Security::session();
         $id = (int)($_SESSION['uid'] ?? 0);
         if ($id > 0) {
-            self::$user = DB::row('SELECT id, email, name, picture, role, ui_mode, created_at FROM users
+            self::$user = DB::row('SELECT id, email, name, picture, role, access, access_note, access_requested_at, ui_mode, created_at FROM users
                                    WHERE id = ? AND blocked = 0', [$id]);
             if (!self::$user) unset($_SESSION['uid']);
             elseif (self::expired(self::$user)) { self::logout(); self::$expiredNow = true; }
@@ -69,6 +69,25 @@ class Auth
     {
         $u = self::user();
         return $u !== null && in_array($u['role'], $roles, true);
+    }
+
+    /** Закритий тест (налаштування closed_test): інструменти лише для схвалених. */
+    public static function closed(): bool { return Settings::get('closed_test') === '1'; }
+
+    /** Чи можна користуватися інструментами. Експерт і адмін мають доступ завжди. */
+    public static function hasAccess(): bool
+    {
+        if (!self::closed()) return true;
+        $u = self::user();
+        return $u !== null && ($u['access'] === 'approved' || in_array($u['role'], ['expert', 'admin'], true));
+    }
+
+    public static function requireAccess(): void
+    {
+        if (self::hasAccess()) return;
+        $u = self::user();
+        api_error(!$u ? 'Сайт у закритому тестуванні. Увійдіть через Google і надішліть запит на доступ.'
+            : ($u['access'] === 'rejected' ? 'Запит на доступ відхилено.' : 'Сайт у закритому тестуванні. Доступ відкриється, щойно адміністратор схвалить ваш запит.'), 403);
     }
 
     public static function isExpert(): bool { return self::is('expert', 'admin'); }
@@ -100,16 +119,18 @@ class Auth
                                  'name' => $u['name'] ?: $p['name'], 'picture' => $p['picture']], 'id = ?', [$u['id']]);
             $id = (int)$u['id'];
         } else {
-            if (Settings::get('open_registration') !== '1') return 'Реєстрацію нових користувачів зараз закрито.';
+            // У закритому тесті нового користувача створюємо завжди, але з доступом 'pending': так він може надіслати запит.
+            if (Settings::get('open_registration') !== '1' && !self::closed()) return 'Реєстрацію нових користувачів зараз закрито.';
             $role = in_array(Settings::get('default_role'), ['amateur', 'pro'], true) ? Settings::get('default_role') : 'amateur';
             $id = DB::insert('users', [
                 'email' => $p['email'], 'google_sub' => $p['sub'], 'name' => $p['name'], 'picture' => $p['picture'],
-                'role' => $role, 'ui_mode' => $role === 'pro' ? 'full' : 'simple', 'created_at' => now(),
+                'role' => $role, 'access' => self::closed() ? 'pending' : 'approved', 'ui_mode' => $role === 'pro' ? 'full' : 'simple', 'created_at' => now(),
             ]);
         }
         // Перший адміністратор: пошти з config.local.php → admin_emails.
         if (in_array($p['email'], array_map('mb_strtolower', (array)cfg('admin_emails', [])), true)) {
             DB::update('users', ['role' => 'admin', 'ui_mode' => 'full'], 'id = ? AND role <> ?', [$id, 'admin']);
+            DB::update('users', ['access' => 'approved'], 'id = ?', [$id]);
         }
         return $id;
     }

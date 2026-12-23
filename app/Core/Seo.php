@@ -121,10 +121,10 @@ class Seo
         return '<h1>' . self::attr($p['h1']) . '</h1>' . str_replace('{base}', self::attr(base_url('')), $p['body']);
     }
 
-    /** Поки сайт тестується, його можна закрити від пошуковиків у налаштуваннях адміністратора. */
+    /** Поки сайт тестується, він закритий від пошуковиків: окреме налаштування або закритий тест. */
     public static function noindex(): bool
     {
-        return Settings::get('seo_noindex') === '1';
+        return Settings::get('seo_noindex') === '1' || Settings::get('closed_test') === '1';
     }
 
     private static function modified(): int
@@ -136,7 +136,8 @@ class Seo
     {
         header('Content-Type: text/plain; charset=utf-8');
         header('Cache-Control: public, max-age=3600');
-        if (self::noindex()) { echo "User-agent: *\nDisallow: /\n"; exit; }
+        // При noindex сторінки в robots.txt не забороняємо: інакше пошуковик їх не відкриє й не побачить noindex.
+        if (self::noindex()) { echo "User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /auth/\n"; exit; }
         echo "User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /auth/\n\nSitemap: " . self::site() . "/sitemap.xml\n";
         exit;
     }
