@@ -318,28 +318,31 @@
      тож результат кожного крила такий самий, як при обробці по одному. Скільки потоків - вирішує сам браузер:
      старт обережний (2), далі додаємо потік, поки це справді пришвидшує, і зменшуємо, якщо пристрій сповільнився
      (нагрівання, пам'ять). На телефоні не більше 2. Характеристики пристрою нікуди не надсилаються й не зберігаються. */
-  var POOL = [], awSeq = 0, PK = { k: 0, max: 0, lvT: 0, lvN: 0, best: 0, prev: 0, frozen: false };
+  var POOL = [], awSeq = 0, PK = { k: 0, max: 0, lvT: 0, lvN: 0, rate: {}, frozen: false };
   function poolMax() {
     if (PK.max) return PK.max;
     var hc = navigator.hardwareConcurrency || 2, mem = navigator.deviceMemory || 4, mob = deviceKind() === 'mobile';
     PK.max = Math.max(1, Math.min(hc - 1, mob ? Math.min(2, Math.floor(mem / 2)) : Math.floor(mem / 1.5), mob ? 2 : 6));
     return PK.max;
   }
-  function poolK() { if (!PK.k) { PK.k = Math.min(2, poolMax()); PK.lvT = Date.now(); PK.lvN = 0; } return PK.k; }
+  function poolK() { if (!PK.k) setK(Math.min(2, poolMax())); return PK.k; }
   function setK(k) { PK.k = Math.max(1, Math.min(poolMax(), k)); PK.lvT = Date.now(); PK.lvN = 0; }
-  /* Після кожного готового фото: швидкість (фото за секунду) на поточній кількості потоків.
+  /* Після кожного готового фото: швидкість (фото за секунду) на поточній кількості потоків k, окремо для кожного k.
+     Додаємо потік, поки це дає хоча б +8 %; інакше лишаємось на найшвидшому k. Якщо на тому самому k стало
+     на третину повільніше, ніж було (нагрівання, інші програми), знімаємо один потік і міряємо заново.
      Міряємо лише поки черга повна, щоб кінець черги не сприймався як сповільнення. */
   function poolTune() {
     PK.lvN++;
-    var waiting = Q.items.some(function (x) { return x.st === 'wait'; });
-    if (!waiting) { PK.lvT = Date.now(); PK.lvN = 0; return; }
-    if (PK.lvN < Math.max(3, 2 * PK.k)) return;
-    var rate = PK.lvN / Math.max(1, Date.now() - PK.lvT);
-    if (rate > PK.best) PK.best = rate;
-    if (rate < 0.7 * PK.best && PK.k > 1) { PK.frozen = true; setK(PK.k - 1); } // пристрій сповільнився
-    else if (!PK.frozen && PK.k < poolMax() && (!PK.prev || rate > 1.08 * PK.prev)) { PK.prev = rate; setK(PK.k + 1); }
-    else if (!PK.frozen && PK.prev && rate <= 1.08 * PK.prev) { PK.frozen = true; if (rate < 0.95 * PK.prev) setK(PK.k - 1); else { PK.lvT = Date.now(); PK.lvN = 0; } }
-    else { PK.prev = rate; PK.lvT = Date.now(); PK.lvN = 0; }
+    if (!Q.items.some(function (x) { return x.st === 'wait'; })) { PK.lvT = Date.now(); PK.lvN = 0; return; }
+    var k = PK.k;
+    if (PK.lvN < 2 * k + 2) return;
+    var r = PK.lvN / Math.max(1, Date.now() - PK.lvT), old = PK.rate[k];
+    if (old && r < 0.67 * old && k > 1) { PK.rate = {}; PK.frozen = false; PK.rate[k] = r; setK(k - 1); return; }
+    PK.rate[k] = old ? 0.5 * old + 0.5 * r : r;
+    if (PK.frozen) { PK.lvT = Date.now(); PK.lvN = 0; return; }
+    var lower = PK.rate[k - 1];
+    if (lower && PK.rate[k] < 1.08 * lower) { PK.frozen = true; setK(k - 1); return; } // ще один потік не допоміг
+    if (k < poolMax()) setK(k + 1); else { PK.frozen = true; PK.lvT = Date.now(); PK.lvN = 0; }
   }
   function poolFail() { PK.max = Math.max(1, (PK.k || 2) - 1); PK.frozen = true; setK(PK.max); }
   function poolGet() {
@@ -684,10 +687,18 @@
     it.stage = st; it.pct = Math.max(it.pct || 0, g[1] + (g[2] - g[1]) * Math.min(1, Math.max(0, f || 0)));
     paintProg(it);
   }
+  /* Модуль повідомляє про хід дуже часто (сотні разів за фото), а фото рахуються по кілька одночасно:
+     малюємо смужку не частіше, ніж раз на 200 мс на фото, щоб не забирати час у розпізнавання. */
+  var ppAll = 0;
   function paintProg(it) {
+    var now = Date.now();
+    if (it._pp && now - it._pp < 200) return;
+    it._pp = now;
     var b = document.getElementById('pb-' + it.id), t = document.getElementById('ps-' + it.id);
     if (b) b.style.width = Math.round(it.pct || 0) + '%';
     if (t) t.textContent = (it.stageTxt || (STAGES[it.stage] ? STAGES[it.stage][0] : 'Аналіз')) + ' · ' + Math.round(it.pct || 0) + ' %';
+    if (now - ppAll < 250) return;
+    ppAll = now;
     var n = Q.items.filter(function (x) { return x.st !== 'stop'; }).length;
     var done = Q.items.filter(function (x) { return x.st !== 'stop' && x.st !== 'wait' && x.st !== 'run'; }).length;
     var part = Q.items.reduce(function (a, x) { return a + (x.st === 'run' ? (x.pct || 0) / 100 : 0); }, 0);
@@ -877,7 +888,12 @@
   /* Висновок по сімʼї від модуля розпізнавання (auto.js 2.2, BMAuto.colony): помісь, незвична форма, крила, що випадають,
      фото навскоси. Крила, які модуль не врахував, позначаємо «не враховано автоматично»; людина може повернути їх. */
   var AUTO_EX = { outlier: 1, tilted: 1 };
+  /* Аналіз сімʼї (BMAuto.colony) дорожчає з кількістю крил; поки фото ще рахуються, оновлюємо його не частіше, ніж раз на 5 с,
+     а після останнього фото - обовʼязково. */
+  var colAt = 0;
   function colonySync() {
+    if (nRun && Date.now() - colAt < 5000) return;
+    colAt = Date.now();
     Q.col = null;
     if (!autoAvailable() || !window.BMAuto.colony) return;
     var cand = qDone().filter(function (x) { return (!x.excl || AUTO_EX[x.excl]) && x.landmarks; });
@@ -1637,21 +1653,22 @@
    * Той самий малюнок зберігається в PNG з підписом значень.
    */
   var imgCache = {};
-  /* Для мініатюр тримаємо зменшену копію (до 1000 px), а не повне фото: 200 фото по 6 Мп у пам'яті - це гігабайти.
+  /* Для мініатюр тримаємо зменшену копію (до 400 px), а не повне фото: 200 фото по 6 Мп у пам'яті - це гігабайти.
      Повне фото відкривається лише для великого перегляду й PNG. */
   function withImg(src, fn, full) {
     var wrap = function (im, c) { return { c: c || im, src: src, naturalWidth: im.naturalWidth, naturalHeight: im.naturalHeight }; };
     if (full) return loadImage(src).then(function (img) { fn(wrap(img)); }).catch(function () {});
     if (imgCache[src]) return fn(imgCache[src]);
     loadImage(src).then(function (img) {
-      var s = Math.min(1, 1000 / img.naturalWidth), c = img;
+      var s = Math.min(1, THUMB / img.naturalWidth), c = img;
       if (s < 1) { c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * s); c.height = Math.round(img.naturalHeight * s); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); }
       imgCache[src] = wrap(img, c); fn(imgCache[src]);
     }).catch(function () {});
   }
   function withFull(src, fn) { return withImg(src, fn, true); }
+  var THUMB = 400; // ширина зменшеної копії: мініатюри в списку 96 px (192 на екрані з подвійною щільністю)
   function figure(c, it, cssW, legend) {
-    (cssW > 1000 ? withFull : withImg)(it.src, function (img) {
+    (cssW * Math.min(window.devicePixelRatio || 1, 2) > THUMB ? withFull : withImg)(it.src, function (img) {
       var dpr = Math.min(window.devicePixelRatio || 1, 2), W = img.naturalWidth, H = img.naturalHeight;
       var s = Math.min(1, cssW * dpr / W), leg = legend ? Math.round(64 * Math.max(1, s * W / 900)) : 0;
       c.width = Math.round(W * s); c.height = Math.round(H * s) + leg;
