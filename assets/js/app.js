@@ -998,7 +998,7 @@
       var body = rows.map(function (r) {
         var a = r.g.ci_min != null ? X(r.g.ci_min) : 0, b = r.g.ci_max != null ? X(r.g.ci_max) : 100;
         var res = r.ciOk ? '<span class="ok-t">✓ так</span>' : '<span class="muted">✗ ні</span>';
-        return '<div class="sc-row' + (r.ciOk && !r.off ? ' on' : '') + '"><span class="sc-lab">' + esc(raceUk(r.rc)) + '<small>' + esc(r.src.name) + (r.off ? ' · у висновок не входить' + (/steppe|carp/.test(r.rc.id) ? ': норма наказу не підтверджується сучасними вимірами' : '') : '') + '</small></span>' +
+        return '<div class="sc-row' + (r.ciOk && mainRows(E.races.filter(function (o) { return o.rc.id === r.rc.id; })[0] || { rc: r.rc, rows: [r] }).indexOf(r) >= 0 ? ' on' : '') + '"><span class="sc-lab">' + esc(raceUk(r.rc)) + '<small>' + esc(r.src.name) + (r.off ? ' · основна норма' : '') + '</small></span>' +
           '<span class="sc-track"><i class="sc-bar' + (r.g.ci_min == null ? ' open-l' : '') + (r.g.ci_max == null ? ' open-r' : '') + '" style="left:' + a.toFixed(2) + '%;width:' + Math.max(0.8, b - a).toFixed(2) + '%"></i>' + line + '</span>' +
           '<span class="sc-res">' + res + '</span></div>';
       }).join('');
@@ -1274,7 +1274,7 @@
       row('Кубітальний індекс', pm('ci_goetze', 2), ciWhere) +
       row('Кубітальний індекс за Алпатовим', pm('ci_alpatov', 1, ' %'), '<span class="muted">та сама ознака, інша шкала</span>') +
       row('Гантельний індекс', hiTxt, hs.mean == null ? '<span class="muted">не вдалося виміряти</span>' :
-        (hs.mean < 0.923 ? 'нижче 0,923, як у темної лісової' : 'від 0,923, не як у темної лісової') + ' <span class="muted">(попередньо, у висновок не входить)</span>') +
+        (hs.mean < 0.923 ? 'нижче 0,923, як у темної лісової' : 'від 0,923, не як у темної лісової') + ' <span class="muted">(попередньо)</span>') +
       (DS_ON ? row('Дискоїдальне зміщення', wd.length ? pm('ds_angle', 1, '°') : '–', wd.length ? esc(dsShare) + ' <span class="muted">(попередньо)</span>' : '<span class="muted">не вдалося виміряти</span>')
         : row('Дискоїдальне зміщення', '…', '<span class="muted">готується, формулу звіряємо</span>')) +
       '</table>' + (skip ? '<p class="small muted">Без ' + skip + ' ' + plural(skip, 'крила', 'крил', 'крил') + ' незвичної форми (див. нижче).</p>' : '') +
