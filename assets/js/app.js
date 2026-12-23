@@ -2387,33 +2387,52 @@
     var n = Math.max(bees.length, +d.sample.n_bees || 0);
     for (var i = 1; bees.length < n; i++) if (bees.indexOf(i) < 0) bees.push(i);
     bees.sort(function (a, b) { return a - b; });
-    host.innerHTML = manualForm(d, id, edit) + '<h3>Вимірювання по бджолах</h3>' +
+    var hasMan = Object.keys(d.sample.morph_manual || {}).length > 0;
+    host.innerHTML = '<h3>Вимірювання по бджолах</h3>' +
       '<p class="small muted">Обовʼязковий мінімум методики: хоботок, ширина T3, форма краю воскового дзеркальця S5 (кубітальний індекс і ДЗ беруться з крил). ' +
+      'Усі поля необовʼязкові; середнє по пробі рахується саме. Позначка «авто» - значення виміряно програмою за фото препарату. ' +
       (S.query.all ? '<a href="#/sample/' + id + '/body">Лише основні ознаки</a>' : '<a href="#/sample/' + id + '/body?all=1">Показати всі ' + fields.length + ' ознак</a>') + '</p>' +
-      '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Бджола</th>' + shown.map(function (f) {
+      '<div class="tbl-wrap"><table class="tbl body-tbl"><thead><tr><th>Бджола</th>' + shown.map(function (f) {
         return '<th title="' + esc(f.note || '') + '">' + esc(f.label) + (f.unit && !/текст|ціле/.test(f.unit) && f.type !== 'enum' ? '<br><span class="muted small">' + esc(f.unit) + '</span>' : '') + '</th>';
       }).join('') + '<th></th></tr></thead><tbody>' + bees.map(function (b) {
-        var t = traits[b] || {};
-        return '<tr data-bee="' + b + '"><td class="num"><b>' + b + '</b></td>' + shown.map(function (f) {
-          var v = t[f.key] == null ? '' : t[f.key];
-          if (!edit) return '<td>' + esc(f.option_labels ? (f.option_labels[v] || v) : v) + '</td>';
-          if (f.type === 'enum') return '<td><select name="' + f.key + '"><option value=""></option>' + f.options.map(function (o) {
-            return '<option value="' + esc(o) + '"' + (String(v) === o ? ' selected' : '') + '>' + esc((f.option_labels || {})[o] || o) + '</option>'; }).join('') + '</select></td>';
-          return '<td><input name="' + f.key + '" value="' + esc(v) + '" ' + (f.type === 'num' || f.type === 'int' ? 'inputmode="decimal"' : (f.type === 'date' ? 'type="date"' : '')) + '></td>';
+        var t = traits[b] || {}, src = t._src || {};
+        return '<tr data-bee="' + b + '"><td class="num" data-l="Бджола"><b>' + b + '</b></td>' + shown.map(function (f) {
+          var v = t[f.key] == null ? '' : t[f.key], s = src[f.key];
+          var lab = ' data-l="' + esc(f.label + (f.unit && f.type === 'num' && !/безрозмір/.test(f.unit) ? ', ' + f.unit : '')) + '"';
+          var au = s && s.m === 'auto' ? ' <span class="src-auto" title="' + esc('Виміряно автоматично: модуль ' + s.ver + ', масштаб ' + s.mmpx + ' мм на піксель' + (s.at ? ', ' + s.at : '')) + '">авто</span>' : '';
+          if (!edit) return '<td' + lab + '>' + esc(f.option_labels ? (f.option_labels[v] || v) : v) + au + '</td>';
+          if (f.type === 'enum') return '<td' + lab + '><select name="' + f.key + '"><option value=""></option>' + f.options.map(function (o) {
+            return '<option value="' + esc(o) + '"' + (String(v) === o ? ' selected' : '') + '>' + esc((f.option_labels || {})[o] || o) + '</option>'; }).join('') + '</select>' + au + '</td>';
+          var pl = f.plaus ? ' data-lo="' + f.plaus[0] + '" data-hi="' + f.plaus[1] + '" placeholder="' + String(f.plaus[0]).replace('.', ',') + '–' + String(f.plaus[1]).replace('.', ',') + '"' : '';
+          return '<td' + lab + '><input name="' + f.key + '" value="' + esc(v) + '"' + pl + ' ' + (f.type === 'num' || f.type === 'int' ? 'inputmode="decimal"' : (f.type === 'date' ? 'type="date"' : '')) + '>' + au + '</td>';
         }).join('') + '<td class="small muted" data-st></td></tr>';
       }).join('') + '</tbody></table></div>' +
-      (edit ? '<div class="btns"><button class="btn" id="addbee">+ Рядок бджоли</button><span class="small muted" style="align-self:center">Зберігається автоматично після виходу з поля.</span></div>' : '');
+      (edit ? '<div class="btns"><button class="btn" id="addbee">+ Рядок бджоли</button><span class="small muted" style="align-self:center">Зберігається автоматично після виходу з поля.</span></div>' : '') +
+      // Підсумок «як у бланку» потрібен рідко (лише коли лабораторія дала тільки середнє), тому згорнутий, доки не заповнений.
+      '<details class="manual-d"' + (hasMan ? ' open' : '') + '><summary>Є лише середнє по пробі з бланка? Вписати підсумок</summary>' + manualForm(d, id, edit) + '</details>';
     if (!edit) return;
     manualBind(host, id);
     function saveRow(tr) {
       var body = { bee: +tr.getAttribute('data-bee') }, t = traits[body.bee] || {};
-      Object.keys(t).forEach(function (k) { if (k !== 'bee_no') body[k] = t[k]; });
+      Object.keys(t).forEach(function (k) { if (k !== 'bee_no' && k !== '_src') body[k] = t[k]; }); // як отримано значення, вирішує сервер
       qsa('[name]', tr).forEach(function (el) { body[el.name] = el.value; });
       var st = qs('[data-st]', tr); st.textContent = '…';
       BMApi.post('/samples/' + id + '/traits', body).then(function () { traits[body.bee] = body; st.textContent = '✓'; })
         .catch(function (e) { st.textContent = '!'; fail(e); });
     }
-    qsa('tr[data-bee]', host).forEach(function (tr) { qsa('[name]', tr).forEach(function (el) { el.addEventListener('change', function () { saveRow(tr); }); }); });
+    // Межі правдоподібних значень (forms.json, plaus): підсвічуємо одразу, сервер не збереже значення поза ними.
+    function plausOk(el) {
+      if (!el.hasAttribute('data-lo') || el.value.trim() === '') { el.classList.remove('bad'); return true; }
+      var x = parseFloat(el.value.replace(',', '.')), lo = +el.getAttribute('data-lo'), hi = +el.getAttribute('data-hi');
+      if (el.name === 'proboscis') { var pp = qs('[name="proboscis_part"]', el.closest('tr')); if (pp && pp.value === 'glossa') lo = 2; }
+      var ok = !isNaN(x) && x >= lo && x <= hi;
+      el.classList.toggle('bad', !ok); el.title = ok ? '' : 'Правдоподібно від ' + fmt(lo, 2) + ' до ' + fmt(hi, 2) + '. Перевірте число й одиниці.';
+      return ok;
+    }
+    qsa('tr[data-bee]', host).forEach(function (tr) { qsa('[name]', tr).forEach(function (el) {
+      el.addEventListener('input', function () { plausOk(el); });
+      el.addEventListener('change', function () { if (plausOk(el)) saveRow(tr); else { var st = qs('[data-st]', tr); st.textContent = '!'; toast(el.title); } });
+    }); });
     qs('#addbee').addEventListener('click', function () {
       d.sample.n_bees = n + 1; tabBody(host, d, id, edit);
     });

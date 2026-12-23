@@ -1,5 +1,5 @@
 {
- "version": 1,
+ "version": 2,
  "source": "BeeMorf_шаблон_даних.xlsx / методичні рекомендації 09",
  "sheets": {
   "passport": {
@@ -635,7 +635,11 @@
      "note": "з IdentiFly",
      "type": "num",
      "store": "data",
-     "basic": false
+     "basic": false,
+     "plaus": [
+      0.5,
+      1.5
+     ]
     },
     {
      "key": "wing_length",
@@ -645,7 +649,12 @@
      "note": "",
      "type": "num",
      "store": "data",
-     "basic": false
+     "basic": false,
+     "plaus": [
+      7,
+      11
+     ],
+     "auto": true
     },
     {
      "key": "wing_width",
@@ -655,7 +664,12 @@
      "note": "",
      "type": "num",
      "store": "data",
-     "basic": false
+     "basic": false,
+     "plaus": [
+      2,
+      4.5
+     ],
+     "auto": true
     },
     {
      "key": "proboscis",
@@ -665,7 +679,12 @@
      "note": "",
      "type": "num",
      "store": "data",
-     "basic": true
+     "basic": true,
+     "plaus": [
+      4,
+      9
+     ],
+     "auto": true
     },
     {
      "key": "proboscis_part",
@@ -693,7 +712,12 @@
      "note": "",
      "type": "num",
      "store": "data",
-     "basic": true
+     "basic": true,
+     "plaus": [
+      3,
+      7
+     ],
+     "auto": true
     },
     {
      "key": "t3_longitudinal",
@@ -703,7 +727,12 @@
      "note": "",
      "type": "num",
      "store": "data",
-     "basic": false
+     "basic": false,
+     "plaus": [
+      1,
+      4
+     ],
+     "auto": true
     },
     {
      "key": "t4_longitudinal",
@@ -713,7 +742,12 @@
      "note": "",
      "type": "num",
      "store": "data",
-     "basic": false
+     "basic": false,
+     "plaus": [
+      1,
+      4
+     ],
+     "auto": true
     },
     {
      "key": "tomentum_a",
@@ -723,7 +757,12 @@
      "note": "",
      "type": "num",
      "store": "data",
-     "basic": false
+     "basic": false,
+     "plaus": [
+      0,
+      2
+     ],
+     "auto": true
     },
     {
      "key": "tomentum_b",
@@ -733,7 +772,12 @@
      "note": "",
      "type": "num",
      "store": "data",
-     "basic": false
+     "basic": false,
+     "plaus": [
+      0,
+      3
+     ],
+     "auto": true
     },
     {
      "key": "tomentum_index",
@@ -743,7 +787,11 @@
      "note": "",
      "type": "num",
      "store": "data",
-     "basic": false
+     "basic": false,
+     "plaus": [
+      0,
+      5
+     ]
     },
     {
      "key": "hair_t5",
@@ -753,7 +801,12 @@
      "note": "",
      "type": "num",
      "store": "data",
-     "basic": false
+     "basic": false,
+     "plaus": [
+      0.05,
+      1
+     ],
+     "auto": true
     },
     {
      "key": "pigment_class",
@@ -763,7 +816,12 @@
      "note": "шкала п. 8.9",
      "type": "num",
      "store": "data",
-     "basic": true
+     "basic": true,
+     "plaus": [
+      0,
+      3
+     ],
+     "auto": true
     },
     {
      "key": "s3_length",
@@ -773,7 +831,12 @@
      "note": "додаткова ознака",
      "type": "num",
      "store": "data",
-     "basic": false
+     "basic": false,
+     "plaus": [
+      1,
+      5
+     ],
+     "auto": true
     },
     {
      "key": "s3_width",
@@ -783,7 +846,12 @@
      "note": "додаткова ознака",
      "type": "num",
      "store": "data",
-     "basic": false
+     "basic": false,
+     "plaus": [
+      1,
+      6
+     ],
+     "auto": true
     },
     {
      "key": "wm_length",
@@ -793,7 +861,12 @@
      "note": "додаткова ознака",
      "type": "num",
      "store": "data",
-     "basic": false
+     "basic": false,
+     "plaus": [
+      0.3,
+      3
+     ],
+     "auto": true
     },
     {
      "key": "wm_width",
@@ -803,7 +876,12 @@
      "note": "додаткова ознака",
      "type": "num",
      "store": "data",
-     "basic": false
+     "basic": false,
+     "plaus": [
+      0.3,
+      3
+     ],
+     "auto": true
     },
     {
      "key": "wm_distance",
@@ -813,7 +891,12 @@
      "note": "додаткова ознака",
      "type": "num",
      "store": "data",
-     "basic": false
+     "basic": false,
+     "plaus": [
+      0,
+      2
+     ],
+     "auto": true
     },
     {
      "key": "wm5_shape",
@@ -832,7 +915,8 @@
      "option_labels": {
       "curved": "вигнутий",
       "straight": "прямий"
-     }
+     },
+     "auto": true
     },
     {
      "key": "body_mass_mg",
@@ -842,7 +926,11 @@
      "note": "додаткова ознака; лише свіжі бджоли, не зі спирту",
      "type": "num",
      "store": "data",
-     "basic": false
+     "basic": false,
+     "plaus": [
+      50,
+      200
+     ]
     },
     {
      "key": "femur",
@@ -852,7 +940,12 @@
      "note": "додаткова ознака",
      "type": "num",
      "store": "data",
-     "basic": false
+     "basic": false,
+     "plaus": [
+      1,
+      4
+     ],
+     "auto": true
     },
     {
      "key": "tibia",
@@ -862,7 +955,12 @@
      "note": "додаткова ознака",
      "type": "num",
      "store": "data",
-     "basic": false
+     "basic": false,
+     "plaus": [
+      1,
+      5
+     ],
+     "auto": true
     },
     {
      "key": "metatarsus_l",
@@ -872,7 +970,12 @@
      "note": "додаткова ознака",
      "type": "num",
      "store": "data",
-     "basic": false
+     "basic": false,
+     "plaus": [
+      0.5,
+      3
+     ],
+     "auto": true
     },
     {
      "key": "metatarsus_w",
@@ -882,7 +985,12 @@
      "note": "додаткова ознака",
      "type": "num",
      "store": "data",
-     "basic": false
+     "basic": false,
+     "plaus": [
+      0.3,
+      2
+     ],
+     "auto": true
     },
     {
      "key": "tarsal_index",
@@ -892,7 +1000,11 @@
      "note": "додаткова ознака",
      "type": "num",
      "store": "data",
-     "basic": false
+     "basic": false,
+     "plaus": [
+      30,
+      80
+     ]
     },
     {
      "key": "excluded",
@@ -1793,5 +1905,6 @@
     }
    ]
   }
- }
+ },
+ "plaus_note": "plaus - межі для перевірки помилок запису й одиниць, не норма раси. auto - ознаку можна буде виміряти автоматично за фото чи відео препарату (поки лише місце в даних, _src)."
 }

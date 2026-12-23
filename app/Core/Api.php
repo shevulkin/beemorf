@@ -426,20 +426,26 @@ class Api
         return $s;
     }
 
-    /** Вимірювання тіла однієї бджоли (аркуш 2). Порожні значення не зберігаються. */
+    /**
+     * Вимірювання тіла однієї бджоли (аркуш 2). Порожні значення не зберігаються.
+     * Біля значень лежить data._src = {ключ: {m: manual|auto, at, by | ver, mmpx, ref}}: як отримано значення.
+     * Вручну: сервер ставить m=manual сам для кожного зміненого значення. Автоматично (модуль вимірювання препаратів,
+     * ще не зроблено): клієнт передає _src[ключ] = {m: auto, ver, mmpx, ref}; без версії модуля й масштабу не приймається.
+     */
     private static function traitsSave(int $id): void
     {
+        $u = Auth::require();
         self::editableSample($id);
         $in = input();
         $bee = (int)($in['bee'] ?? $in['bee_no'] ?? 0);
         if ($bee < 1 || $bee > 500) throw new InvalidArgumentException('Номер бджоли від 1 до 500.');
         $data = array_filter(Forms::clean('body', 'data', $in), fn($v) => $v !== null);
-        foreach (['proboscis' => [4, 9], 't3_transverse' => [3, 7], 't3_longitudinal' => [1, 4], 't4_longitudinal' => [1, 4]] as $k => [$lo, $hi]) {
-            if (isset($data[$k]) && ($data[$k] < $lo || $data[$k] > $hi)) {
-                throw new InvalidArgumentException("Бджола $bee: значення поза межами $lo-$hi мм, перевірте одиниці.");
-            }
-        }
-        if (!$data) {
+        Forms::checkPlaus($data, "Бджола $bee");
+        $old = DB::all('SELECT data FROM bee_traits WHERE sample_id = ? AND bee_no = ?', [$id, $bee]);
+        $old = $old ? (json_decode($old[0]['data'], true) ?: []) : [];
+        $data['_src'] = Forms::provenance($old, $data, is_array($in['_src'] ?? null) ? $in['_src'] : [], (int)$u['id']);
+        if (!$data['_src']) unset($data['_src']);
+        if (!array_diff(array_keys($data), ['_src'])) {
             DB::query('DELETE FROM bee_traits WHERE sample_id = ? AND bee_no = ?', [$id, $bee]);
         } else {
             DB::query('INSERT INTO bee_traits (sample_id, bee_no, data, updated_at) VALUES (?, ?, ?, ?)

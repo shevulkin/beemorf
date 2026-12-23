@@ -25,6 +25,53 @@ class Forms
         return $store === null ? $f : array_values(array_filter($f, fn($x) => $x['store'] === $store));
     }
 
+    /**
+     * Межі правдоподібних значень (forms.json, plaus): ловлять помилку запису чи одиниць, це не норма раси.
+     * Довжина лише язичка (proboscis_part = glossa) коротша за повний хоботок, тому для неї нижня межа менша.
+     */
+    public static function checkPlaus(array $data, string $who): void
+    {
+        foreach (self::fields('body', 'data') as $f) {
+            $k = $f['key'];
+            if (!isset($f['plaus'], $data[$k]) || !is_numeric($data[$k])) continue;
+            [$lo, $hi] = $f['plaus'];
+            if ($k === 'proboscis' && ($data['proboscis_part'] ?? '') === 'glossa') $lo = 2;
+            if ($data[$k] < $lo || $data[$k] > $hi) {
+                $u = $f['unit'] && !in_array($f['unit'], ['безрозмірний', 'ціле'], true) ? ' ' . $f['unit'] : '';
+                throw new InvalidArgumentException("$who: «{$f['label']}» = {$data[$k]}$u, а правдоподібно від $lo до $hi$u. Перевірте число й одиниці.");
+            }
+        }
+    }
+
+    /**
+     * Як отримано кожне значення (data._src). Змінене або нове значення без чинного автоматичного опису - вручну.
+     * Автоматичний опис: {m: auto, ver: версія модуля, mmpx: мм на піксель > 0, ref: {media, frame, box ...}}; at ставить сервер.
+     */
+    public static function provenance(array $old, array $new, array $inSrc, int $userId): array
+    {
+        $prev = is_array($old['_src'] ?? null) ? $old['_src'] : [];
+        $same = fn(string $k, $v) => array_key_exists($k, $old) && (string)$old[$k] === (string)$v;
+        $out = [];
+        foreach ($new as $k => $v) {
+            if ($k === '_src') continue;
+            $a = $inSrc[$k] ?? null;
+            // Новий автоматичний вимір приходить без at (дату ставить сервер); збережений опис, надісланий назад, не рахується.
+            if (is_array($a) && ($a['m'] ?? '') === 'auto' && !isset($a['at']) && isset($a['ver'], $a['mmpx']) && is_numeric($a['mmpx']) && $a['mmpx'] > 0
+                ) {
+                $out[$k] = ['m' => 'auto', 'ver' => mb_substr((string)$a['ver'], 0, 40), 'mmpx' => (float)$a['mmpx'],
+                            'ref' => is_array($a['ref'] ?? null) ? array_slice($a['ref'], 0, 8) : null, 'at' => now(), 'by' => $userId];
+            } elseif ($same($k, $v) && isset($prev[$k])) {
+                $out[$k] = $prev[$k];
+            } elseif (!$same($k, $v)) {
+                $out[$k] = ['m' => 'manual', 'at' => now(), 'by' => $userId];
+            } else {
+                // Значення, записані до версії 1.12.0, без опису: вважаємо їх вписаними вручну, дату не вигадуємо.
+                $out[$k] = ['m' => 'manual'];
+            }
+        }
+        return $out;
+    }
+
     /** Перевірити й нормалізувати значення полів аркуша з указаним місцем зберігання. */
     public static function clean(string $sheet, string $store, array $in): array
     {

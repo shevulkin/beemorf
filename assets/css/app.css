@@ -464,3 +464,18 @@ canvas.thumb-pts { max-width: 100%; height: auto; border-radius: 8px; background
 .q-coords-d summary { cursor: pointer; font-weight: 500; }
 @media (max-width: 600px) { .q-xyhead { display: block; } .q-xyhead .btn { margin: .3rem 0 .5rem; } }
 .restbl tr.q-msg.info td { background: color-mix(in srgb, var(--accent, #2563eb) 7%, transparent); }
+
+/* Ознаки тіла по бджолах: межі правдоподібних значень і позначка автоматичного виміру; на телефоні рядок бджоли стає карткою. */
+.body-tbl input.bad { border-color: var(--bad); background: var(--bad-soft); }
+.src-auto { display: inline-block; margin-left: .3rem; padding: 0 .35rem; border-radius: .6rem; font-size: .72rem; background: var(--p-soft); color: var(--p-ink); vertical-align: middle; }
+@media (max-width: 640px) {
+  .body-tbl thead { display: none; }
+  .body-tbl, .body-tbl tbody, .body-tbl tr, .body-tbl td { display: block; width: 100%; }
+  .body-tbl tr { border-bottom: 2px solid var(--line); padding: .4rem 0; }
+  .body-tbl td { display: flex; align-items: center; justify-content: space-between; gap: .6rem; border: 0; padding: .3rem .8rem; white-space: normal; }
+  .body-tbl td::before { content: attr(data-l); flex: 1; font-size: .85rem; color: var(--muted, #666); }
+  .body-tbl td:not([data-l])::before { content: none; }
+  .body-tbl td input, .body-tbl td select { flex: 0 0 8.5rem; max-width: 8.5rem; font-size: 16px; } /* 16px: iPhone не збільшує сторінку під час введення */
+  .body-tbl td[data-l="Бджола"] { background: var(--bg, #f6f6f6); font-size: 1rem; }
+}
+.manual-d { margin-top: 1rem; } .manual-d > summary { cursor: pointer; padding: .6rem 0; color: var(--muted); }
