@@ -16,7 +16,7 @@
   var MODEL = null, loading = null;
   // Версія модуля (MAJOR.MINOR.PATCH). MAJOR — змінилися точки чи визначення раси (старі й нові виміри не порівнювати без перерахунку);
   // MINOR — додано можливість без зміни попередніх результатів; PATCH — дрібне виправлення. Історія — CHANGELOG.md.
-  var VERSION = '2.2.0';
+  var VERSION = '2.2.1';
   function versions() { return { auto: VERSION, model: MODEL && MODEL.semver || null, nn: NN && NN.semver || null, ref: REF && REF.semver || null }; }
   var CANW = 900, FIXWEAK = !(global.BMAuto && global.BMAuto.noFixWeak);
 
@@ -1259,6 +1259,10 @@
   //        Синтетичні змішані сім'ї (половина крил із сім'ї іншої гілки): 96 %; синтетична проміжна форма: 66 %.
   //  ATYP = 26,5 — квадрат відстані Махаланобіса середньої форми до найближчої гілки; 99-й процентиль (чисті сім'ї: 1,2 %).
   var COL = { minFlag: 5, out: 0.034, tilt: 1.063, hybP: 0.8, hybAgree: 0.7, atyp: 26.5 };
+  // Поріг ATYP залежить від кількості крил: середнє з кількох крил менш шумне. 99-й процентиль d2 для випадкових n крил
+  // відкладеної сім'ї (258 сімей × 3 вибірки, 23.12.2026, thresholds/colony_atyp.py): 1 — 63,1; 2 — 42,3; 3 — 36,7; 4 — 31,7; 5 — 29,8; 7 — 28,4; 10 — 27,0.
+  var ATYPN = [[1, 63.1], [2, 42.3], [3, 36.7], [4, 31.7], [5, 29.8], [7, 28.4], [10, 27.0]];
+  function atypTh(n) { if (n <= 1) return ATYPN[0][1]; for (var i = 1; i < ATYPN.length; i++) if (n <= ATYPN[i][0]) { var a = ATYPN[i - 1], b = ATYPN[i]; return a[1] + (b[1] - a[1]) * (n - a[0]) / (b[0] - a[0]); } return ATYPN[ATYPN.length - 1][1]; }
   function normS(S) { var n = S.length, mx = 0, my = 0, ss = 0, i; for (i = 0; i < n; i++) { mx += S[i][0] / n; my += S[i][1] / n; }
     var a = S.map(function (p) { return [p[0] - mx, p[1] - my]; }); a.forEach(function (p) { ss += p[0] * p[0] + p[1] * p[1]; }); ss = Math.sqrt(ss);
     return a.map(function (p) { return [p[0] / ss, p[1] / ss]; }); }
@@ -1304,7 +1308,11 @@
     var hybrid = top.p < COL.hybP || (agree !== null && nf >= COL.minFlag && agree < COL.hybAgree);
     if (hybrid) { flags.push('possible_hybrid');
       notes.push('Можлива помісь: ' + (agree !== null && agree < COL.hybAgree ? 'крила сім\'ї належать до різних гілок (' + Object.keys(cnt).map(function (k) { return k + ' — ' + cnt[k]; }).join(', ') + ')' : 'середня форма крила між гілками (' + top.name + ' ' + Math.round(top.p * 100) + ' %)') + '.'); }
-    if (minD2 > COL.atyp) { flags.push('atypical'); notes.push('Форма крил сім\'ї не схожа на жодну расу з еталонної бази: можлива місцева форма або помісь.'); }
+    // однакові крила (те саме фото кілька разів) — не незалежні: для порогу рахуємо лише різні
+    var seen = {}, nDist = 0; used.forEach(function (w) { var k = w.L.map(function (p) { return p ? Math.round(p[0] * 10) + ',' + Math.round(p[1] * 10) : '-'; }).join(';'); if (!seen[k]) { seen[k] = 1; nDist++; } });
+    if (nDist < used.length) { flags.push('duplicates'); notes.push('Однакових крил: ' + (used.length - nDist) + ' (те саме фото кілька разів?). Для висновку потрібні різні крила сім\'ї.'); }
+    var atTh = atypTh(nDist);
+    if (minD2 > atTh) { flags.push('atypical'); notes.push('Форма крил сім\'ї не схожа на жодну расу з еталонної бази: можлива місцева форма або помісь.'); }
     var nOut = perWing.filter(function (p) { return p.outlier; }).length, nTilt = perWing.filter(function (p) { return p.tilted; }).length;
     if (nOut) { flags.push('outliers'); notes.push('Крил, що відрізняються від решти сім\'ї: ' + nOut + ' (не враховано). Перевірте точки або чи це крило з тієї самої сім\'ї.'); }
     if (nTilt) { flags.push('tilted'); notes.push('Схоже, ' + nTilt + ' фото знято навскоси (крило розтягнуте в одному напрямку) — не враховано. Кладіть крило рівно під об\'єктив.'); }
@@ -1318,7 +1326,7 @@
       ciS = { mean: m, sd: sd, se: sd !== null ? sd / Math.sqrt(cis.length) : null, n: cis.length, min: Math.min.apply(null, cis), max: Math.max.apply(null, cis) }; }
     return { n: W.length, used: used.length, usedIdx: used.map(function (w) { return w.i; }), lineage: lineageName, subspecies: subName,
       classification: cls, lineageAgree: agree, lineageCounts: cnt, d2: minD2, ci: ciS, flags: flags, notes: notes, wings: perWing,
-      thresholds: COL, version: VERSION };
+      thresholds: COL, atypThreshold: atTh, version: VERSION };
   }
   function analyze(imageData) {
     return detect(imageData).then(function (r) {

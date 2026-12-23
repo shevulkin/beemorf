@@ -1247,8 +1247,8 @@
   function colonyTxt(col) {
     var h = '', fl = col.flags || [], note = function (k) { var t = { possible_hybrid: /^Можлива помісь/, atypical: /^Форма крил/ }[k]; return (col.notes || []).filter(function (s) { return t.test(s); })[0] || ''; };
     if (fl.indexOf('possible_hybrid') >= 0) h += '<p class="q-fam-warn">⚠ ' + esc(note('possible_hybrid')) + ' Расу сімʼї за формою крил не називаємо.</p>';
-    // Поріг «незвичної форми» модуль калібрував на середніх по сімʼї з багатьох крил; для 2–4 крил він спрацьовує зайво часто.
-    if (fl.indexOf('atypical') >= 0 && col.used >= 5) h += '<p class="q-fam-warn">⚠ ' + esc(note('atypical')) + '</p>';
+    if (fl.indexOf('duplicates') >= 0) h += '<p class="q-fam-warn">⚠ ' + esc((col.notes || []).filter(function (s) { return /^Однакових крил/.test(s); })[0] || 'Є однакові крила.') + '</p>';
+    if (fl.indexOf('atypical') >= 0) h += '<p class="q-fam-warn">⚠ ' + esc(note('atypical')) + '</p>';
     var lin = col.lineage, ssp = col.subspecies;
     if (ssp) h += '<p class="small">Форма крил сімʼї: <b>' + sspName(ssp) + '</b> (' + esc(SSP_UK[ssp] || '') + '), гілка ' + esc(lin) + '.</p>';
     else if (lin) h += '<p class="small">Форма крил сімʼї: гілка <b>' + esc(lin) + '</b> (' + esc(LIN_UK[lin] || '') + ' бджоли). Расу всередині гілки за формою крил не визначаємо' +
@@ -1256,8 +1256,14 @@
     else if (fl.indexOf('possible_hybrid') < 0 && fl.indexOf('atypical') < 0) h += '<p class="small">Форма крил сімʼї: гілку визначити не вдалося, схожість недостатня.</p>';
     return h;
   }
+  /* Різні крила: те саме фото (ті самі точки) кілька разів рахуємо як одне, як і BMAuto.colony (flag 'duplicates'). */
+  function distinctN(list) {
+    var seen = {}, n = 0;
+    list.forEach(function (x) { var k = mL(x).map(function (p) { return p ? Math.round(p[0] * 10) + ',' + Math.round(p[1] * 10) : '-'; }).join(';'); if (!seen[k]) { seen[k] = 1; n++; } });
+    return n;
+  }
   function familyBox(done) {
-    var n = done.filter(function (x) { return x.r && x.r.ci_goetze != null; }).length;
+    var n = distinctN(done.filter(function (x) { return x.r && x.r.ci_goetze != null; }));
     var ex = Q.items.filter(function (x) { return x.excl; });
     if (n < 2 && !ex.length) return '';
     var cw = done.filter(function (x) { return x.r && x.r.ci_goetze != null && ciOk(x); }), cv = cw.map(function (x) { return x.r.ci_goetze; });
