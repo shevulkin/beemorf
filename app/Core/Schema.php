@@ -10,7 +10,7 @@ declare(strict_types=1);
  */
 class Schema
 {
-    public const VERSION = 16;
+    public const VERSION = 17;
 
     public static function createAll(): void
     {
@@ -259,6 +259,22 @@ class Schema
         DB::query("UPDATE orders SET code = CONCAT('BM-', YEAR(created_at), '-', LPAD(id, 4, '0')) WHERE code IS NULL");
         // v16: посилання на папку з фото дослідження в хмарі (фото на сервері не зберігаємо). Видно лише команді.
         self::addColumn('orders', 'photo_folder', "VARCHAR(500) NULL AFTER compare");
+        // v17: кілька сімей в одному замовленні (кожна сімʼя - своя проба) і повторне дослідження. Нова таблиця й новий стовпець;
+        // кожне наявне замовлення переноситься туди одним рядком, orders.sample_id / received / compare лишаються як були.
+        DB::query("CREATE TABLE IF NOT EXISTS order_families (
+            id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            order_id INT UNSIGNED NOT NULL,
+            sample_id INT UNSIGNED NOT NULL,
+            sort SMALLINT UNSIGNED NOT NULL DEFAULT 1,
+            received JSON NULL,
+            compare VARCHAR(30) NULL,
+            created_at DATETIME NOT NULL,
+            UNIQUE KEY uq_order_family (order_id, sample_id), KEY (sample_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        DB::query("INSERT IGNORE INTO order_families (order_id, sample_id, sort, received, compare, created_at)
+                   SELECT id, sample_id, 1, received, compare, created_at FROM orders
+                   WHERE NOT EXISTS (SELECT 1 FROM order_families f WHERE f.order_id = orders.id)");
+        self::addColumn('orders', 'prev_id', "INT UNSIGNED NULL AFTER code");
         // v12: роль «Науковець» (scientist). Лише додаємо значення в ENUM: наявні ролі й записи не змінюються.
         if (!str_contains((string)DB::val("SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'role'"), "'scientist'"))
             DB::query("ALTER TABLE users MODIFY role ENUM('amateur','pro','scientist','expert','admin') NOT NULL DEFAULT 'amateur'");

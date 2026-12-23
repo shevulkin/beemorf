@@ -72,6 +72,10 @@ class Api
         ['POST', '/orders/(\d+)/measure',       'orderMeasure'],
         ['POST', '/orders/(\d+)/compare',       'orderCompare'],
         ['POST', '/orders/(\d+)/folder',        'orderFolder'],
+        ['POST', '/orders/(\d+)/family',        'orderFamilyAdd'],
+        ['POST', '/orders/(\d+)/family/(\d+)/remove', 'orderFamilyRemove'],
+        ['POST', '/orders/(\d+)/repeat',        'orderRepeat'],
+        ['GET',  '/orders/find',                'orderByCode'],
         ['POST', '/test/enter',                 'testEnter'],
         ['POST', '/test/exit',                  'testExit'],
         ['POST', '/admin/test/clear',           'testClear'],
@@ -467,6 +471,10 @@ class Api
     private static function orderMeasure(int $id): void { Orders::measure($id); }
     private static function orderCompare(int $id): void { Orders::compare($id); }
     private static function orderFolder(int $id): void { Orders::folder($id); }
+    private static function orderFamilyAdd(int $id): void { Orders::familyAdd($id); }
+    private static function orderFamilyRemove(int $id, int $sid): void { Orders::familyRemove($id, $sid); }
+    private static function orderRepeat(int $id): void { Orders::repeat($id); }
+    private static function orderByCode(): void { Orders::byCode(substr((string)($_GET['code'] ?? ''), 0, 40)); }
 
     // Тестовий режим «Спробувати як…» (Test.php).
     private static function testEnter(): void { Test::enter(); }
@@ -484,6 +492,7 @@ class Api
         DB::tx(function () use ($in) {
             $o = "SELECT id FROM orders WHERE client_id IN ($in)";
             DB::query("DELETE FROM order_log WHERE order_id IN ($o)");
+            DB::query("DELETE FROM order_families WHERE order_id IN ($o)");
             DB::query("DELETE FROM order_versions WHERE order_id IN ($o)");
             DB::query("DELETE FROM orders WHERE client_id IN ($in)");
         });

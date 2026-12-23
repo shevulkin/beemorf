@@ -673,3 +673,13 @@ body.test-on .top { top: var(--tbh, 0px); }
   .ord-res td.t-l { font-weight: 600; }
   .ord-res td[data-l]::before { content: attr(data-l) ": "; color: var(--muted); font-size: .85rem; }
 }
+/* Кілька сімей, пошук за номером */
+.row-inline { display: flex; gap: .4rem; align-items: center; flex-wrap: wrap; }
+.row-inline input, .row-inline select { flex: 1 1 12rem; min-width: 0; }
+.ord-find { padding: .8rem 1rem; }
+.ord-fams { list-style: none; padding: 0; margin: .3rem 0 .6rem; display: grid; gap: .35rem; }
+.ord-famtabs { display: flex; flex-wrap: wrap; gap: .35rem; margin: .8rem 0 .2rem; }
+.ord-famtabs .chip { border: 1px solid var(--line); background: var(--card-2); border-radius: 999px; padding: .35rem .8rem; font: inherit; font-size: .9rem; cursor: pointer; min-height: 38px; color: var(--ink); }
+.ord-famtabs .chip.on { background: var(--accent); border-color: var(--accent); color: #1a1a1a; font-weight: 600; }
+.ord-rfam { display: grid; grid-template-columns: 5rem 1fr 6rem; gap: .4rem; align-items: center; margin-bottom: .35rem; }
+.ord-fam-h { margin: 1rem 0 .3rem; }
