@@ -3208,27 +3208,39 @@
      з 1600 px) і рахуємо у фоновому потоці. Довжину показуємо лише для status 'ok' з lengthMm, завжди з похибкою, до 0,1 мм.
      Рамки крил (kind 'wing') не показуємо: крила підтверджує auto.js на сторінці фото крил. */
   var OBJ_WHY = { touching: 'кілька хоботків торкаються, довжину не міряно', cut: 'обрізаний краєм фото', bent: 'зігнутий, довжину не міряно',
-    tip_hidden: 'кінчик закритий іншим хоботком', background: 'строкатий фон, довжину не міряно', range: 'довжина поза 3,5–8,5 мм, перевірте фото' };
-  function objectsDetect(file) {
+    tip_hidden: 'кінчик закритий іншим хоботком', background: 'строкатий фон, довжину не міряно', range: 'довжина поза звичними межами, перевірте фото', unclear_end: 'не видно, де кінець ложечки чи основа підборіддя' };
+  var OBJ_ERR = { scale_size_mismatch: 'фото шкали й препарату різного розміру: знімайте при тому самому збільшенні й розмірі кадру', tick_required: 'вкажіть ціну поділки шкали',
+    no_ticks: 'на фото шкали не знайдено поділок', tilted: 'шкала на фото нахилена або неоднакова, сфотографуйте її рівно' };
+  function objLen(p) { var d = p.digits === 2 ? 2 : 1; return fmt(p.lengthMm, d) + ' мм</b> ± ' + fmt(Math.max(d === 2 ? 0.01 : 0.1, p.errMm), d) + ' мм'; }
+  function imgData(file, maxSide) {   // ImageData фото; maxSide = 0 - без зменшення (препарат і шкала мають бути одного розміру)
     var url = URL.createObjectURL(file);
     return loadImage(url).then(function (im) {
-      var W0 = im.naturalWidth, H0 = im.naturalHeight, k = Math.min(1, 3200 / Math.max(W0, H0));
+      URL.revokeObjectURL(url);
+      var W0 = im.naturalWidth, H0 = im.naturalHeight, k = maxSide ? Math.min(1, maxSide / Math.max(W0, H0)) : 1;
       var cv = document.createElement('canvas'); cv.width = Math.round(W0 * k); cv.height = Math.round(H0 * k);
       var cx = cv.getContext('2d'); cx.drawImage(im, 0, 0, cv.width, cv.height);
-      var img = cx.getImageData(0, 0, cv.width, cv.height);
-      var b = document.body, wurl = b.getAttribute('data-objworker'), murl = new URL(b.getAttribute('data-objects'), location.href).href;
+      return { canvas: cv, k: k, id: cx.getImageData(0, 0, cv.width, cv.height) };
+    });
+  }
+  /* opts: {} - цілий ротовий апарат (видима частина); {prep: 'labium', scaleFile, tickMm} - препарат нижньої губи. */
+  function objectsDetect(file, opts) {
+    opts = opts || {};
+    var lab = opts.prep === 'labium';
+    return Promise.all([imgData(file, lab ? 0 : 3200), lab && opts.scaleFile ? imgData(opts.scaleFile, 0) : null]).then(function (a) {
+      var M = a[0], b = document.body, wurl = b.getAttribute('data-objworker'), murl = new URL(b.getAttribute('data-objects'), location.href).href;
       return new Promise(function (res, rej) {
         var w; try { w = new Worker(wurl); } catch (e) { w = null; }
         if (!w) { rej(new Error('Цей браузер не підтримує фонову обробку фото.')); return; }
-        w.onmessage = function (e) { w.terminate(); if (e.data.error) rej(new Error(e.data.error)); else res(e.data.result); };
-        w.onerror = function (e) { w.terminate(); rej(new Error('Модуль хоботків не завантажився.')); };
-        w.postMessage({ id: 1, url: murl, image: img });
-      }).then(function (r) {
+        w.onmessage = function (e) { w.terminate(); if (e.data.error) rej(new Error(e.data.error)); else res(e.data); };
+        w.onerror = function () { w.terminate(); rej(new Error('Модуль хоботків не завантажився.')); };
+        w.postMessage({ id: 1, url: murl, image: M.id, prep: lab ? 'labium' : '', scaleImage: a[1] ? a[1].id : null, tickMm: opts.tickMm });
+      }).then(function (d) {
+        var r = d.result || {};
         // Порядок як при читанні: рядками згори вниз, у рядку зліва направо. Номер на фото = номер у списку.
         var P = (r.objects || []).filter(function (o) { return o.kind === 'proboscis'; });
-        var hs = P.map(function (o) { return o.box[3] - o.box[1]; }).sort(function (a, b) { return a - b; }), band = Math.max(20, (hs[hs.length >> 1] || 40) * 0.6);
-        P.sort(function (a, b) { var ra = Math.round((a.box[1] + a.box[3]) / 2 / band), rb = Math.round((b.box[1] + b.box[3]) / 2 / band); return ra - rb || a.box[0] - b.box[0]; });
-        URL.revokeObjectURL(url); return { r: r, P: P, canvas: cv, k: k };
+        var hs = P.map(function (o) { return o.box[3] - o.box[1]; }).sort(function (x, y) { return x - y; }), band = Math.max(20, (hs[hs.length >> 1] || 40) * 0.6);
+        P.sort(function (x, y) { var ra = Math.round((x.box[1] + x.box[3]) / 2 / band), rb = Math.round((y.box[1] + y.box[3]) / 2 / band); return ra - rb || x.box[0] - y.box[0]; });
+        return { r: r, P: P, canvas: M.canvas, k: M.k, lab: lab, scale: d.scale, tickMm: opts.tickMm };
       });
     });
   }
@@ -3325,32 +3337,50 @@
       qsa('[data-mv]', host).forEach(function (b) { b.addEventListener('click', function () { st.view = b.getAttribute('data-mv'); draw(); }); });
       qsa('[data-mstep]', host).forEach(function (b) { b.addEventListener('click', function () { st.bee = Math.max(1, st.bee + +b.getAttribute('data-mstep')); if (st.bee > st.n) st.n = st.bee; draw(); var f = qs('[data-mb]', host); if (f && window.innerWidth >= 700) f.focus(); }); });
       var mm = qs('#m-more', host); if (mm) mm.addEventListener('click', function () { st.n++; st.bee = st.n; draw(); });
+      qsa('[data-om]', host).forEach(function (b) { b.addEventListener('click', function () { st.om = b.getAttribute('data-om'); st.obj = null; draw(); }); });
+      var ot = qs('#m-objtick', host); if (ot) ot.addEventListener('change', function () { st.otick = ot.value.trim(); });
+      var os = qs('#m-objs', host); if (os) os.addEventListener('change', function () { if (this.files && this.files[0]) { st.oscale = this.files[0]; if (ot) st.otick = ot.value.trim(); draw(); } });
       var of = qs('#m-objf', host); if (of) of.addEventListener('change', function () {
         var f = this.files && this.files[0]; this.value = ''; if (!f) return;
+        var lab = st.om === 'labium', tick = parseFloat(String(st.otick || (ot && ot.value) || '0,1').replace(',', '.'));
+        if (lab && !st.oscale && !window.confirm('Фото шкали не вибрано. Шукати масштаб за лінійкою на фото препарату?')) return;
         st.obj = { busy: true }; draw();
-        objectsDetect(f).then(function (o) { o.img = objectsPreview(o); st.obj = o; }, function (e) { st.obj = { error: e.message }; }).then(draw);
+        objectsDetect(f, lab ? { prep: 'labium', scaleFile: st.oscale, tickMm: st.oscale ? tick : 1 } : {})
+          .then(function (o) { if (!o.r.error) o.img = objectsPreview(o); st.obj = o; }, function (e) { st.obj = { error: e.message }; }).then(draw);
       });
       var oi = qs('#m-objin', host); if (oi) oi.addEventListener('click', objInsert);
       qsa('[data-mb]', host).forEach(function (el) { el.addEventListener('change', function () { save(el); }); });
     };
-    var objOk = function () { return st.obj && st.obj.P ? st.obj.P.filter(function (p) { return p.status === 'ok' && p.lengthMm != null; }) : []; };
+    // У ознаку «довжина хоботка» (з неї рахується висновок) вносимо лише виміри, які можна порівнювати з нормами (comparable).
+    var objOk = function () { return st.obj && st.obj.P ? st.obj.P.filter(function (p) { return p.status === 'ok' && p.lengthMm != null && p.comparable === true; }) : []; };
+    st.om = st.om || 'labium';
     var objBox = function () {
-      var o = st.obj, h = '<div class="meas-obj"><h4>Хоботки з фото <span class="badge warn">пробна версія</span></h4>' +
-        '<p class="small">Розкладіть хоботки на світлому фоні так, щоб вони не торкалися, і покладіть поруч лінійку з міліметровими рисками. Сайт знайде хоботки й виміряє довжину за лінійкою. Фото на сервер не надсилається.</p>' +
-        '<label class="btn sm"><input type="file" id="m-objf" accept="image/*" hidden>Вибрати фото</label>';
-      if (o && o.busy) h += '<p class="small">Шукаю хоботки й лінійку…</p>';
+      var o = st.obj, lab = st.om === 'labium';
+      var h = '<div class="meas-obj"><h4>Хоботки з фото <span class="badge warn">пробна версія</span></h4>' +
+        '<div class="seg"><button type="button" data-om="labium" class="' + (lab ? 'on' : '') + '">Препарат під мікроскопом</button><button type="button" data-om="whole" class="' + (lab ? '' : 'on') + '">Цілий хоботок, огляд</button></div>' +
+        (lab ? '<p class="small">Довжина хоботка: від верхівки основи підборіддя до кінця ложечки (методичні рекомендації 2009; наказ 234/2015, п. 2.10). Нижню губу відпрепаруйте й розправте. ' +
+            'Сфотографуйте шкалу (обʼєкт-мікрометр) і препарат при тому самому збільшенні й розмірі кадру. Соті мм сайт показує, лише коли похибка не більша за 0,05 мм.</p>' +
+            '<div class="row-inline"><div class="field"><label for="m-objtick">Ціна поділки шкали, мм</label><input id="m-objtick" inputmode="decimal" value="' + esc(String(st.otick || '0,1')) + '"></div></div>' +
+            '<div class="btns"><label class="btn sm"><input type="file" id="m-objs" accept="image/*" hidden>' + (st.oscale ? 'Шкала: ' + esc(st.oscale.name) : '1. Фото шкали') + '</label>' +
+            '<label class="btn sm"><input type="file" id="m-objf" accept="image/*" hidden>2. Фото препарату</label></div>'
+          : '<p class="small">Огляд: хоботки на світлому фоні, поруч лінійка з міліметровими рисками. Так видно лише видиму частину хоботка, тому значення <b>не для норм</b> і в бджіл не вносяться.</p>' +
+            '<label class="btn sm"><input type="file" id="m-objf" accept="image/*" hidden>Вибрати фото</label>') +
+        '<p class="small muted">Фото на сервер не надсилаються, обробка йде на цьому пристрої.</p>';
+      if (o && o.busy) h += '<p class="small">Шукаю хоботки…</p>';
       else if (o && o.error) h += '<p class="small bad-t">Не вдалося обробити фото: ' + esc(o.error) + '</p>';
+      else if (o && o.r && o.r.error) h += '<p class="small bad-t">' + esc(OBJ_ERR[o.r.error] || o.r.error) + '.</p>';
       else if (o && o.r) {
-        var r = o.r, ok = objOk();
+        var r = o.r, ok = objOk(), ppm = o.scale ? o.scale.pxPerMm : r.ruler ? r.ruler.pxPerMm / o.k : 0;
         h += '<p><img class="meas-obj-img" src="' + o.img + '" alt="Знайдені хоботки з номерами"></p>' +
-          '<p class="small">' + (r.ruler ? 'Лінійку знайдено: ' + fmt(r.ruler.pxPerMm / o.k, 1) + ' пікселів фото на мм' + (r.ruler.confirmed ? '' : ' (риски через 10 мм не видно, масштаб менш певний)') + '.'
-            : '<b>Лінійку не знайдено</b>, тому довжину в міліметрах не рахуємо. Сфотографуйте ще раз з лінійкою поруч.') + '</p>';
+          '<p class="small">' + (o.scale ? 'Масштаб за шкалою: ' + fmt(ppm, 1) + ' пікселів на мм.' : r.ruler ? 'Масштаб за лінійкою: ' + fmt(ppm, 1) + ' пікселів фото на мм.'
+            : '<b>Шкали чи лінійки не знайдено</b>, тому довжину в міліметрах не рахуємо.') + '</p>';
         if (!o.P.length) h += '<p class="small">Хоботків на фото не знайдено. Потрібне кольорове фото, хоботки окремо один від одного.</p>';
         else h += '<ol class="small meas-obj-l">' + o.P.map(function (p) {
-          return '<li>' + (p.status === 'ok' && p.lengthMm != null ? '<b>' + fmt(p.lengthMm, 1) + ' мм</b> ± ' + fmt(Math.max(0.1, p.errMm), 1) + ' мм'
-            : p.status === 'ok' ? 'знайдено, але без лінійки довжину не виміряно' : esc(OBJ_WHY[p.status] || 'довжину не міряно')) + (p.count > 1 ? ' (щонайменше ' + p.count + ')' : '') + '</li>'; }).join('') + '</ol>';
-        h += '<p class="small muted">Пробна версія: похибка поки близько ±0,3 мм. Перевірте значення, перш ніж вносити. Порівнювати з нормою раси за таким виміром ще зарано.</p>';
-        if (ok.length) h += '<button type="button" class="btn sm primary" id="m-objin">Внести ' + ok.length + ' ' + plural(ok.length, 'значення', 'значення', 'значень') + ' в бджіл ' + st.bee + '–' + (st.bee + ok.length - 1) + '</button>';
+          return '<li>' + (p.status === 'ok' && p.lengthMm != null ? '<b>' + objLen(p) + (p.comparable ? '' : ' <span class="muted">(видима частина, не для норм)</span>')
+            : p.status === 'ok' ? 'знайдено, але без шкали довжину не виміряно' : esc(OBJ_WHY[p.status] || 'довжину не міряно')) + (p.count > 1 ? ' (щонайменше ' + p.count + ')' : '') + '</li>'; }).join('') + '</ol>';
+        h += '<p class="small muted">Пробна версія: справжніх знімків під мікроскопом ще не перевіряли. Звірте значення, перш ніж вносити.</p>';
+        if (ok.length) h += '<button type="button" class="btn sm primary" id="m-objin">Внести ' + ok.length + ' ' + plural(ok.length, 'значення', 'значення', 'значень') + (ok.length === 1 ? ' в бджолу ' + st.bee : ' в бджіл ' + st.bee + '–' + (st.bee + ok.length - 1)) + '</button>';
+        else if (o.P.some(function (p) { return p.status === 'ok' && p.lengthMm != null; })) h += '<p class="small">У бджіл ці значення не вносяться: їх не можна порівнювати з нормами рас.</p>';
       }
       return h + '</div>';
     };
@@ -3358,15 +3388,15 @@
       var ok = objOk(), o = st.obj; if (!ok.length) return;
       var busy = ok.map(function (_, i) { return st.bee + i; }).filter(function (n) { var v = (B[n] || {}).proboscis; return v != null && v !== ''; });
       if (busy.length && !window.confirm('У бджіл ' + busy.join(', ') + ' довжину хоботка вже внесено. Замінити її значеннями з фото?')) return;
-      var scale = o.k, ppm = o.r.ruler ? o.r.ruler.pxPerMm / o.k : 0;   // у пікселях оригіналу фото
+      var ppm = o.scale ? o.scale.pxPerMm : o.r.ruler ? o.r.ruler.pxPerMm / o.k : 0;   // у пікселях оригіналу фото
       var state = qs('#m-state', host), left = ok.length, start = st.bee;
       ok.forEach(function (p, i) {
-        var bee = start + i, v = Math.round(p.lengthMm * 10) / 10;
+        var bee = start + i, d = p.digits === 2 ? 100 : 10, v = Math.round(p.lengthMm * d) / d;
         if (bee > st.n) st.n = bee;
         BMApi.post('/orders/' + orderId + '/measure', { sample_id: sid, bee: bee, values: { proboscis: v },
-          src: { proboscis: { m: 'auto', ver: 'objects.js ' + (o.r.version || ''), mmpx: ppm ? +(1 / ppm).toFixed(5) : 0, ref: [p.errMm].concat(p.box.map(function (q) { return Math.round(q / scale); })) } } })
+          src: { proboscis: { m: 'auto', ver: 'objects.js ' + (o.r.version || '') + ' ' + (o.r.prep || ''), mmpx: ppm ? +(1 / ppm).toFixed(6) : 0, ref: [p.errMm].concat(p.box.map(function (q) { return Math.round(q / o.k); })) } } })
           .then(function (r) { B[bee] = r.data; }, function (e) { toast('Бджола ' + bee + ': ' + e.message, true); })
-          .then(function () { if (--left === 0) { st.bee = start + ok.length - 1; draw(); var s2 = qs('#m-state', host); if (s2) s2.textContent = 'Внесено з фото: бджоли ' + start + '–' + (start + ok.length - 1) + '.'; } });
+          .then(function () { if (--left === 0) { st.bee = start + ok.length - 1; draw(); var s2 = qs('#m-state', host); if (s2) s2.textContent = 'Внесено з фото: ' + (ok.length === 1 ? 'бджола ' + start : 'бджоли ' + start + '–' + (start + ok.length - 1)) + '.'; } });
       });
       if (state) state.textContent = 'Зберігаю…';
     };
