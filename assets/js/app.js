@@ -699,7 +699,7 @@
      (пошук крила, точки, перевірка) приходять від модуля BMAuto через onProgress, якщо він їх повідомляє;
      інакше шкала рухається за оцінкою часу (≈1,3 с на мегапіксель) і перескакує, коли етап справді завершено. */
   var STAGES = { load: ['Завантаження фото', 0, 8], prep: ['Підготовка зображення', 8, 14], search: ['Пошук крила', 14, 40],
-    landmarks: ['Розстановка точок', 40, 58], retry: ['Повторний пошук крила', 58, 74],
+    landmarks: ['Розстановка точок', 40, 58], retry: ['Шукаю крило під іншим кутом', 58, 74],
     check: ['Перевірка крила', 74, 78], many: ['Розпізнавання кількох крил', 0, 100], nn: ['Пошук нейромережею', 78, 92], classify: ['Класифікація', 92, 100] };
   function setStage(it, st, f) {
     var g = STAGES[st] || STAGES.search;
@@ -787,7 +787,10 @@
     }).then(function (res) {
       done();
       var ws = (res && res.wings) || [];
-      if (ws.length < 2) { it.st = keep.st; it.pct = 100; it.multi = false; render(); run(); return toast('Знайдено лише одне крило. Якщо крил більше, розкладіть їх так, щоб вони не торкались.'); }
+      var mi = (res && res.info) || {};
+      if (!ws.length && mi.wingLikeNotMeasured && mi.reasonText) { it.st = keep.st; it.pct = 100; it.multi = false; render(); run(); return toast(mi.reasonText, true); }
+      if (!ws.length && keep.st === 'need') { it.st = keep.st; it.pct = 100; render(); run(); return toast('Окремих крил на фото розпізнати не вдалося.', true); }
+      if (ws.length < 2 && keep.st !== 'need') { it.st = keep.st; it.pct = 100; it.multi = false; render(); run(); return toast('Знайдено лише одне крило. Якщо крил більше, розкладіть їх так, щоб вони не торкались.'); }
       var at = Q.items.indexOf(it), rows = ws.map(function (w, k) {
         var info = w.info || {}, n = {
           id: ++Q.seq, file: it.file + ' · крило ' + (k + 1), rel: it.rel, src: it.src, hash: it.hash, w: it.w, h: it.h, manyOf: it.id,
@@ -1266,7 +1269,10 @@
         (it.manyRun ? ' <button type="button" class="btn xs" id="q-many-stop">Скасувати</button>' : '') + '</td></tr>';
       if (it.bad || it.st === 'need') { var fw = it.bad ? { t: 'Не вдалося відкрити фото: файл пошкоджений або це не JPG/PNG.', a: '' } : failWhy(it);
         return '<tr class="q-fail"><td><canvas class="q-mini" data-t="' + it.id + '"></canvas></td><th>' + esc(it.file) + '</th><td colspan="' + nc + '"><span class="bad-t">✗ не розпізнано</span></td></tr>' +
-        msgRow('bad', '<span class="bad-t">✗ ' + esc(fw.t) + '</span>' + (fw.a ? ' ' + esc(fw.a) : '') + ' <span class="muted">Не входить у результат.</span> <button type="button" class="btn sm q-del" data-del="' + it.id + '">✕ Видалити</button>', nc + 2); }
+        msgRow('bad', '<span class="bad-t">✗ ' + esc(fw.t) + '</span>' + (fw.a ? ' ' + esc(fw.a) : '') + ' <span class="muted">Не входить у результат.</span> <button type="button" class="btn sm q-del" data-del="' + it.id + '">✕ Видалити</button>', nc + 2) +
+        // auto.js 4.1: на фото кілька схожих на крило ділянок (скельце з крилами) - пропонуємо шукати всі крила окремо.
+        (!it.bad && !it.manyOf && !single() && window.BMAuto && window.BMAuto.detectMany && ((it.info || {}).wingLike || 0) >= 2 ? msgRow('info', '<b>На фото, схоже, кілька крил.</b> <button type="button" class="btn sm primary" data-many="' + it.id + '">Шукати кожне крило окремо</button> ' +
+          '<span class="small muted">Може тривати до 1–2 хвилин, сторінкою можна користуватись.</span>', nc + 2) : ''); }
       if (r && rough(it)) return '<tr class="q-fail"><td><canvas class="q-mini" data-t="' + it.id + '"></canvas></td><th>' + esc(it.file) + '</th><td colspan="' + nc + '"><span class="bad-t">⚠ дуже розмите</span></td></tr>' +
         msgRow('bad', '<span class="bad-t">⚠ Фото дуже розмите: крило знайдено, точки поставлено приблизно (видно на мініатюрі). Расу й кубітальний індекс за ним не рахуємо, бо за такими точками вони часто хибні.</span> <span class="muted">Виправте точки або зніміть різкіше, тоді крило ввійде в результат.</span>' +
         ' <span class="btns"><button type="button" class="btn sm" data-q="' + it.id + '">Виправити точки</button><button type="button" class="btn sm q-del" data-del="' + it.id + '">✕ Видалити</button></span>', nc + 2);
@@ -1303,10 +1309,13 @@
     overlap: ['Крила накладаються одне на одне або крило складене.', 'Розкладіть крило окремо й рівно, без складок.'],
     glare: ['На крилі тінь або відблиск.', 'Зніміть при рівному розсіяному світлі, без спалаху.'],
     not_bee: ['Сайт не впізнав на фото переднє крило медоносної бджоли.', 'Якщо це справді переднє крило робочої бджоли, найчастіше заважає стиснуте фото (через месенджер), мала роздільність, тінь чи складка. Додайте оригінал фото файлом або зніміть ближче.'],
+    unclear_wing: ['Схоже на крило, але точки розпізнати не вдалося.', 'Жилки нечіткі, з відблисками, або крило зігнуте. Покладіть крило рівно, світло знизу на просвіт, і перезніміть.'],
     no_wing: ['Сайт не знайшов на фото крила.', 'Перевірте, що крило різке й займає хоча б третину кадру. Фото з месенджера стиснуте: краще додати оригінал файлом.']
   };
   function failWhy(it) {
     var inf = it.info || {}, r = it.reason || '';
+    // auto.js 4.1: крило є, але виміряти не вдалося. Текст модуля точніший (у ньому розмір крила в пікселях), порада - наша.
+    if (inf.code === 'not_measurable') { var fc = FAIL_CODE[inf.reasonCode] || FAIL_CODE.unclear_wing; return { k: inf.reasonCode || 'unclear_wing', known: true, t: inf.reasonText || inf.reason || fc[0], a: (inf.reasonText || inf.reason) ? '' : fc[1] }; }
     // auto.js 2.0: info.code (not_found, not_apis, no_veins, blurry); старіше поле reasonCode теж приймаємо.
     // auto.js 2.1: одна виміряна причина info.reasonCode (unknown = причину не виміряно).
     if (inf.reasonCode && inf.reasonCode !== 'unknown') {
