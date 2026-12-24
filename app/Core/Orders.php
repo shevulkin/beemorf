@@ -507,7 +507,9 @@ class Orders
         $new = $old; unset($new['_src']);
         foreach ($clean as $k => $v) { if ($v === null) unset($new[$k]); else $new[$k] = $v; }
         Forms::checkPlaus($new, "Бджола $bee");
-        $src = Forms::provenance($old, $new, [], (int)$u['id']);
+        // Вимір з фото (objects.js): опис джерела приходить лише для щойно надісланих ознак.
+        $inSrc = is_array($in['src'] ?? null) ? array_intersect_key($in['src'], $clean) : [];
+        $src = Forms::provenance($old, $new, $inSrc, (int)$u['id']);
         if ($src) $new['_src'] = $src;
         if (!array_diff(array_keys($new), ['_src'])) DB::query('DELETE FROM bee_traits WHERE sample_id = ? AND bee_no = ?', [$sid, $bee]);
         else DB::query('INSERT INTO bee_traits (sample_id, bee_no, data, updated_at) VALUES (?, ?, ?, ?)

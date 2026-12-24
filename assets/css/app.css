@@ -702,3 +702,8 @@ body.test-on .top { top: var(--tbh, 0px); }
   body.doc-print .doc-printing { position: absolute; left: 0; top: 0; width: 100%; box-shadow: none; border: 0; }
   .doc-table th, .doc-table td { font-size: 9pt; }
 }
+/* Хоботки з фото (objects.js, пробна версія) */
+.meas-obj { margin-top: 1rem; padding-top: .75rem; border-top: 1px solid var(--line, #e6e0d6); }
+.meas-obj h4 { margin: 0 0 .4rem; }
+.meas-obj-img { max-width: 100%; height: auto; border-radius: 8px; display: block; }
+.meas-obj-l { padding-left: 1.4rem; }
