@@ -3355,7 +3355,7 @@
   function famVerdict(t) {
     if (!t || !t.rows) return '';
     var m = t.rows.filter(function (r) { return r.must && r.norm; }), ok = m.filter(function (r) { return r.ok === true; }).length, have = m.filter(function (r) { return r.value != null; }).length;
-    var miss = m.filter(function (r) { return r.value == null; }).map(function (r) { return r.label.toLowerCase(); });
+    var miss = m.filter(function (r) { return r.value == null; }).map(function (r) { return lcFirst(r.label); });
     return 'у межах норм раси «' + (t.race_name || '') + '»: ' + ok + ' з ' + have + ' виміряних ознак' + (miss.length ? '; не виміряно: ' + miss.join(', ') : '') + (t.n_bees < t.min_bees ? '; бджіл ' + t.n_bees + ' (менше ' + t.min_bees + ')' : '');
   }
   /* Дані для заповнення: o - дослідження, fams - рядки сімей, f/p - одна сімʼя та її паспорт, bees - журнал. */
@@ -3455,6 +3455,16 @@
     }).catch(fail);
   }
   /* Сімʼї дослідження: кожна - своя проба. Команда може додати сімʼю клієнта чи прибрати порожню. */
+  /* Чого бракує за методикою: менше 30 бджіл, не виміряні обовʼязкові ознаки. Не блокує, лише попереджає. */
+  function lcFirst(x) { x = String(x || ''); return x.charAt(0).toLowerCase() + x.slice(1); }
+  function ordGaps(fams) {
+    var out = [], many = fams.length > 1;
+    fams.forEach(function (f) { var t = f.table; if (!t) return;
+      var pre = many ? 'сімʼя № ' + (f.colony || '') + ': ' : '';
+      if (t.n_bees < t.min_bees) out.push(pre + 'бджіл ' + t.n_bees + ' з ' + t.min_bees);
+      if ((t.must_missing || []).length) out.push(pre + 'не виміряно ' + t.must_missing.map(lcFirst).join(', ')); });
+    return out;
+  }
   function ordFamilies(d) {
     var fams = d.families || [], c = d.can;
     if (fams.length < 2 && !c.families) return '';
@@ -3531,7 +3541,8 @@
         '<div class="btns"><button class="btn" id="ord-save">Зберегти чернетку</button><button class="btn primary" id="ord-submit">Надіслати на підтвердження</button></div></div>';
       if (o.status === 'review' && staff && o.text != null) h += '<div class="card"><h3>Висновок на підтвердженні, версія ' + o.ver + '</h3><div class="ord-text">' + esc(o.text).replace(/\n/g, '<br>') + '</div></div>';
       if (d.own_work) h += '<div class="callout">Це ваша власна робота: її підтверджує інший керівник або адміністратор.</div>';
-      if (c.review) h += '<div class="card"><h3>Рішення керівника</h3><div class="field"><label for="ord-rnote">Пояснення, якщо повертаєте</label><textarea id="ord-rnote" maxlength="1000"></textarea></div>' +
+      var gaps = ordGaps(fams);
+      if (c.review) h += '<div class="card"><h3>Рішення керівника</h3>' + (gaps.length ? '<div class="callout">Зверніть увагу: ' + esc(gaps.join('; ')) + '.</div>' : '')+ '<div class="field"><label for="ord-rnote">Пояснення, якщо повертаєте</label><textarea id="ord-rnote" maxlength="1000"></textarea></div>' +
         '<div class="btns"><button class="btn primary" id="ord-ok">Підтвердити</button><button class="btn danger" id="ord-back">Повернути на виправлення</button></div>' +
         '<p class="small muted">Після підтвердження текст цієї версії вже не змінюється. Виправити можна лише новою версією.</p></div>';
       if (c.issue) h += '<div class="card"><h3>Видати клієнту</h3><p class="small">Висновок зʼявиться в кабінеті клієнта.</p><button class="btn primary" id="ord-issue">Видати</button></div>';
@@ -3569,19 +3580,28 @@
         if (ta.value.trim() && !confirm('Замінити поточний текст заготовкою?')) return;
         ta.value = fams.length > 1 ? fams.map(function (f) { return f.table ? 'Сімʼя № ' + (f.colony || '') + '. ' + ordTemplate(f.table, o) : ''; }).join('\n\n') : ordTemplate(fam.table, o); ta.focus(); ta.scrollIntoView({ block: 'center' });
       });
-      var go = function (path, body, msg) { return BMApi.post('/orders/' + id + path, body || {}).then(function () { toast(msg); orderPage(id); }).catch(fail); };
+      var go = function (path, body, msg) { return BMApi.post('/orders/' + id + path, body || {}).then(function () { toast(msg); orderPage(id); return true; }).catch(function (e) { fail(e); return false; }); };
       var b;
       if ((b = qs('#ord-folder-save'))) b.addEventListener('click', function () { go('/folder', { url: qs('#ord-folder').value.trim() }, 'Посилання збережено'); });
       if ((b = qs('#ord-plan'))) b.addEventListener('click', function () { go('/plan', { date: qs('#ord-vdate').value, who: qs('#ord-vwho').value, note: qs('#ord-vnote').value }, 'Виїзд заплановано'); });
       if ((b = qs('#ord-recv'))) b.addEventListener('click', function () { var fit = qs('[name=ord-fit]:checked').value;
         if (fit === 'no' && !confirm('Позначити зразок непридатним? Клієнт побачить пояснення.')) return;
+        var nn = fams.length > 1 ? fams.map(function (f) { return +qs('[data-rn="' + f.sample_id + '"]').value || 0; }) : [+qs('#ord-rn').value || 0];
+        if (fit === 'yes' && nn.some(function (n) { return n < 30; }) && !confirm('Менше 30 бджіл із сімʼї: за методикою 09 (6.2.1) це замало, результат буде орієнтовним. Все одно прийняти?')) return;
         var body = { date: qs('#ord-rdate').value, by: qs('#ord-rby').value, fit: fit, note: qs('#ord-rnote').value };
         if (fams.length > 1) body.families = fams.map(function (f) { return { sample_id: f.sample_id, hive: qs('[data-rhive="' + f.sample_id + '"]').value, n_bees: qs('[data-rn="' + f.sample_id + '"]').value }; });
         else { body.hive = qs('#ord-rhive').value; body.n_bees = qs('#ord-rn').value; }
         go('/receive', body, fit === 'yes' ? 'Зразок прийнято' : 'Позначено непридатним'); });
       if ((b = qs('#ord-assign'))) b.addEventListener('click', function () { var v = qs('#ord-sci').value; if (!v) { toast('Оберіть виконавця', true); return; } go('/assign', { scientist_id: +v }, 'Призначено'); });
-      if ((b = qs('#ord-save'))) b.addEventListener('click', function () { go('/draft', { text: qs('#ord-text').value }, 'Чернетку збережено'); });
-      if ((b = qs('#ord-submit'))) b.addEventListener('click', function () { if (confirm('Надіслати висновок на підтвердження? Поки керівник дивиться, змінити текст не вийде.')) go('/submit', { text: qs('#ord-text').value }, 'Надіслано на підтвердження'); });
+      if ((b = qs('#ord-save'))) b.addEventListener('click', function () { go('/draft', { text: qs('#ord-text').value }, 'Чернетку збережено').then(dropDraft); });
+      // Текст висновку зберігається на пристрої під час введення: якщо звʼязок зник чи сторінка закрилася, він не пропаде.
+      var dKey = 'bm-ordtext-' + id + '-' + o.ver, dropDraft = function (ok) { if (ok === false) return; try { localStorage.removeItem(dKey); } catch (e) {} }, ta0 = qs('#ord-text');
+      if (ta0) {
+        var kept = null; try { kept = localStorage.getItem(dKey); } catch (e) {}
+        if (kept && kept !== (o.text || '')) { ta0.value = kept; ta0.insertAdjacentHTML('beforebegin', '<p class="callout small">Відновлено текст, який ви ще не зберегли на сайті. Натисніть «Зберегти чернетку».</p>'); }
+        ta0.addEventListener('input', function () { try { localStorage.setItem(dKey, ta0.value); } catch (e) {} });
+      }
+      if ((b = qs('#ord-submit'))) b.addEventListener('click', function () { if (confirm((gaps.length ? 'Ще не все за методикою: ' + gaps.join('; ') + '.\n\n' : '') + 'Надіслати висновок на підтвердження? Поки керівник дивиться, змінити текст не вийде.')) go('/submit', { text: qs('#ord-text').value }, 'Надіслано на підтвердження').then(dropDraft); });
       if ((b = qs('#ord-ok'))) b.addEventListener('click', function () { if (confirm('Підтвердити висновок? Після цього текст цієї версії не змінюється.')) go('/review', { decision: 'approve' }, 'Підтверджено'); });
       if ((b = qs('#ord-back'))) b.addEventListener('click', function () { go('/review', { decision: 'return', note: qs('#ord-rnote').value }, 'Повернуто на виправлення'); });
       if ((b = qs('#ord-issue'))) b.addEventListener('click', function () { go('/issue', {}, 'Видано клієнту'); });
@@ -3627,6 +3647,7 @@
   function logout() {
     if (S.editor && S.editorDirty && !window.confirm('Є незбережені зміни точок. Все одно вийти?')) { history.back(); return; }
     window.onbeforeunload = null;
+    try { Object.keys(localStorage).forEach(function (k) { if (k.indexOf('bm-ordtext-') === 0) localStorage.removeItem(k); }); } catch (e) {}   // незбережені тексти висновків не лишаються на чужому пристрої
     BMApi.post('/auth/logout').then(function () { S.me = null; S.norms = null; S.access = !S.closed; go(''); toast('Ви вийшли'); })
       .catch(function (e) { if (e && e.status === 401) { S.me = null; go(''); } else fail(e); });
   }
