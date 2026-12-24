@@ -2632,11 +2632,11 @@
     function upload(files) {
       files = Array.prototype.slice.call(files || []);
       if (!files.length) return;
-      var st = qs('#upst'), i = 0, okN = 0, dupN = 0, roughN = 0, arch = qs('#f-arch').value.trim();
+      var st = qs('#upst'), i = 0, okN = 0, qN = 0, dupN = 0, roughN = 0, arch = qs('#f-arch').value.trim();
       var have = {}; d.wings.forEach(function (w) { if (w.sha256) have[w.sha256] = w; });
       localStorage.setItem('bm-arch-' + id, arch);
       function next() {
-        if (i >= files.length) { toast('Додано: ' + okN + (dupN ? '; вже були в пробі, пропущено: ' + dupN : '') + (roughN ? '; на нечітких фото точки треба поставити вручну: ' + roughN : ''), !!(dupN || roughN) && !okN); sample(id, 'wings'); return; }
+        if (i >= files.length) { toast('Додано: ' + okN + (qN ? ' (без мережі: ' + qN + ' збережено на цьому пристрої, зʼявляться в пробі після надсилання)' : '') + (dupN ? '; вже були в пробі, пропущено: ' + dupN : '') + (roughN ? '; на нечітких фото точки треба поставити вручну: ' + roughN : ''), !!(dupN || roughN) && !okN); sample(id, 'wings'); return; }
         var f = files[i++];
         st.innerHTML = '<div class="small">' + i + ' з ' + files.length + ': ' + esc(f.name) + ', розставляю точки…</div><div class="progress"><i></i></div>';
         // Те саме фото (за вмістом) у пробі вдруге не розпізнаємо й не надсилаємо.
@@ -2653,8 +2653,8 @@
           if (arch) fd.append('archive_path', arch.replace(/[\\/]+$/, '') + (arch.indexOf('\\') >= 0 ? '\\' : '/') + f.name);
           if (w.landmarks && (w.raceOk !== false || w.atyp)) { fd.append('landmarks', JSON.stringify(w.landmarks)); fd.append('lm_source', w.reliable ? 'auto' : 'check'); if (w.asp) fd.append('aspect_fix', w.asp); }
           else if (w.landmarks) roughN++;
-          return BMApi.upload('/samples/' + id + '/wings', fd).then(function (res) {
-            okN++;
+          return BMApi.upload('/samples/' + id + '/wings', fd, null, { queue: true, label: 'фото крила ' + f.name }).then(function (res) {
+            okN++; if (res && res.queued) qN++;
             if (w.landmarks && w.raceOk === false && !w.atyp && res && res.wing && res.wing.id) sessionStorage.setItem('bm-nolm-' + res.wing.id, '1');
           });
         }).catch(function (e) { toast(f.name + ': ' + e.message, true); }).then(next);
@@ -2869,7 +2869,7 @@
       Object.keys(t).forEach(function (k) { if (k !== 'bee_no' && k !== '_src') body[k] = t[k]; }); // як отримано значення, вирішує сервер
       qsa('[name]', tr).forEach(function (el) { body[el.name] = el.value; });
       var st = qs('[data-st]', tr); st.textContent = '…';
-      BMApi.post('/samples/' + id + '/traits', body).then(function () { traits[body.bee] = body; st.textContent = '✓'; })
+      BMApi.post('/samples/' + id + '/traits', body, { queue: true, label: 'ознаки тіла, бджола ' + body.bee }).then(function (r) { traits[body.bee] = body; st.textContent = r.queued ? '⏳' : '✓'; st.title = r.queued ? 'Збережено на пристрої, надішлемо, щойно зʼявиться мережа' : ''; })
         .catch(function (e) { st.textContent = '!'; fail(e); });
     }
     // Межі правдоподібних значень (forms.json, plaus): підсвічуємо одразу, сервер не збереже значення поза ними.
@@ -3212,8 +3212,6 @@
   /* Дослідження кожної бджоли (замовлення в роботі). Ознаки й одиниці з forms.json, значення лягають у ту саму пробу.
      На телефоні - одна бджола й одна група ознак на екрані, на компʼютері - таблиця. Кожне значення зберігається одразу
      після введення; якщо звʼязок обірвався, значення лишається в черзі й надсилається, щойно мережа повернеться. */
-  var MQ = {};
-  window.addEventListener('online', function () { Object.keys(MQ).forEach(function (k) { var j = MQ[k]; if (j) j(); }); });
   /* Хоботки на фото (objects.js 0.x, пробна версія). Фото зменшуємо до 3200 px по довшому боці (модуль усе одно працює
      з 1600 px) і рахуємо у фоновому потоці. Довжину показуємо лише для status 'ok' з lengthMm, завжди з похибкою, до 0,1 мм.
      Рамки крил (kind 'wing') не показуємо: крила підтверджує auto.js на сторінці фото крил. */
@@ -3411,23 +3409,24 @@
       if (state) state.textContent = 'Зберігаю…';
     };
     var save = function (el) {
-      var bee = +el.getAttribute('data-mb'), k = el.getAttribute('data-mk'), v = el.value.trim(), key = orderId + ':' + sid + ':' + bee + ':' + k, state = qs('#m-state', host);
+      var bee = +el.getAttribute('data-mb'), k = el.getAttribute('data-mk'), v = el.value.trim(), state = qs('#m-state', host), lab = (F[k] || {}).label || k;
       var vals = {}; vals[k] = v;
-      el.classList.remove('bad'); el.classList.add('saving');
-      var job = function () {
-        BMApi.post('/orders/' + orderId + '/measure', { sample_id: sid, bee: bee, values: vals }).then(function (r) {
-          delete MQ[key]; B[bee] = r.data; el.classList.remove('saving');
-          var cur = qs('[data-mk="' + k + '"][data-mb="' + bee + '"]', host); if (cur) cur.classList.add('saved');
-          var sEl = qs('[data-mstat="' + k + '"]', host); if (sEl) sEl.textContent = stat(k);
+      el.classList.remove('bad', 'saved', 'queued'); el.classList.add('saving');
+      // Без мережі значення стає в чергу на цьому пристрої й надсилається само (BMApi, opts.queue).
+      BMApi.post('/orders/' + orderId + '/measure', { sample_id: sid, bee: bee, values: vals }, { queue: true, label: 'бджола ' + bee + ', ' + lab }).then(function (r) {
+        el.classList.remove('saving');
+        var cur = qs('[data-mk="' + k + '"][data-mb="' + bee + '"]', host);
+        if (r.queued) {
+          var x = B[bee] = B[bee] || {}; if (v === '') delete x[k]; else x[k] = isNaN(+v.replace(',', '.')) ? v : +v.replace(',', '.');
+          if (cur) cur.classList.add('queued');
+          if (state) state.textContent = 'Немає звʼязку. Значення збережено на цьому пристрої (бджола ' + bee + ', ' + lcFirst(lab) + '), надішлемо, щойно зʼявиться мережа.';
+        } else {
+          B[bee] = r.data; if (cur) cur.classList.add('saved');
           var srcEl = qs('[data-msrc="' + bee + '-' + k + '"]', host); if (srcEl) srcEl.textContent = srcTxt(bee, k);
-          if (state) state.textContent = 'Збережено: бджола ' + bee + ', ' + ((F[k] || {}).label || k) + '.';
-        }).catch(function (e) {
-          el.classList.remove('saving');
-          if (e && e.status) { delete MQ[key]; el.classList.add('bad'); toast(e.message, true); }
-          else { MQ[key] = job; el.classList.add('bad'); if (state) state.textContent = 'Немає звʼязку: значення збережемо, щойно мережа повернеться.'; }
-        });
-      };
-      job();
+          if (state) state.textContent = 'Збережено: бджола ' + bee + ', ' + lab + '.';
+        }
+        var sEl = qs('[data-mstat="' + k + '"]', host); if (sEl) sEl.textContent = stat(k);
+      }).catch(function (e) { el.classList.remove('saving'); el.classList.add('bad'); toast(e.message, true); });
     };
     draw();
   }
@@ -3775,6 +3774,8 @@
     if (S.editor && S.editorDirty && !window.confirm('Є незбережені зміни точок. Все одно вийти?')) { history.back(); return; }
     window.onbeforeunload = null;
     try { Object.keys(localStorage).forEach(function (k) { if (k.indexOf('bm-ordtext-') === 0) localStorage.removeItem(k); }); } catch (e) {}   // незбережені тексти висновків не лишаються на чужому пристрої
+    try { localStorage.removeItem('bm-me'); } catch (e) {}
+    BMApi.clear();   // збережене для роботи без мережі не лишається на пристрої
     BMApi.post('/auth/logout').then(function () { S.me = null; S.norms = null; S.access = !S.closed; go(''); toast('Ви вийшли'); })
       .catch(function (e) { if (e && e.status === 401) { S.me = null; go(''); } else fail(e); });
   }
@@ -4329,8 +4330,51 @@
   }
 
   // ───────────────────────────────────────────── запуск ───
+  /* Після входу, коли браузер вільний, заздалегідь завантажуємо все для роботи без мережі: моделі розпізнавання,
+     модулі й сторінку швидкого розрахунку. Службовий процес збереже їх у кеші. Раз за відкриття сайту. */
+  var WARMED = false;
+  function warmOffline() {
+    if (WARMED || !('serviceWorker' in navigator)) return; WARMED = true;
+    var b = document.body, m = b.getAttribute('data-model') || '', abs = function (u) { return new URL(u, location.href).href; };
+    var urls = [m, m.replace(/wing_model\.json/, 'wing_nn.json'), m.replace(/wing_model\.json/, 'wing_ref.json'), b.getAttribute('data-worker'), b.getAttribute('data-objworker'), b.getAttribute('data-objects'), BMApi.base + 'quick']
+      .filter(Boolean).map(abs);
+    var scr = document.querySelector('script[src*="auto.js"]'); if (scr) urls.push(abs(scr.getAttribute('src')));
+    var go = function () { navigator.serviceWorker.ready.then(function () { urls.forEach(function (u, i) { setTimeout(function () { fetch(u, { credentials: 'same-origin', mode: /\/quick$/.test(u) ? 'same-origin' : 'cors' }).catch(function () {}); }, i * 300); }); }); };
+    if (window.requestIdleCallback) requestIdleCallback(go, { timeout: 8000 }); else setTimeout(go, 3000);
+  }
+  /* Смуга «Немає звʼязку» і лічильник змін у черзі. Коли мережа повертається, перевіряємо вхід і надсилаємо чергу. */
+  var OUTN = 0;
+  function offBar() {
+    var el = document.getElementById('offbar'), show = S.offline || OUTN > 0;
+    if (!show) { if (el) el.remove(); return; }
+    if (!el) { el = document.createElement('div'); el.id = 'offbar'; el.className = 'offbar'; el.setAttribute('role', 'status'); document.body.insertBefore(el, document.querySelector('main')); }
+    el.textContent = S.offline ? 'Немає звʼязку. Показуємо збережене на цьому пристрої' + (OUTN ? '. Змін чекають на надсилання: ' + OUTN + ', надішлемо самі, щойно зʼявиться мережа.' : '; нові зміни збережемо тут і надішлемо, щойно зʼявиться мережа.')
+      : 'Змін чекають на надсилання: ' + OUTN + '. Надішлемо самі, щойно звʼязок із сервером відновиться.';
+  }
+  window.addEventListener('bm-outbox', function (e) { OUTN = (e.detail && e.detail.n) || 0; offBar(); });
+  setInterval(function () { if (OUTN && navigator.onLine !== false) BMApi.flush(); }, 60000);   // мережа буває «є», але сервер недоступний
+  window.addEventListener('offline', function () { S.offline = true; offBar(); });
+  window.addEventListener('online', function () { loadMe().then(function () { BMApi.flush(); }).catch(function () {}); });
+  window.addEventListener('bm-flushed', function (e) {
+    var r = e.detail || {};
+    if (r.sent) toast('Надіслано на сервер змін, зроблених без мережі: ' + r.sent + '.');
+    if (r.failed && r.failed.length) toast('Не прийнято сервером: ' + r.failed.map(function (f) { return f.label + ' (' + f.error + ')'; }).join('; '), true);
+    if (!DIRTY && !S.editor && !(Q.items || []).length) route();
+  });
+  /* Без мережі: беремо останню відповідь /me з цього пристрою (лише для входу, який уже був тут), і сайт працює
+     зі збереженим. Ключ стирається при виході. */
   function loadMe() {
     return BMApi.get('/me').then(function (d) {
+      S.offline = false; offBar();
+      try { if (d.user) { var c = JSON.parse(JSON.stringify(d)); delete c.csrf; delete c.expired; localStorage.setItem('bm-me', JSON.stringify(c)); } else localStorage.removeItem('bm-me'); } catch (e) {}
+      return d;
+    }, function (e) {
+      var c = null; try { c = JSON.parse(localStorage.getItem('bm-me') || 'null'); } catch (x) {}
+      if (!(e && e.status === 0) || !c) throw e;
+      S.offline = true; return c;
+    }).then(function (d) {
+      BMApi.setUser(d.user ? d.user.id : 0);
+      if (!S.offline && d.user && d.access !== false) warmOffline();
       if (d.expired) toast('Сесію закрито через перерву в роботі або закінчення строку входу. Увійдіть ще раз.', true);
       S.me = d.user; S.google = d.google; S.limits = d.limits || {}; S.notice = d.notice; S.ordersOn = !!d.orders_on; S.norms = d.ua_norms || null; S.statsOn = d.stats_on !== false; S.rawOn = d.raw_on !== false; S.algoVer = d.algo_ver || ''; S.closed = !!d.closed; S.access = d.access !== false; S.guestSingle = !!d.guest_single; S.accPending = d.access_pending || 0; S.normsVer = d.norms_ver || ''; S.versions = d.versions || {};
       S.test = d.test || null; S.canTest = !!d.can_test;
@@ -4392,7 +4436,8 @@
   window.addEventListener('hashchange', route);
 
   var formsReq = fetch(BMApi.base + 'assets/data/forms.json', { credentials: 'same-origin' }).then(function (r) { return r.json(); });
-  Promise.all([formsReq, loadMe().catch(function (e) { S.offline = true; })]).then(function (r) {
+  Promise.all([formsReq, loadMe().catch(function (e) { if (e && e.status === 0) { S.offline = true; offBar(); } })]).then(function (r) {
+    offBar();
     S.forms = r[0];
     route();
   }).catch(function () {

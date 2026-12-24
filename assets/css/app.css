@@ -707,3 +707,6 @@ body.test-on .top { top: var(--tbh, 0px); }
 .meas-obj h4 { margin: 0 0 .4rem; }
 .meas-obj-img { max-width: 100%; height: auto; border-radius: 8px; display: block; }
 .meas-obj-l { padding-left: 1.4rem; }
+/* Робота без мережі (1.24.0) */
+.offbar { background: var(--warn-soft); padding: .5rem 1rem; font-size: .9rem; text-align: center; }
+.meas input.queued, .meas select.queued { border-color: var(--warn, #e0a100); background: var(--warn-soft); }
