@@ -22,7 +22,7 @@
 <link rel="apple-touch-icon" href="<?= e(base_url('assets/icons/apple-touch-icon-2.png')) ?>">
 <link rel="stylesheet" href="<?= e(asset_v('css/app.css')) ?>">
 </head>
-<body data-base="<?= e(rtrim(base_url(''), '/') . '/') ?>" data-model="<?= e(asset_v('data/wing_model.json')) ?>" data-worker="<?= e(asset_v('js/auto-worker.js')) ?>">
+<body data-base="<?= e(rtrim(base_url(''), '/') . '/') ?>" data-model="<?= e(asset_v('data/wing_model.json')) ?>" data-worker="<?= e(asset_v('js/auto-worker.js')) ?>" data-objworker="<?= e(asset_v('js/objects-worker.js')) ?>" data-objects="<?= e(asset_v('js/objects.js')) ?>">
 <header class="top">
   <a class="brand" href="<?= e(base_url('')) ?>" aria-label="BeeMorf"><img class="lg-l" src="<?= e(asset_v('brand/logo-inline.svg')) ?>" alt="BeeMorf" height="34"><img class="lg-d" src="<?= e(asset_v('brand/logo-inline-dark.svg')) ?>" alt="BeeMorf" height="34"></a>
   <nav id="nav"></nav>
