@@ -72,9 +72,9 @@
   function ordHidden(p) { return ORD.test(p) && (!offDays || !meAt || Date.now() - meAt > offDays * 864e5); }
   function cacheGet(p) { return uid && !ordHidden(p) ? tx('get', 'readonly', function (st) { return st.get(uid + '|' + p); }).catch(function () { return null; }) : Promise.resolve(null); }
   function cachePut(p, data) {
-    if (!uid || NOCACHE.test(p) || (ORD.test(p) && !offDays)) return;
+    if (!uid || NOCACHE.test(p) || (ORD.test(p) && !offDays)) return Promise.resolve();
     var d = ORD.test(p) ? stripPii(data) : data;
-    tx('get', 'readwrite', function (st) { st.put({ at: Date.now(), data: d }, uid + '|' + p); }).catch(function () {});
+    return tx('get', 'readwrite', function (st) { st.put({ at: Date.now(), data: d }, uid + '|' + p); }).catch(function () {});
   }
   // Застарілі копії замовлень стираємо з пристрою зовсім, а не лише ховаємо.
   function dropOrders() { return tx('get', 'readwrite', function (st) { var r = st.openCursor(); r.onsuccess = function () { var c = r.result; if (!c) return; if (/^\d+\|\/orders/.test(c.key)) c.delete(); c.continue(); }; }).catch(function () {}); }
@@ -216,7 +216,7 @@
     },
     real: function (id) { id = +id; return id < 0 ? (idMap()[id] || id) : id; },
     newTmp: function () { return newTmp(); },
-    putCache: function (p, data) { cachePut(p, data); },
+    putCache: function (p, data) { return cachePut(p, data); },
     /* Екран «Чекає надсилання»: уся черга з причинами, і рішення людини щодо конфлікту. */
     outItems: function () { return outAll().then(function (a) { var m = idMap(); return a.map(function (it) { var r = resolve(it); return Object.assign({}, it, { missing: r.missing, form: undefined, hasFile: it.kind === 'form' }); }); }); },
     resolveConflict: function (id, how, val) {

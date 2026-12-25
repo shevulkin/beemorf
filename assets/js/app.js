@@ -88,9 +88,10 @@
     [/^\/help$/, help],
     [/^\/criteria$/, criteria],
     [/^\/cabinet$/, needUser(cabinet)],
-    [/^\/apiary\/(\d+)$/, needUser(apiary)],
-    [/^\/colony\/(\d+)$/, needUser(colony)],
-    [/^\/sample\/(\d+)(?:\/(\w+))?$/, needUser(sample)],
+    [/^\/apiary\/(-?\d+)$/, needUser(apiary)],
+    [/^\/colony\/(-?\d+)$/, needUser(colony)],
+    [/^\/sample\/(-?\d+)(?:\/(\w+))?$/, needUser(sample)],
+    [/^\/outbox$/, needUser(outboxPage)],
     [/^\/wing\/(\d+)$/, needUser(wingPage)],
     [/^\/print\/(\d+)$/, needUser(printPage)],
     [/^\/blank$/, blankForm],
@@ -2290,6 +2291,65 @@
   }
 
   // ───────────────────────────────────────────── кабінет ───
+  /* Створене без мережі (1.26.0): запис одразу видно в списках на пристрої з позначкою «не надіслано»,
+     а його сторінка відкривається з копії. Справжній номер дасть сервер після надсилання. */
+  var PEND_TOAST = 'Збережено на цьому пристрої. Надішлеться, щойно буде звʼязок і вхід.';
+  function pendNote(what) { return '<div class="callout warn small">⏳ ' + what + ' ще не надіслано на сервер: вона збережена на цьому пристрої й надішлеться, щойно буде звʼязок і вхід. <a href="#/outbox">Чекає надсилання</a></div>'; }
+  function cacheEdit(p, fn) { return BMApi.cached(p).then(function (c) { var d = c ? c.data : null; d = fn(d); if (d) return BMApi.putCache(p, d); }); }
+  function offAdd(kind, it, parent, grand) {
+    var pend = { _pending: true }, w = [];
+    if (kind === 'apiary') {
+      w.push(cacheEdit('/apiaries', function (d) { d = d || { ok: true, items: [] }; d.items.push(Object.assign({ n_colonies: 0 }, it, pend)); return d; }));
+      w.push(cacheEdit('/apiaries/' + it.id + '/colonies', function () { return { ok: true, apiary: it, items: [] }; }));
+    }
+    if (kind === 'colony') {
+      var ap = parent || { id: it.apiary_id, name: '' };
+      w.push(cacheEdit('/apiaries/' + it.apiary_id + '/colonies', function (d) { if (!d) return null; d.items.push(Object.assign({ n_samples: 0 }, it, pend)); return d; }));
+      w.push(cacheEdit('/analytics/colonies', function (d) { d = d || { ok: true, items: [], min_bees: 30 }; d.items.push({ id: it.id, code: it.code, apiary: ap.name, size: { k: '', t: 'не надіслано' }, _pending: true }); return d; }));
+      w.push(cacheEdit('/colonies/' + it.id + '/samples', function () { return { ok: true, colony: it, apiary: { id: ap.id, name: ap.name }, items: [] }; }));
+    }
+    if (kind === 'sample') {
+      var col = parent || { id: it.colony_id, code: '' }, apx = grand || { id: col.apiary_id, name: '' };
+      var s = Object.assign({ status: 'draft', purpose: 'O', created_at: new Date().toISOString().slice(0, 19).replace('T', ' '), passport: null, morph_manual: null }, it, pend);
+      w.push(cacheEdit('/colonies/' + it.colony_id + '/samples', function (d) { if (!d) return null; d.items.push(s); return d; }));
+      w.push(cacheEdit('/samples/' + it.id, function () { return { ok: true, sample: s, colony: col, apiary: apx, wings: [], traits: [], dna: [], summary: {}, morph: null, can_edit: true, can_wings: true }; }));
+    }
+    return Promise.all(w);
+  }
+  /* «Чекає надсилання»: усе, що зберігається на пристрої й ще не потрапило в базу, з причиною. Конфлікт вирішує людина. */
+  function outboxPage() {
+    set('<h1>Чекає надсилання</h1><p class="muted">Зміни, збережені на цьому пристрої. Вони йдуть у базу по черзі, щойно є звʼязок і вхід; сервер щоразу перевіряє права й не створює дублів.</p><div id="ob"><p class="muted">Завантаження…</p></div>');
+    var draw = function () {
+      BMApi.outItems().then(function (a) {
+        var host = qs('#ob'); if (!host) return;
+        if (!a.length) { host.innerHTML = '<div class="empty">Усе надіслано. На пристрої нічого не чекає.</div>'; return; }
+        var byTmp = {}; a.forEach(function (x) { if (x.tmp) byTmp[x.tmp] = x; });
+        host.innerHTML = '<div class="btns"><button class="btn primary" id="ob-send">Надіслати зараз</button><button class="btn" id="ob-file">Зберегти файлом</button></div><ul class="list ob-list">' + a.map(function (x) {
+          var st, act = '';
+          if (x.conflict) {
+            var ex = x.conflict.existing || {};
+            st = '<span class="badge warn">конфлікт</span> ' + esc(x.conflict.error || '');
+            if (x.conflict.kind === 'colony_code') act = '<button class="btn sm" data-ob="same" data-id="' + x.id + '">Це та сама сімʼя № ' + esc(ex.code || '') + '</button>';
+            act += '<button class="btn sm" data-ob="rename" data-id="' + x.id + '">Змінити ' + (x.conflict.kind === 'colony_code' ? 'номер' : 'код') + '</button>';
+          } else if (x.rej) { st = '<span class="badge bad">не прийнято</span> ' + esc(x.rej.error || ''); act = '<button class="btn sm" data-ob="retry" data-id="' + x.id + '">Спробувати ще</button>'; }
+          else if (x.missing && x.missing.length) { var p = byTmp[x.missing[0]]; st = '<span class="badge">чекає</span> спершу має надіслатися ' + esc(p ? p.label : 'батьківський запис'); }
+          else st = '<span class="badge">у черзі</span>';
+          return '<li><div class="grow"><div class="title">' + esc(x.label || x.path) + '</div><div class="small">' + st + '</div><div class="small muted">збережено ' + esc(new Date(x.at).toLocaleString('uk-UA')) + '</div>' +
+            (act ? '<div class="btns">' + act + '</div>' : '') + '</div></li>';
+        }).join('') + '</ul>';
+        qs('#ob-send').addEventListener('click', function () { BMApi.flush().then(draw); });
+        qs('#ob-file').addEventListener('click', function () { BMApi.exportOut().then(function (j) { download('beemorf-chekaie-nadsylannia-' + localDay() + '.json', 'application/json', j); }); });
+        qsa('[data-ob]', host).forEach(function (b) { b.addEventListener('click', function () {
+          var how = b.getAttribute('data-ob'), id = +b.getAttribute('data-id'), val = null;
+          if (how === 'rename') { val = window.prompt('Новий номер чи код:'); if (!val || !val.trim()) return; val = val.trim(); }
+          if (how === 'same' && !window.confirm('Використати сімʼю, яка вже є на пасіці? Проби й виміри з цього пристрою підуть у неї, другої сімʼї з тим самим номером не буде.')) return;
+          BMApi.resolveConflict(id, how, val).then(draw);
+        }); });
+      });
+    };
+    draw();
+    window.addEventListener('bm-flushed', function h() { if (!qs('#ob')) return window.removeEventListener('bm-flushed', h); draw(); });
+  }
   function cabinet() {
     set('<h1>Мої пасіки</h1><div id="fam-pick"></div><div id="list"><p class="muted">Завантаження…</p></div>' +
       '<div class="btns"><button class="btn primary" id="add">+ Додати пасіку</button></div><div id="form"></div><div id="ord-mine"></div><div id="fam-all"></div>' +
@@ -2356,12 +2416,14 @@
           if (nb) nb.addEventListener('click', function () {
             var apId = aps.length > 1 ? +qs('#fp-ap', host).value : aps[0].id;
             nb.disabled = true;
-            BMApi.post('/colonies', { apiary_id: apId, code: code }).then(function (d) { toast('Сімʼю № ' + code + ' додано'); onPick(d.item); }).catch(function (e) { nb.disabled = false; fail(e); });
+            BMApi.create('/colonies', { apiary_id: apId, code: code }, { kind: 'colony', label: 'сімʼя № ' + code }).then(function (d) {
+              (d.queued ? offAdd('colony', d.item, aps.filter(function (a) { return +a.id === +apId; })[0]) : Promise.resolve()).then(function () {
+                toast(d.queued ? PEND_TOAST : 'Сімʼю № ' + code + ' додано'); onPick(d.item); }); }).catch(function (e) { nb.disabled = false; fail(e); });
           });
         }
       }
       qsa('.fp-row', list).forEach(function (b) { b.addEventListener('click', function () {
-        var id = +b.getAttribute('data-id'); onPick(cols.filter(function (c) { return c.id === id; })[0]); }); });
+        var id = +b.getAttribute('data-id'); onPick(cols.filter(function (c) { return +c.id === id; })[0]); }); });
     };
     inp.addEventListener('input', draw);
     inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); if (found.length === 1 || (found.length && norm(found[0].code) === norm(inp.value))) onPick(found[0]); } });
@@ -2393,7 +2455,11 @@
     });
     f.addEventListener('submit', function (e) {
       e.preventDefault();
-      BMApi.post('/apiaries' + (a.id ? '/' + a.id : ''), formData(f)).then(function (d) { toast('Збережено'); done(d.item); }).catch(fail);
+      if (a.id < 0) return toast('Пасіку ще не надіслано на сервер: змінити її можна після надсилання.', true);
+      if (a.id) return BMApi.post('/apiaries/' + a.id, formData(f)).then(function (d) { toast('Збережено'); done(d.item); }).catch(fail);
+      var body = formData(f);
+      BMApi.create('/apiaries', body, { kind: 'apiary', label: 'пасіка «' + body.name + '»' }).then(function (d) {
+        (d.queued ? offAdd('apiary', d.item) : Promise.resolve()).then(function () { toast(d.queued ? PEND_TOAST : 'Збережено'); done(d.item); }); }).catch(fail);
     });
     var del = qs('#del', host);
     if (del) del.addEventListener('click', function () {
@@ -2455,8 +2521,9 @@
             esc(c.breed_declared || 'раса не вказана') + ' · проб: ' + c.n_samples + '</div></div><span class="chev"></span></a></li>';
         }).join('') + '</ul>' : '<div class="empty">Ще немає сімей.</div>') +
         '<div class="btns"><button class="btn primary" id="addc">+ Додати сімʼю</button><button class="btn" id="edit">Змінити пасіку</button></div><div id="form"></div>');
-      qs('#addc').addEventListener('click', function () { colonyForm(qs('#form'), { apiary_id: id }, function (c) { location.hash = '#/colony/' + c.id; }); });
+      qs('#addc').addEventListener('click', function () { colonyForm(qs('#form'), { apiary_id: +id, _apiary: a }, function (c) { location.hash = '#/colony/' + c.id; }); });
       qs('#edit').addEventListener('click', function () { apiaryForm(qs('#form'), a, function () { apiary(id); }); });
+      if (+id < 0) qs('#form').insertAdjacentHTML('beforebegin', pendNote('Пасіку'));
     }).catch(fail);
   }
 
@@ -2581,7 +2648,10 @@
     f.addEventListener('submit', function (e) {
       e.preventDefault();
       var body = formData(f); body.apiary_id = c.apiary_id;
-      BMApi.post('/colonies' + (c.id ? '/' + c.id : ''), body).then(function (d) { toast('Збережено'); done(d.item); }).catch(fail);
+      if (c.id < 0) return toast('Сімʼю ще не надіслано на сервер: змінити її можна після надсилання.', true);
+      if (c.id) return BMApi.post('/colonies/' + c.id, body).then(function (d) { toast('Збережено'); done(d.item); }).catch(fail);
+      BMApi.create('/colonies', body, { kind: 'colony', label: 'сімʼя № ' + body.code }).then(function (d) {
+        (d.queued ? offAdd('colony', d.item, c._apiary) : Promise.resolve()).then(function () { toast(d.queued ? PEND_TOAST : 'Збережено'); done(d.item); }); }).catch(fail);
     });
     var del = qs('#del', host);
     if (del) del.addEventListener('click', function () {
@@ -2601,13 +2671,14 @@
             badge(STATUS, s.status) + '</div><div class="small muted">відбір ' + esc(s.date ? fmtDay(s.date) : fmtDay(String(s.created_at).slice(0, 10))) + (s.analyzed_at ? ' · аналіз ' + esc(fmtDay(s.analyzed_at)) : '') + ' · крил: ' + s.n_wings + '</div></div><span class="chev"></span></a></li>';
         }).join('') + '</ul>' : '<div class="empty">Ще немає проб.</div>') +
         '<div class="btns"><button class="btn primary" id="adds">+ Нова проба</button><button class="btn" id="edit">Змінити сімʼю</button></div><div id="form"></div>');
+      if (+id < 0) qs('#form').insertAdjacentHTML('beforebegin', pendNote('Сімʼю'));
       qs('#adds').addEventListener('click', function () {
         var year = new Date().getFullYear();
-        sampleForm(qs('#form'), { colony_id: id, purpose: 'O', date: localDay(),
+        sampleForm(qs('#form'), { colony_id: +id, _colony: c, _apiary: d.apiary, purpose: 'O', date: localDay(),
           code: 'UA-' + year + '-' + String(c.code).replace(/\W+/g, '') + '-' + (d.items.length + 1) }, function (s) { location.hash = '#/sample/' + s.id; });
       });
       qs('#edit').addEventListener('click', function () { colonyForm(qs('#form'), c, function () { colony(id); }); });
-      familyBlock(qs('#fam'), id);
+      if (+id < 0) qs('#fam').innerHTML = '<p class="muted small">Аналітика зʼявиться, коли сімʼю буде надіслано.</p>'; else familyBlock(qs('#fam'), id);
     }).catch(fail);
   }
 
@@ -2634,7 +2705,10 @@
       var all = formData(f), body = { passport: Object.assign({}, passport) };
       Object.keys(all).forEach(function (k) { if (k.indexOf('p_') === 0) body.passport[k.slice(2)] = all[k]; else body[k] = all[k]; });
       body.colony_id = s.colony_id;
-      BMApi.post('/samples' + (s.id ? '/' + s.id : ''), body).then(function (d) { toast('Збережено'); done(d.item); }).catch(fail);
+      if (s.id < 0) return toast('Пробу ще не надіслано на сервер: змінити її можна після надсилання.', true);
+      if (s.id) return BMApi.post('/samples/' + s.id, body).then(function (d) { toast('Збережено'); done(d.item); }).catch(fail);
+      BMApi.create('/samples', body, { kind: 'sample', label: 'проба ' + body.code }).then(function (d) {
+        (d.queued ? offAdd('sample', d.item, s._colony, s._apiary) : Promise.resolve()).then(function () { toast(d.queued ? PEND_TOAST : 'Збережено'); done(d.item); }); }).catch(fail);
     });
     var del = qs('#del', host);
     if (del) del.addEventListener('click', function () {
@@ -2680,12 +2754,15 @@
       tabs.push(['passport', 'Паспорт']);
       if (full()) { tabs.push(['conclusion', 'Висновок']); tabs.push(['dna', 'ДНК']); }
       tabs.push(['export', 'Друк і вивантаження']);
+      // Проба, створена без мережі: поки її не надіслано, лише фото крил і ознаки тіла (обидва стають у чергу).
+      if (+id < 0) { tabs = [['wings', 'Крила'], ['body', 'Ознаки тіла']]; if (tab !== 'body') tab = 'wings'; }
       set('<div class="crumbs"><a href="#/cabinet">Пасіки</a> › <a href="#/apiary/' + d.apiary.id + '">' + esc(d.apiary.name) + '</a> › ' +
         '<a href="#/colony/' + d.colony.id + '">сімʼя № ' + esc(d.colony.code) + '</a></div>' +
         '<h1>Проба ' + esc(s.code) + ' <span class="badge ' + (s.purpose === 'P' ? 'p' : '') + '">' + (s.purpose === 'P' ? 'P племінне' : 'O ознайомче') + '</span> ' + badge(STATUS, s.status) + '</h1>' + sampleDates(d) +
         '<nav class="tabs">' + tabs.map(function (t) { return '<a href="#/sample/' + id + '/' + t[0] + '"' + (t[0] === tab ? ' class="on"' : '') + '>' + t[1] + '</a>'; }).join('') + '</nav>' +
         '<div id="tab"></div>');
       var host = qs('#tab');
+      if (+id < 0) host.insertAdjacentHTML('beforebegin', pendNote('Пробу'));
       // Науковець, якому доручено дослідження, додає фото крил у пробу клієнта (лише вкладка «Крила»).
       if (d.can_wings && !edit && (tab === 'wings' || !tab)) { edit = true; host.insertAdjacentHTML('beforebegin', '<p class="callout small">Ви досліджуєте цю пробу за замовленням: можна додавати фото крил і виправляти точки. Номер бджоли на фото має збігатися з номером у вимірах.</p>'); }
       ({ wings: tabWings, result: tabResult, body: tabBody, passport: tabPassport, conclusion: tabConclusion, dna: tabDna, export: tabExport }[tab] || tabWings)(host, d, id, edit);
@@ -4636,8 +4713,8 @@
     var t = S.offline ? 'Немає звʼязку. Показуємо збережене на цьому пристрої.' : '';
     if (OUTN) t += (t ? ' ' : '') + 'Змін чекають на надсилання: ' + OUTN + '. ' + (NEEDLOGIN && !S.offline ? 'Строк входу минув: увійдіть знову, і ми надішлемо їх самі. Зміни збережено на цьому пристрої.' : 'Надішлемо самі, щойно звʼязок із сервером відновиться.');
     if (OUTWAIT && !S.me) t += (t ? ' ' : '') + 'На цьому пристрої є ненадіслані зміни (' + OUTWAIT + '). Увійдіть тим самим обліковим записом, і ми їх надішлемо.';
-    if (OUTREJ) t += (t ? ' ' : '') + 'Сервер не прийняв змін: ' + OUTREJ + '. Вони лишаються на пристрої: збережіть їх файлом.';
-    el.innerHTML = esc(t) + (OUTN || OUTREJ ? ' <button type="button" class="btn sm" id="ob-save">Зберегти файлом</button>' : '') +
+    if (OUTREJ) t += (t ? ' ' : '') + 'Потрібне ваше рішення: ' + OUTREJ + ' (конфлікт або сервер не прийняв). Зміни лишаються на пристрої.';
+    el.innerHTML = esc(t) + (OUTN || OUTREJ ? ' <a class="btn sm" href="#/outbox">Чекає надсилання</a> <button type="button" class="btn sm" id="ob-save">Зберегти файлом</button>' : '') +
       (OUTREJ ? ' <button type="button" class="btn sm" id="ob-drop">Прибрати неприйняті</button>' : '') +
       ((NEEDLOGIN && OUTN || OUTWAIT && !S.me) && !S.offline ? ' <a class="btn sm primary" href="#/login">Увійти</a>' : '');
     var sv = el.querySelector('#ob-save'), dr = el.querySelector('#ob-drop');
