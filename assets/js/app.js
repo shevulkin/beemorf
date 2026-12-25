@@ -2808,7 +2808,8 @@
     var P = S.forms.sheets.passport.fields, byKey = {};
     P.forEach(function (f) { byKey[f.key] = f; });
     var passport = s.passport || {};
-    host.innerHTML = '<form class="form" id="sf"><fieldset><legend>Проба</legend><div class="form cols">' +
+    var pFilled = Object.keys(passport).filter(function (k) { return passport[k] != null && passport[k] !== ''; }).length;
+    host.innerHTML = '<form class="form" id="sf"><fieldset><legend>Проба</legend><div class="form cols cols3">' +
       field('code', byKey.sample.label, s.code, { required: true, help: byKey.sample.note }) +
       (isPro() ? selectField('purpose', byKey.purpose.label, s.purpose, { O: 'O - ознайомче (орієнтовна оцінка)', P: 'P - племінне (наказ 234, серпень, 50 бджіл)' },
                    { help: 'Дані P і O не змішуються (методика 4.4, 9.8).' })
@@ -2818,8 +2819,8 @@
       (full() ? dictField(byKey.caste, s.caste) + dictField(byKey.source_frame, s.source_frame) + dictField(byKey.fixation, s.fixation) +
                 field('collector', 'Хто відібрав', s.collector) : '') +
       field('notes', 'Примітки', s.notes, { textarea: true, full: true }) + '</div></fieldset>' +
-      '<fieldset><legend>Стан сімʼї й оцінки пасічника</legend><p class="small muted">Аркуш «Паспорт проби», методика п. 8.14 (шкали COLOSS BEEBOOK).</p><div class="form cols">' +
-      dictFields('passport', 'passport', passport, { prefix: 'p_' }) + '</div></fieldset>' +
+      '<details class="fs-d"' + (s.id ? '' : ' open') + '><summary><b>Стан сімʼї й оцінки пасічника</b> <span class="small muted">заповнено ' + pFilled + ' · аркуш «Паспорт проби», п. 8.14 (COLOSS BEEBOOK)</span></summary><div class="form cols cols3">' +
+      dictFields('passport', 'passport', passport, { prefix: 'p_' }) + '</div></details>' +
       '<div class="btns"><button class="btn primary">Зберегти</button>' + (s.id ? '<button type="button" class="btn danger" id="del">Видалити пробу</button>' : '') + '</div></form>';
     var f = qs('#sf', host);
     f.addEventListener('submit', function (e) {
@@ -2890,7 +2891,7 @@
       var host = qs('#tab');
       if (+id < 0) host.insertAdjacentHTML('beforebegin', pendNote('Пробу'));
       // Науковець, якому доручено дослідження, додає фото крил у пробу клієнта (лише вкладка «Крила»).
-      if (d.can_wings && !edit && (tab === 'wings' || !tab)) { edit = true; host.insertAdjacentHTML('beforebegin', '<p class="callout small">Ви досліджуєте цю пробу за замовленням: можна додавати фото крил і виправляти точки. Номер бджоли на фото має збігатися з номером у вимірах.</p>'); }
+      if (d.can_wings && !edit && (tab === 'wings' || !tab)) { edit = true; host.insertAdjacentHTML('beforebegin', '<p class="small muted">Ви досліджуєте цю пробу за замовленням: можна додавати фото крил і виправляти точки. Номер бджоли на фото = номер у вимірах.</p>'); }
       ({ wings: tabWings, result: tabResult, body: tabBody, passport: tabPassport, conclusion: tabConclusion, dna: tabDna, export: tabExport }[tab] || tabWings)(host, d, id, edit);
     }).catch(fail);
   }
@@ -3016,22 +3017,26 @@
       (function () { var sk = []; try { sk = JSON.parse(sessionStorage.getItem('bm-slideskip-' + id) || '[]'); } catch (e) {}
         return sk.length ? '<details class="callout small"><summary>Зі скельця не виміряно крил: ' + sk.length + '</summary><ul>' + sk.map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') +
           '</ul><p>Крило має бути ціле й не торкатися інших. Можна сфотографувати його окремо.</p></details>' : ''; })() +
-      (edit ? '<div class="drop no-print"><div class="form cols" style="text-align:left">' +
+      (edit ? '<div class="drop no-print drop-c"><div class="btns" style="justify-content:center"><label class="btn primary">Додати фото крил<input type="file" accept="image/jpeg,image/png,image/webp" multiple id="up" hidden></label>' +
+        '<label class="btn">Папка<input type="file" webkitdirectory multiple id="updir" hidden></label>' +
+        '<label class="btn">Зняти камерою<input type="file" accept="image/*" capture="environment" id="cam" hidden></label></div>' +
+        '<details class="drop-set"><summary>Налаштування фото: <span id="drop-sum"></span></summary><div class="form cols" style="text-align:left">' +
         selectField('side', 'Крило', 'R', { R: 'праве (стандарт методики)', L: 'ліве' }) +
         selectField('many', 'На фото', lsGet('bm-slide') === '1' ? '1' : '0', { 0: 'одне крило', 1: 'скельце, кілька крил' }) +
         field('ppm', 'Масштаб для всіх фото', '', { type: 'number', step: 'any', unit: 'пікс/мм', help: '1200 dpi = 47,244; 2400 dpi = 94,488. Можна задати пізніше.' }) +
         field('arch', 'Тека з оригіналами в архіві', localStorage.getItem('bm-arch-' + id) || '', { help: 'Необовʼязково. Сайт оригінали фото не зберігає: лише точки, мініатюру й хеш. Вкажіть, де вони лежатимуть (мережева тека чи диск), щоб потім знайти файл.' }) +
-        '</div><div class="btns" style="justify-content:center"><label class="btn primary">Додати фото крил<input type="file" accept="image/jpeg,image/png,image/webp" multiple id="up" hidden></label>' +
-        '<label class="btn">Папка<input type="file" webkitdirectory multiple id="updir" hidden></label>' +
-        '<label class="btn">Зняти камерою<input type="file" accept="image/*" capture="environment" id="cam" hidden></label></div>' +
-        '<div class="small muted">Кожне крило = одна бджола, номер присвоюється по порядку. Зі скельця кожне крило отримує номер К1, К2… за місцем на фото. Точки ставляться на цьому пристрої; на сервер іде лише мініатюра, точки і хеш файлу.</div><div id="upst"></div></div>' : '') +
-      (d.wings.length ? '<div class="wings" style="margin-top:1rem">' + d.wings.map(function (w) {
+        '</div>' +
+        '<div class="small muted">Кожне крило = одна бджола, номер присвоюється по порядку. Зі скельця кожне крило отримує номер К1, К2… за місцем на фото. Точки ставляться на цьому пристрої; на сервер іде лише мініатюра, точки і хеш файлу.</div></details><div id="upst"></div></div>' : '') +
+      (d.wings.length ? '<div class="wings' + (d.wings.length > 8 ? ' wings-c' : '') + '" style="margin-top:.75rem">' + d.wings.map(function (w) {
         return '<a class="wing" href="#/wing/' + w.id + '"><img loading="lazy" decoding="async" width="480" height="320" src="' + BMApi.url('/wings/' + w.id + '/thumb') + '" alt="Крило, бджола ' + w.bee_no + '">' +
           '<div class="meta"><b>Бджола ' + w.bee_no + '</b> · ' + (w.side === 'R' ? 'праве' : 'ліве') + (wingFrame(w) ? ' · ' + esc(wingFrame(w).l) : '') + '<br>' +
           (+w.excluded ? '<span class="badge bad">виключено</span>' : (w.status === 'marked' && w.lm_source === 'check' ? '<span class="badge warn">перевірити точки</span>'
             : w.status === 'marked' && w.lm_source === 'auto' ? '<span class="badge ok">розпізнано</span>' : badge(WSTATUS, w.status))) +
           (w.ci_goetze ? '<br><span class="small">КІ ' + fmt(w.ci_goetze, 2) + (DS_ON ? ' · ДЗ ' + (w.ds_sign > 0 ? '+' : w.ds_sign < 0 ? '−' : '0') : '') + '</span>' : '') + '</div></a>';
       }).join('') + '</div>' + wingCloudBox(d.wings) : '<div class="empty" style="margin-top:1rem">Ще немає фото крил.</div>');
+    var dsum = function () { var e = qs('#drop-sum'); if (!e) return; var sd = qs('#f-side'), mn = qs('#f-many'), pp = qs('#f-ppm');
+      e.textContent = (sd.value === 'L' ? 'ліве' : 'праве') + ' крило, ' + (mn.value === '1' ? 'скельце' : 'одне крило на фото') + (pp.value ? ', ' + pp.value + ' пікс/мм' : ''); };
+    dsum(); ['#f-side', '#f-many', '#f-ppm'].forEach(function (k) { var e = qs(k); if (e) e.addEventListener('change', dsum); });
     function upload(files) {
       files = Array.prototype.slice.call(files || []);
       if (!files.length) return;
@@ -3110,11 +3115,21 @@
     }
   }
 
+  /* Оцінка раси й ознаки проби - вкладками, щоб результат вміщався в екран (1.33.0). */
+  function resTabs(a, b) {
+    if (!a || !b) return a + b;
+    var t = S.resTab === 'st' ? 'st' : 'race';
+    setTimeout(function () { qsa('[data-rst]').forEach(function (x) { x.addEventListener('click', function () { S.resTab = x.getAttribute('data-rst');
+      qsa('[data-rst]').forEach(function (y) { y.classList.toggle('on', y === x); y.setAttribute('aria-selected', String(y === x)); });
+      qsa('[data-rsb]').forEach(function (y) { y.hidden = y.getAttribute('data-rsb') !== S.resTab; }); }); }); }, 0);
+    return '<div class="op-tabs rs-tabs" role="tablist"><button type="button" role="tab" class="ob-tab' + (t === 'race' ? ' on' : '') + '" data-rst="race">Оцінка раси</button><button type="button" role="tab" class="ob-tab' + (t === 'st' ? ' on' : '') + '" data-rst="st">Ознаки проби</button></div>' +
+      '<div data-rsb="race"' + (t === 'race' ? '' : ' hidden') + '>' + a + '</div><div data-rsb="st"' + (t === 'st' ? '' : ' hidden') + '>' + b + '</div>';
+  }
   function tabResult(host, d, id, edit) {
     var s = d.sample, sum = d.summary;
     var minW = s.purpose === 'P' ? S.limits.p_min_wings : S.limits.o_min_wings;
     host.innerHTML =
-      '<div class="grid">' +
+      '<div class="grid kpis-c">' +
       kpi(sum.n_wings, 'Крил у розрахунку') +
       kpi(fmt(sum.ci_goetze_mean, 2), 'КІ за Гетце, середнє') +
       kpi(fmt(sum.ci_alpatov_mean, 1) + ' %', 'КІ за Алпатовим, середнє') +
@@ -3122,12 +3137,12 @@
       (full() ? kpi(fmt(sum.proboscis_mean, 2) + ' мм', 'Хоботок, середнє') + kpi(fmt(sum.t3_transverse_mean, 2) + ' мм', 'T3 поперечна, середнє') +
                 kpi(fmt(sum.wm5_curved_share, 1) + ' %', 'Вигнутий край S5') : '') +
       '</div>' +
-      (sum.n_wings < (minW || 0) ? '<div class="callout">Крил менше, ніж потрібно (' + minW + '): середні значення ще ненадійні.</div>' : '') +
-      '<div id="cls"></div>' + morphVerdict(d.morph, s, id) + morphStats(d.morph) +
+      (sum.n_wings < (minW || 0) ? '<div class="callout small">Крил менше, ніж потрібно (' + minW + '): середні значення ще ненадійні.</div>' : '') +
+      '<div id="cls"></div>' + resTabs(morphVerdict(d.morph, s, id), morphStats(d.morph)) +
       (s.purpose === 'O' ? '<p class="small muted">Ознайомче дослідження: «Орієнтовна оцінка, не є підставою для племінного обліку» (методика 4.4).</p>' : '') +
       (isPro() && edit && (s.status === 'draft' || s.status === 'rejected')
-        ? '<div class="card"><h3>Подати пробу в базу BeeMorf</h3><ol class="small steps-mini"><li>Ви подаєте пробу.</li><li>Керівник переглядає фото крил і точки на них.</li><li>Проба або входить до еталонної бази BeeMorf, або повертається вам із поясненням, що виправити.</li></ol><p class="small muted">Прийняту пробу змінити вже не можна.</p>' +
-          '<button class="btn primary" id="submit">Подати на рецензію</button></div>' : '') +
+        ? '<div class="card sub-c"><div class="sub-row"><div><h3>Подати пробу в базу BeeMorf</h3><details class="small"><summary>Як це відбувається</summary><ol class="small steps-mini"><li>Ви подаєте пробу.</li><li>Керівник переглядає фото крил і точки на них.</li><li>Проба або входить до еталонної бази BeeMorf, або повертається вам із поясненням, що виправити.</li></ol><p class="small muted">Прийняту пробу змінити вже не можна.</p></details></div>' +
+          '<button class="btn primary" id="submit">Подати на рецензію</button></div></div>' : '') +
       (S.ordersOn && edit && ['amateur', 'pro'].indexOf(role()) >= 0 ? orderCard(sum.n_wings > 0) : '') +
       (isExpert() && s.status === 'submitted'
         ? '<div class="card"><h3>Рецензія</h3><div class="btns"><button class="btn primary" id="approve">Затвердити</button><button class="btn danger" id="reject">Повернути на доопрацювання</button></div></div>' : '');
@@ -3200,10 +3215,10 @@
         ua.map(row).join('') + '</tbody></table></div>' : '') +
       '<details><summary>Таблиця ознак і норм для всіх рас</summary>' + ua.map(table).join('') + '</details>' +
       (intl.length ? '<details><summary>Міжнародні підвиди і стандарти карніки (додаток Е)</summary>' + intl.map(table).join('') + '</details>' : '') +
-      '<p class="small muted">Середні значення проби порівнюються з нормами кожного джерела (методика BeeMorf 09, 9.4). Сімʼю відносять до чистої раси, лише коли всі ознаки в нормі. ' +
+      '<details class="small muted"><summary>Як робиться висновок</summary><p>Середні значення проби порівнюються з нормами кожного джерела (методика BeeMorf 09, 9.4). Сімʼю відносять до чистої раси, лише коли всі ознаки в нормі. ' +
       'Остаточний висновок роблять за сукупністю: форма крила (вище), класичні ознаки (ця таблиця), ознаки власника пасіки, а для еталонних сімей ще мтДНК; якщо вони суперечать одне одному, сімʼю вважають сумнівною і повторюють пробу або роблять генетичний аналіз (9.6). ' +
       (s.purpose === 'P' ? '' : 'Ознайомче дослідження не є підставою для племінного обліку (9.8). ') +
-      '* обовʼязкова ознака. <a href="' + PUB('criteria') + '">Усі норми і джерела</a>.</p></div>';
+      '* обовʼязкова ознака. <a href="' + PUB('criteria') + '">Усі норми і джерела</a>.</p></details></div>';
   }
   /* Ознаки проби: середнє, стандартне відхилення, коефіцієнт варіації і n (методика 09, 9.1). */
   var MORPH_ROWS = [['ci_goetze', 'Кубітальний індекс за Гетце', '', 2], ['ci_alpatov', 'Кубітальний індекс за Алпатовим', '%', 1],
@@ -3329,12 +3344,12 @@
 
   function tabConclusion(host, d, id, edit) {
     var c = d.sample.conclusion || {}, sum = d.summary;
-    host.innerHTML = '<div class="tbl-wrap"><table class="tbl"><tbody>' +
+    host.innerHTML = '<div class="kv2">' +
       S.forms.sheets.conclusion.fields.filter(function (f) { return f.store === 'computed'; }).map(function (f) {
-        return '<tr><th>' + esc(f.label) + '</th><td class="num">' + fmt(sum[f.key]) + '</td></tr>';
-      }).join('') + '</tbody></table></div>' +
+        return '<div><span>' + esc(f.label) + '</span><b>' + fmt(sum[f.key]) + '</b></div>';
+      }).join('') + '</div>' +
       '<p class="small muted">Обчислено з крил і вимірювань. Нижче поля висновку (аркуш 6, методика розд. 9).</p>' +
-      '<form class="form cols card" id="cf">' + dictFields('conclusion', 'conclusion', c, { all: true }) +
+      '<form class="form cols cols3 card" id="cf">' + dictFields('conclusion', 'conclusion', c, { all: true }) +
       (edit ? '<div class="full btns"><button class="btn primary">Зберегти висновок</button></div>' : '') + '</form>';
     var f = qs('#cf');
     if (!edit) { qsa('input,select,textarea', f).forEach(function (el) { el.disabled = true; }); return; }

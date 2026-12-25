@@ -1016,3 +1016,41 @@ tr[data-pl].sel td, li[data-pl].sel { background: rgba(21,101,192,.14); box-shad
 .op-body .meas { padding: 0; border: 0; box-shadow: none; background: transparent; }
 .op-body .meas h3 { display: none; }
 .op-grid.op-solo { grid-template-columns: minmax(0, 1fr); } .op-solo .op-tw { max-height: calc(100vh - 200px); }
+/* Сторінка зразка (1.33.0): кнопки завантаження зверху, налаштування згорнуті; щільна сітка крил. */
+.drop-c { padding: .75rem 1rem; }
+.drop-c .btns { margin: 0; }
+.drop-set { margin-top: .4rem; text-align: left; font-size: .92rem; }
+.drop-set > summary { text-align: center; }
+.drop-set #drop-sum { color: var(--muted); }
+.wings-c { gap: .4rem; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); }
+.wings-c .wing img { height: 44px; aspect-ratio: auto; object-fit: cover; }
+.wings-c .wing .meta { padding: .25rem .45rem; font-size: .8rem; line-height: 1.3; }
+.wings-c .wing .badge { font-size: .7rem; padding: 0 .35rem; }
+@media (max-width: 600px) { .wings-c { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.kpis-c { gap: .4rem; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); }
+.kpis-c .kpi { padding: .45rem .7rem; }
+.kpis-c .kpi b { font-size: 1.2rem; }
+.kpis-c .kpi span { font-size: .78rem; line-height: 1.25; display: block; }
+.sub-row { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; justify-content: space-between; }
+.sub-row h3 { margin: 0 0 .15rem; }
+.sub-c { padding-top: .75rem; padding-bottom: .75rem; }
+.fs-d { background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: .6rem .9rem; margin: .5rem 0; }
+.fs-d > summary { cursor: pointer; min-height: 32px; }
+.fs-d[open] > summary { margin-bottom: .5rem; }
+.kv2 { display: grid; grid-template-columns: 1fr; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; background: var(--card); }
+.kv2 > div { display: flex; justify-content: space-between; gap: 1rem; padding: .3rem .7rem; border-bottom: 1px solid var(--line); font-size: .9rem; }
+.kv2 > div span { color: var(--muted); }
+.kv2 > div b { font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+@media (min-width: 720px) { .kv2 { grid-template-columns: 1fr 1fr; } .kv2 > div:nth-child(odd) { border-right: 1px solid var(--line); } }
+@media (min-width: 1100px) { .form.cols.cols3 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.form.cols3 .help { font-size: .78rem; }
+.rs-tabs { padding: .6rem 0 .3rem; }
+.kpis-c { grid-template-columns: repeat(auto-fill, minmax(116px, 1fr)); }
+#tab .callout.small { padding: .45rem .8rem; margin: .5rem 0; }
+[data-rsb] > .card:first-child { padding-top: .9rem; }
+[data-rsb] > .card:first-child > h3:first-child { margin-top: 0; }
+[data-rsb] .tbl td, [data-rsb] .tbl th { padding-top: .35rem; padding-bottom: .35rem; }
+.kv2 > div { padding: .2rem .7rem; }
+#cf.card { padding: .8rem 1rem; margin-top: .5rem; }
+#cf.form { gap: .5rem 1rem; }
+.kpis-c + .callout, #cls:empty { margin-top: .4rem; }
