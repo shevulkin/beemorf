@@ -564,7 +564,7 @@
         list.forEach(function (f, i) {
           var old = have[hs[i]];
           if (old) { dups.push(f.name === old.file ? f.name : f.name + ' = ' + old.file); return; }
-          var it = { id: ++Q.seq, file: f.name, rel: f.webkitRelativePath || f._rel || '', src: URL.createObjectURL(f), st: 'wait', hash: hs[i] };
+          var it = { id: ++Q.seq, file: f.name, rel: f.webkitRelativePath || f._rel || '', src: URL.createObjectURL(f), blob: f, st: 'wait', hash: hs[i] };
           have[hs[i]] = it; Q.items.push(it); Q.ack = false;
         });
         if (dups.length) toast((dups.length === 1 ? 'Це фото вже є в списку, пропущено: ' : 'Вже є в списку, пропущено ' + dups.length + ' фото: ') + dups.slice(0, 3).join('; ') + (dups.length > 3 ? '…' : ''), true);
@@ -617,6 +617,17 @@
       if (autoAvailable() && window.BMAuto.ready) window.BMAuto.ready().then(function () { calc(it); render(); }).catch(function () {});
     });
     render(); run();
+    // Незавершена робота з попереднього відкриття сторінки.
+    if (!Q.items.length && !single()) BMApi.workGet('quick').then(function (w) {
+      if (!w || !w.items || !w.items.length || Q.items.length) return;
+      var nw = w.items.filter(function (x) { return x.st === 'wait'; }).length, el = document.createElement('div');
+      el.className = 'card callout info'; el.id = 'q-resume';
+      el.innerHTML = '<p><b>Є незавершена робота</b> від ' + esc(new Date(w.at).toLocaleString('uk-UA', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })) + ': ' + w.items.length + ' фото' + (nw ? ', з них ще не пораховано ' + nw : '') + '. Фото й результати збережено лише на цьому пристрої.</p>' +
+        '<div class="btns"><button class="btn primary" type="button" id="q-res-go">Продовжити</button><button class="btn" type="button" id="q-res-new">Почати заново</button></div>';
+      var out = qs('#q-out'); if (!out) return; out.parentNode.insertBefore(el, out);
+      qs('#q-res-go').addEventListener('click', function () { el.remove(); qRestore(w); render(); run(); });
+      qs('#q-res-new').addEventListener('click', function () { el.remove(); BMApi.workDel('quick'); });
+    });
   }
   /* Конкретні проблеми фото з самих точок: які точки біля краю кадру (крило може бути обрізане)
      і які стоять незвично відносно типової форми крила (Прокрустове суміщення з еталонним крилом, з дзеркаленням). */
@@ -854,10 +865,10 @@
       if (ws.length < 2 && !nm.length && keep.st !== 'need') { it.st = keep.st; it.pct = 100; it.multi = false; render(); run(); return toast('Знайдено лише одне крило. Якщо крил більше, розкладіть їх так, щоб вони не торкались.'); }
       ws = ws.slice().sort(function (a, b) { return (a.n || 1e9) - (b.n || 1e9); });
       Q.maps = Q.maps || {};
-      Q.maps[it.id] = { src: it.src, file: it.file, w: it.w, h: it.h, cands: cands, rule: mi.numbering || null };
+      Q.maps[it.id] = { src: it.src, blob: it.blob, file: it.file, w: it.w, h: it.h, cands: cands, rule: mi.numbering || null };
       var at = Q.items.indexOf(it), rows = ws.map(function (w, k) {
         var info = w.info || {}, lab = w.label || ('К' + (k + 1)), cd = cands.filter(function (c) { return c.label === lab; })[0] || null, n = {
-          id: ++Q.seq, file: it.file + ' · ' + lab, wlabel: lab, cand: cd ? { cx: cd.cx, cy: cd.cy, lengthPx: cd.lengthPx } : null, rel: it.rel, src: it.src, hash: it.hash, w: it.w, h: it.h, manyOf: it.id,
+          id: ++Q.seq, file: it.file + ' · ' + lab, wlabel: lab, blob: it.blob, cand: cd ? { cx: cd.cx, cy: cd.cy, lengthPx: cd.lengthPx } : null, rel: it.rel, src: it.src, hash: it.hash, w: it.w, h: it.h, manyOf: it.id,
           landmarks: w.landmarks.map(function (p) { return p ? [+(+p[0]).toFixed(2), +(+p[1]).toFixed(2)] : null; }),
           asp: info.aspectFix || null, st: w.reliable ? 'ok' : 'check', info: info, warn: info.warning || '', pct: 100,
           atyp: (info.issues || []).indexOf('atypical') >= 0, ciWeak: info.ciReliable === false, ciNote: info.ciNote || '', raceNote: info.raceNote || '' };
@@ -866,7 +877,7 @@
       });
       // Невиміряні крила теж у списку, зі своїм номером і причиною.
       nm.forEach(function (c) {
-        rows.push({ id: ++Q.seq, file: it.file + ' · ' + c.label, wlabel: c.label, cand: { cx: c.cx, cy: c.cy, lengthPx: c.lengthPx }, rel: it.rel, src: it.src, hash: it.hash, w: it.w, h: it.h, manyOf: it.id,
+        rows.push({ id: ++Q.seq, file: it.file + ' · ' + c.label, wlabel: c.label, blob: it.blob, cand: { cx: c.cx, cy: c.cy, lengthPx: c.lengthPx }, rel: it.rel, src: it.src, hash: it.hash, w: it.w, h: it.h, manyOf: it.id,
           landmarks: null, st: 'need', pct: 100, info: { code: 'not_measurable', reasonCode: c.reasonCode, reasonText: c.reasonText, quality: 'none', qualityText: c.reasonText } });
       });
       rows.sort(function (a, b) { return (parseInt((a.wlabel || '').slice(1), 10) || 1e9) - (parseInt((b.wlabel || '').slice(1), 10) || 1e9); });
@@ -1697,9 +1708,36 @@
     if (stopped) return '<div class="card q-prog"><div><b>' + L('Зупинено.', 'Stopped.') + '</b> ' + L('Не пораховано ', 'Not analysed: ') + stopped + L(' з ', ' of ') + n + L(' фото.', ' photos.') + '</div><button class="btn primary" id="q-go">' + L('Продовжити', 'Continue') + '</button></div>';
     return '';
   }
+  /* Автозбереження «Крила» (1.25.0): фото й результати лежать на пристрої, після F5, «Назад» чи закритої вкладки
+     сторінка пропонує «Продовжити / Почати заново». Зберігаємо не частіше, ніж раз на 1,5 с. */
+  var QKEEP = ['id', 'file', 'rel', 'blob', 'hash', 'st', 'landmarks', 'w', 'h', 'asp', 'info', 'warn', 'atyp', 'ciWeak', 'ciNote', 'raceNote', 'noRace', 'excl', 'keepFam', 'bad', 'wlabel', 'cand', 'manyOf', 'multi'];
+  var qSaveT = null;
+  function qSave() {
+    if (qSaveT) return;
+    qSaveT = setTimeout(function () {
+      qSaveT = null;
+      var items = Q.items.filter(function (x) { return !x.demo && x.blob; });
+      if (!items.length) return;   // порожній список не стирає збережене: його стирають «Очистити» і «Почати заново»
+      // Дуже велика папка (понад 400 МБ фото) на пристрій не копіюється: браузер може відмовити або стерти все сховище.
+      if (items.reduce(function (a, x) { return a + (x.blob.size || 0); }, 0) > 400 * 1048576) return;
+      var maps = {}; Object.keys(Q.maps || {}).forEach(function (k) { var m = Q.maps[k]; maps[k] = { blob: m.blob, file: m.file, w: m.w, h: m.h, cands: m.cands, rule: m.rule }; });
+      BMApi.workPut('quick', { at: Date.now(), ppm: Q.ppm, sample: Q.sample, seq: Q.seq, ack: !!Q.ack, maps: maps,
+        items: items.map(function (x) { var o = {}; QKEEP.forEach(function (k) { if (x[k] !== undefined) o[k] = x[k]; }); if (o.st === 'run') o.st = 'wait'; return o; }) });
+    }, 1500);
+  }
+  function qRestore(w) {
+    Q.ppm = w.ppm || Q.ppm; Q.sample = w.sample || Q.sample; Q.seq = Math.max(Q.seq || 0, w.seq || 0); Q.ack = !!w.ack;
+    Q.maps = {}; Object.keys(w.maps || {}).forEach(function (k) { var m = w.maps[k]; Q.maps[k] = Object.assign({}, m, { src: m.blob ? URL.createObjectURL(m.blob) : '' }); });
+    var urls = {};
+    Q.items = (w.items || []).map(function (o) {
+      var it = Object.assign({}, o); it.src = urls[it.hash] || (urls[it.hash] = URL.createObjectURL(it.blob)); it.pct = it.st === 'wait' ? 0 : 100;
+      if (it.landmarks) calc(it); return it;
+    });
+  }
   function render() {
     var host = qs('#q-out');
     if (!host) return;
+    qSave();
     var st = qs('#q-start'); if (st) st.hidden = !!Q.items.length; // після першого фото велика зона ховається
     var op = qs('#q-opts'); if (op) op.hidden = !!Q.items.length && !Q.optsShown;
     if (!Q.items.length) { host.innerHTML = ''; return; }
@@ -1754,7 +1792,11 @@
     b('q-stop', function () { Q.items.forEach(function (x) { if (x.st === 'wait') x.st = 'stop'; }); render(); });
     b('q-go', function () { Q.items.forEach(function (x) { if (x.st === 'stop') x.st = 'wait'; }); render(); run(); });
     var drop = function (pred) {
-      Q.items = Q.items.filter(function (x) { if (pred(x)) { if (!x.demo) URL.revokeObjectURL(x.src); delete Q.open[x.id]; return false; } return true; });
+      var gone = Q.items.filter(pred);
+      Q.items = Q.items.filter(function (x) { return !pred(x); });
+      // Кілька крил одного скельця мають спільне фото: звільняємо його, лише коли воно більше нікому не потрібне.
+      gone.forEach(function (x) { delete Q.open[x.id]; if (!x.demo && !Q.items.some(function (y) { return y.src === x.src; })) URL.revokeObjectURL(x.src); });
+      if (!Q.items.length) BMApi.workDel('quick');
       render();
     };
     qsa('[data-del]').forEach(function (el) { el.addEventListener('click', function (e) { e.stopPropagation(); var id = el.getAttribute('data-del'); drop(function (x) { return String(x.id) === id; }); }); });
@@ -1762,7 +1804,7 @@
     b('q-clear', function () {
       if (!window.confirm(L('Прибрати всі крила зі сторінки?', 'Remove all wings from the page?'))) return;
       Q.items.forEach(function (x) { if (!x.demo) URL.revokeObjectURL(x.src); });
-      Q.items = []; Q.maps = {}; Q.run = null; Q.statSig = null; Q.at = null; qs('#q-edit').innerHTML = ''; render();
+      Q.items = []; Q.maps = {}; BMApi.workDel('quick'); Q.run = null; Q.statSig = null; Q.at = null; qs('#q-edit').innerHTML = ''; render();
     });
   }
 

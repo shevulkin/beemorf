@@ -43,8 +43,10 @@
     if (dbp) return dbp;
     dbp = new Promise(function (res, rej) {
       if (!root.indexedDB) return rej(new Error('no idb'));
-      var r = indexedDB.open('beemorf', 1);
-      r.onupgradeneeded = function () { var d = r.result; d.createObjectStore('get'); d.createObjectStore('out', { keyPath: 'id', autoIncrement: true }); };
+      var r = indexedDB.open('beemorf', 2);
+      // v2 (1.25.0): 'work' - незавершена робота сторінок (фото й точки «Крила»), щоб F5 чи закрита вкладка її не губили.
+      r.onupgradeneeded = function () { var d = r.result, has = function (n) { return d.objectStoreNames.contains(n); };
+        if (!has('get')) d.createObjectStore('get'); if (!has('out')) d.createObjectStore('out', { keyPath: 'id', autoIncrement: true }); if (!has('work')) d.createObjectStore('work'); };
       r.onsuccess = function () { res(r.result); }; r.onerror = function () { rej(r.error); };
     });
     dbp.catch(function () { dbp = null; });
@@ -177,9 +179,13 @@
       // Копії моделей розпізнавання (закритий тест) теж прибираємо: наступний вхід отримає їх знову після перевірки доступу.
       var models = root.caches ? caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.open(k).then(function (c) {
         return c.keys().then(function (rs) { return Promise.all(rs.filter(function (r) { return /\/assets\/data\/wing_/.test(r.url); }).map(function (r) { return c.delete(r); })); }); }); })); }).catch(function () {}) : null;
-      return Promise.all([tx('get', 'readwrite', function (st) { st.clear(); }), tx('out', 'readwrite', function (st) { st.clear(); }), models]).catch(function () {}).then(emit);
+      return Promise.all([tx('get', 'readwrite', function (st) { st.clear(); }), tx('out', 'readwrite', function (st) { st.clear(); }), tx('work', 'readwrite', function (st) { st.clear(); }), models]).catch(function () {}).then(emit);
     },
     cached: cacheGet,
+    /* Незавершена робота на цьому пристрої (лише свого користувача). Фото лишаються тільки тут і стираються з «Очистити» чи виходом. */
+    workPut: function (k, v) { return uid ? tx('work', 'readwrite', function (st) { st.put(v, uid + '|' + k); }).catch(function () {}) : Promise.resolve(); },
+    workGet: function (k) { return uid ? tx('work', 'readonly', function (st) { return st.get(uid + '|' + k); }).catch(function () { return null; }) : Promise.resolve(null); },
+    workDel: function (k) { return uid ? tx('work', 'readwrite', function (st) { st.delete(uid + '|' + k); }).catch(function () {}) : Promise.resolve(); },
     /* Завантаження з поступом (fetch його не показує, тому XHR). */
     upload: function (path, form, onProgress, opts) {
       if (opts && opts.queue && uid) return root.BMApi.upload(path, form, onProgress).catch(function (e) {
