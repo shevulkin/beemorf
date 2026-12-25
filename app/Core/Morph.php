@@ -243,14 +243,65 @@ class Morph
     }
 
     /** Повертає збережений результат або рахує й зберігає його (списки й звіти читають готове поле). */
+    /** Правило висновку. Змінили, що входить у висновок (як ДЗ 25.12.2026), - змінюйте RULE: старі підсумки позначаться, а
+        адміністратор побачить «було → стане» і сам натисне «Перерахувати» (Адміністрування → Огляд). */
+    public const RULE = '2026-12-25-ds';
+
+    /** Короткий підпис вердикту для порівняння: джерело | раса: k/n. */
+    public static function sig(array $verdict): array
+    {
+        $o = [];
+        foreach ($verdict as $src) foreach ($src['races'] as $r) $o[] = $src['name'] . ' | ' . $r['name'] . ': ' . $r['k'] . ' з ' . $r['n'];
+        return $o;
+    }
+
+    private static function save(int $sampleId, array $r): array
+    {
+        $r['norms_ver'] = Settings::normsVersion();
+        $r['calc_at'] = gmdate('Y-m-d\\TH:i:s\\Z');
+        $r['rule'] = self::RULE;
+        DB::query('UPDATE samples SET summary_cache = ?, norms_ver = ? WHERE id = ?', [json_encode($r, JSON_UNESCAPED_UNICODE), $r['norms_ver'], $sampleId]);
+        return $r;
+    }
+
     public static function cached(int $sampleId, ?string $cache, array $sheets, array $manual): array
     {
         $c = $cache ? json_decode($cache, true) : null;
-        if (is_array($c) && isset($c['stats'])) return $c;
+        if (is_array($c) && isset($c['stats']) && ($c['rule'] ?? '') === self::RULE) return $c;
         $r = self::forSample($sheets, $manual);
-        $r['norms_ver'] = Settings::normsVersion();
-        $r['calc_at'] = gmdate('Y-m-d\\TH:i:s\\Z');
-        DB::query('UPDATE samples SET summary_cache = ?, norms_ver = ? WHERE id = ?', [json_encode($r, JSON_UNESCAPED_UNICODE), $r['norms_ver'], $sampleId]);
-        return $r;
+        if (!is_array($c) || !isset($c['stats'])) return self::save($sampleId, $r);
+        // Підсумок пораховано за старим правилом. Висновок той самий - тихо оновлюємо; інший - лишаємо старий з позначкою,
+        // доки адміністратор не перерахує (самі не перераховуємо).
+        if (self::sig($c['verdict'] ?? []) === self::sig($r['verdict'])) return self::save($sampleId, $r);
+        return $c + ['old_rule' => true];
+    }
+
+    /** Проби, чий збережений підсумок за новим правилом був би іншим. Лише читає. */
+    public static function ruleDiff(): array
+    {
+        $out = [];
+        foreach (DB::all("SELECT id, code, summary_cache, morph_manual FROM samples WHERE summary_cache IS NOT NULL AND summary_cache NOT LIKE ?", ['%"rule":"' . self::RULE . '"%']) as $s) {
+            $c = json_decode((string)$s['summary_cache'], true);
+            if (!is_array($c) || !isset($c['verdict'])) continue;
+            $r = self::forSample(Forms::sampleSheets((int)$s['id']), json_decode((string)($s['morph_manual'] ?? ''), true) ?: []);
+            $a = self::sig($c['verdict']); $b = self::sig($r['verdict']);
+            if ($a === $b) continue;
+            $out[] = ['id' => (int)$s['id'], 'code' => $s['code'], 'calc_at' => $c['calc_at'] ?? null,
+                      'was' => array_values(array_diff($a, $b)), 'will' => array_values(array_diff($b, $a)), 'new' => $r, 'old' => $c];
+        }
+        return $out;
+    }
+
+    /** Перерахунок за новим правилом (кнопка адміністратора). Старий підсумок з датою - у журнал дій. */
+    public static function recomputeRule(): int
+    {
+        $n = 0;
+        foreach (self::ruleDiff() as $d) {
+            Api::audit('verdict.recompute', 'sample ' . ($d['code'] ?: '#' . $d['id']), json_encode(['rule' => self::RULE, 'old_calc_at' => $d['calc_at'],
+                'old' => $d['was'], 'new' => $d['will'], 'old_verdict' => $d['old']['verdict'] ?? null], JSON_UNESCAPED_UNICODE));
+            self::save($d['id'], $d['new']);
+            $n++;
+        }
+        return $n;
     }
 }

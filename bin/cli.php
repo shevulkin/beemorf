@@ -60,20 +60,10 @@ try {
             break;
 
         case 'verdict-diff':
-            // Лише читає: у яких проб збережений підсумок (summary_cache) відрізняється від порахованого зараз.
-            // Запускати перед оновленням, що змінює правила висновку; нічого не записує.
-            $nd = 0;
-            foreach (DB::all('SELECT id, code, summary_cache, morph_manual FROM samples ORDER BY id') as $s) {
-                $old = json_decode((string)($s['summary_cache'] ?? ''), true);
-                if (!is_array($old) || !isset($old['verdict'])) continue;
-                $new = Morph::forSample(Forms::sampleSheets((int)$s['id']), json_decode((string)($s['morph_manual'] ?? ''), true) ?: []);
-                $sig = function ($v) { $o = []; foreach ($v as $src) foreach ($src['races'] as $r) $o[] = $src['name'] . '|' . $r['id'] . ':' . $r['k'] . '/' . $r['n']; return $o; };
-                $a = $sig($old['verdict']); $b = $sig($new['verdict']);
-                if ($a === $b) continue;
-                $nd++;
-                echo ($s['code'] ?: '#' . $s['id']) . ': ' . implode(', ', array_slice(array_diff($a, $b), 0, 6)) . "  →  " . implode(', ', array_slice(array_diff($b, $a), 0, 6)) . "\n";
-            }
-            echo "Проб зі зміненим підсумком: $nd\n";
+            // Лише читає: які проби за новим правилом висновку (Morph::RULE) отримають інший підсумок.
+            $items = Morph::ruleDiff();
+            foreach ($items as $d) echo ($d['code'] ?: '#' . $d['id']) . ': ' . implode('; ', $d['was']) . '  →  ' . implode('; ', $d['will']) . "\n";
+            echo 'Проб зі зміненим підсумком: ' . count($items) . "\n";
             break;
         case 'recompute':
             // Сирі дані (точки, розміри, масштаб) - джерело правди. Усе похідне в wings і summary_cache - лише кеш.

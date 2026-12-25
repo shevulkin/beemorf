@@ -2781,6 +2781,7 @@
   }
   function morphVerdict(m, s, id) {
     if (!m || !m.verdict || !m.verdict.length) return '';
+    var oldRule = m.old_rule ? '<p class="small callout">Пораховано за старим правилом (' + esc((m.calc_at || '').slice(0, 10)) + '). Відтоді змінилось, що входить у висновок: автоматичне дискоїдальне зміщення тепер лише показуємо «попередньо». Перерахунок запускає адміністратор.</p>' : '';
     var ua = m.verdict.filter(function (x) { return x.races.some(function (r) { return r.group !== 'intl'; }); });
     var intl = m.verdict.filter(function (x) { return x.races.every(function (r) { return r.group === 'intl'; }); });
     var bad = function (r) { return r.checks.filter(function (c) { return c.ok === false; }).map(function (c) { return c.label; }); };
@@ -2815,7 +2816,7 @@
     var headline = lead ? '<p class="lead-v">Проба найближча до раси <b>' + esc(lead) + '</b>: у нормі ' + esc(lines[lead].join('; ')) + '.</p>' : '';
     var title = s.purpose === 'P' ? 'Висновок про расову належність за класичними ознаками' : 'Орієнтовна оцінка расової належності';
     var must = m.must_missing || [];
-    return '<div class="card"><h3>' + title + '</h3>' +
+    return '<div class="card"><h3>' + title + '</h3>' + oldRule +
       (must.length ? '<div class="callout">Для висновку за методикою бракує обовʼязкових ознак: <b>' + esc(must.join(', ')) + '</b>. ' +
         '<a href="#/sample/' + id + '/body">Внести вимірювання</a> (по бджолах або середнє, SD і n як у бланку).</div>' : '') + headline +
       (ua.length ? '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Норми</th><th>Найближча раса</th><th>Ознак у нормі</th><th>Що не так</th></tr></thead><tbody>' +
@@ -3948,7 +3949,26 @@
       });
     }).catch(fail);
   }
+  /* Змінилось правило висновку (Morph::RULE): список проб «було → стане», перераховує лише адміністратор кнопкою. */
+  function verdictCard(host) {
+    BMApi.get('/admin/verdicts').then(function (d) {
+      var it = d.items || []; if (!it.length) return;
+      var el = document.createElement('div'); el.className = 'card'; el.id = 'vd-card';
+      el.innerHTML = '<h3>Підсумки проб за старим правилом: ' + it.length + '</h3>' +
+        '<p class="small">Змінилось, що входить у висновок про расу: автоматичне дискоїдальне зміщення тепер лише показуємо з позначкою «попередньо», у висновок воно не входить. Внесене вручну враховується, як і раніше. ' +
+        'У цих проб підсумок за новим правилом буде інший. Доки ви не натиснете «Перерахувати», лишається старий з позначкою «пораховано за старим правилом». Тексти виданих і збережених офіційних висновків не змінюються.</p>' +
+        '<div class="tbl-wrap"><table class="tbl small"><tr><th>Проба</th><th>Пораховано</th><th>Було</th><th>Стане</th></tr>' + it.map(function (x) {
+          return '<tr><td>' + esc(x.code || '#' + x.id) + '</td><td>' + esc((x.calc_at || '').slice(0, 10)) + '</td><td>' + x.was.map(esc).join('<br>') + '</td><td>' + x.will.map(esc).join('<br>') + '</td></tr>'; }).join('') + '</table></div>' +
+        '<p class="small muted">Старий підсумок з датою збережеться в журналі дій.</p><button class="btn primary" type="button" id="vd-go">Перерахувати ' + it.length + ' ' + plural(it.length, 'пробу', 'проби', 'проб') + '</button>';
+      if (host.parentNode) host.parentNode.insertBefore(el, host);
+      qs('#vd-go', el).addEventListener('click', function () {
+        if (!window.confirm('Перерахувати підсумки ' + it.length + ' ' + plural(it.length, 'проби', 'проб', 'проб') + ' за новим правилом? Старі збережуться в журналі дій.')) return;
+        BMApi.post('/admin/verdicts/recompute', {}).then(function (r) { toast('Перераховано: ' + r.n); el.remove(); }).catch(fail);
+      });
+    }).catch(function () {});
+  }
   function adminOverview(host) {
+    verdictCard(host);
     Promise.all([BMApi.get('/admin/overview'), BMApi.get('/admin/users')]).then(function (rr) {
       var d = rr[0], s = d.stats, y = d.system;
       host.innerHTML = peopleCard(rr[1]) + testCard(s.test_rows) + '<div class="grid">' + [

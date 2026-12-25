@@ -91,6 +91,8 @@ class Api
         ['POST', '/admin/users/(\d+)',          'adminUserSave'],
         ['POST', '/admin/users/(\d+)/delete',   'adminUserDelete'],
         ['GET',  '/admin/audit',                'adminAudit'],
+        ['GET',  '/admin/verdicts',             'adminVerdicts'],
+        ['POST', '/admin/verdicts/recompute',   'adminVerdictsRecompute'],
         ['GET',  '/admin/stats',                'adminStats'],
         ['GET',  '/admin/stats/rows',           'adminStatsRows'],
         ['POST', '/admin/stats/clear',          'adminStatsClear'],
@@ -1190,6 +1192,21 @@ class Api
         DB::query('DELETE FROM users WHERE id = ?', [$id]);
         self::audit('user.delete', 'user:' . $id, $u['email']);
         json_response(['ok' => true]);
+    }
+
+    private static function adminVerdicts(): void
+    {
+        self::admin();
+        json_response(['ok' => true, 'rule' => Morph::RULE, 'items' => array_map(fn($d) => ['id' => $d['id'], 'code' => $d['code'], 'calc_at' => $d['calc_at'], 'was' => $d['was'], 'will' => $d['will']], Morph::ruleDiff())]);
+    }
+
+    private static function adminVerdictsRecompute(): void
+    {
+        self::admin();
+        if (Auth::testMode()) api_error('У тестовому режимі перерахунок вимкнено.', 403);
+        $n = Morph::recomputeRule();
+        self::audit('verdict.recompute_all', Morph::RULE, 'проб перераховано: ' . $n);
+        json_response(['ok' => true, 'n' => $n]);
     }
 
     private static function adminAudit(): void
