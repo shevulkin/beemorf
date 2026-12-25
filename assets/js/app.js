@@ -225,26 +225,43 @@
 
   function nav(path) {
     path = path || location.hash.replace(/^#/, '').split('?')[0];
-    var items = [[PUB('quick'), L('Крило', 'Wing')]];
+    /* 1.26.0: на виду 4–5 головних пунктів, решта в «Ще» (на телефоні підписи більше не обрізаються). */
+    var items = [[PUB('quick'), L('Крило', 'Wing')]], more = [];
     if (S.me) {
       items.push(['#/proboscis', 'Хоботок']);
       items.push(['#/cabinet', 'Кабінет']);
-      items.push(['#/docs', 'Документи']);
-      if (isExpert()) items.push(['#/review', 'Рецензії']);
-      if (isStaff()) items.push(['#/orders', 'Замовлення']);
-      if (isAdmin()) items.push([S.accPending ? '#/admin/overview' : '#/admin', '<span class="nav-b">' + (window.innerWidth < 700 ? 'Адмін' : 'Адміністрування') +
+      if (isStaff()) (window.innerWidth < 700 ? more : items).push(['#/orders', 'Замовлення']);   // на телефоні 5 пунктів, щоб підписи не обрізались
+      more.push(['#/docs', 'Документи']);
+      if (isExpert()) more.push(['#/review', 'Рецензії']);
+      if (isAdmin()) more.push([S.accPending ? '#/admin/overview' : '#/admin', '<span class="nav-b">Адміністрування' +
         (S.accPending ? '<b class="nav-cnt" title="Запити на доступ">' + S.accPending + '</b>' : '') + '</span>']);
-      if (window.innerWidth >= 700) items.push([PUB('help'), 'Довідка']);
-      items.push(['#/profile', S.me.picture ? '<img class="avatar" src="' + esc(S.me.picture) + '" alt="Профіль" referrerpolicy="no-referrer">' : 'Профіль']);
-      if (window.innerWidth >= 700) items.push(['#/logout', 'Вийти']); // на телефоні вихід у Профілі, нижня панель тісна
+      more.push(['#/outbox', 'Чекає надсилання']);
+      more.push([PUB('help'), 'Довідка']);
+      more.push(['#/logout', 'Вийти']);
     } else {
       items.push([PUB('help'), L('Довідка', 'Help')]);
-      items.push([loginHref(), L('Увійти', 'Sign in')]);
+      items.push([loginHref(), (S.google ? '<span class="nav-login"><span class="g-ic">' + googleIcon() + '</span>' : '<span class="nav-login">') + L('Увійти', 'Sign in') + '</span>']);
     }
-    $nav.innerHTML = items.map(function (it) {
-      var active = it[0].charAt(0) === '#' ? ('#' + path).indexOf(it[0]) === 0 : it[0] === PUB(path.replace(/^\//, ''));
-      return '<a href="' + it[0] + '"' + (active ? ' class="on"' : '') + '>' + (it[1].charAt(0) === '<' ? it[1] : esc(it[1])) + '</a>';
-    }).join('');
+    var on = function (h) { return h.charAt(0) === '#' ? ('#' + path).indexOf(h) === 0 : h === PUB(path.replace(/^\//, '')); };
+    var a = function (it) { return '<a href="' + it[0] + '"' + (on(it[0]) ? ' class="on"' : '') + '>' + (it[1].charAt(0) === '<' ? it[1] : esc(it[1])) + '</a>'; };
+    var moreOn = more.some(function (it) { return on(it[0]); });
+    $nav.innerHTML = items.map(a).join('') +
+      (more.length ? '<span class="nav-more-w"><button type="button" class="nav-more' + (moreOn ? ' on' : '') + '" aria-expanded="false" aria-haspopup="true">Ще' +
+        (S.accPending ? '<b class="nav-cnt">' + S.accPending + '</b>' : '') + '</button></span>' : '') +
+      (S.me ? '<a href="#/profile"' + (on('#/profile') ? ' class="on"' : '') + '>' + (S.me.picture ? '<img class="avatar" src="' + esc(S.me.picture) + '" alt="Профіль" referrerpolicy="no-referrer">' : 'Профіль') + '</a>' : '');
+    // Список «Ще» живе поза меню: меню прокручується вбік, а на телефоні має розмиття, і те й те обрізало б список.
+    var pop = document.getElementById('nav-pop'); if (pop) pop.remove();
+    var mb = $nav.querySelector('.nav-more');
+    if (mb) {
+      pop = document.createElement('nav'); pop.id = 'nav-pop'; pop.className = 'nav-pop'; pop.hidden = true; pop.setAttribute('aria-label', 'Ще');
+      pop.innerHTML = more.map(a).join(''); document.body.appendChild(pop);
+      var shut = function () { pop.hidden = true; mb.setAttribute('aria-expanded', 'false'); document.removeEventListener('click', out, true); };
+      var out = function (e) { var t = e.target; if (!t.closest || !(t.closest('.nav-more-w') || t.closest('#nav-pop')) || t.closest('#nav-pop a')) setTimeout(shut, 0); };
+      mb.addEventListener('click', function () { if (!pop.hidden) return shut(); pop.hidden = false; mb.setAttribute('aria-expanded', 'true');
+        // Меню прокручується вбік (overflow), тож список ставимо поверх сторінки біля кнопки.
+        if (window.innerWidth > 700) { var rc = mb.getBoundingClientRect(); pop.style.top = (rc.bottom + 6) + 'px'; pop.style.right = Math.max(8, window.innerWidth - rc.right) + 'px'; } document.addEventListener('click', out, true); });
+      $nav.addEventListener('keydown', function (e) { if (e.key === 'Escape') shut(); });
+    }
   }
 
   // ───────────────────────────────────────────── сторінки ───
@@ -3535,7 +3552,7 @@
       var ov = document.createElement('div'); ov.className = 'pe-ov'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true');
       ov.innerHTML = '<div class="pe-box"><div class="pe-head"><b>' + (mode === 'scale' ? 'Масштаб за лінійкою' : esc(p ? p.label : 'Новий хоботок') + ': точки') + '</b>' +
         '<span class="pe-zoom"><button type="button" class="btn sm" data-z="-1" aria-label="Зменшити">−</button><button type="button" class="btn sm" data-z="1" aria-label="Збільшити">+</button></span></div>' +
-        '<p class="small pe-hint">' + (mode === 'scale' ? 'Поставте дві точки на рисках лінійки й укажіть відстань між ними.' : 'Перетягніть точки: <b>1</b> - основа підборіддя, <b>5</b> - край ложечки, між ними - уздовж хоботка. Стрілки рухають вибрану точку.') + '</p>' +
+        '<p class="small pe-hint">' + (mode === 'scale' ? 'Поставте дві точки на рисках лінійки й укажіть відстань між ними.' : 'Перетягніть точки: <b>1</b> - основа підборіддя, <b>5</b> - край ложечки, між ними - уздовж хоботка.' + (window.matchMedia && matchMedia('(pointer: fine)').matches ? ' Стрілки рухають вибрану точку, коліщатко збільшує.' : ' Кнопка «+» збільшує, під пальцем зʼявляється лупа; фото можна посунути пальцем.')) + '</p>' +
         '<div class="pe-view"><canvas></canvas><canvas class="pe-loupe" width="140" height="140" hidden></canvas></div>' +
         '<p class="pe-info" aria-live="polite"></p>' +
         (mode === 'scale' ? '<div class="field pe-mm"><label for="pe-mm">Відстань між точками, мм</label><input id="pe-mm" inputmode="decimal" value="' + esc(mm) + '"></div>' : '') +
@@ -3600,8 +3617,8 @@
         var d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]; if (!d || /INPUT/.test((e.target || {}).tagName)) return;
         e.preventDefault(); var st = (e.shiftKey ? 5 : 1) / Math.max(1, sc); pts[sel] = [pts[sel][0] + d[0] * st, pts[sel][1] + d[1] * st]; moved = true; paint(); calc();
       };
-      var close = function () { document.removeEventListener('keydown', key); ov.remove(); };
-      document.addEventListener('keydown', key);
+      var close = function () { document.removeEventListener('keydown', key); window.removeEventListener('hashchange', close); ov.remove(); };
+      document.addEventListener('keydown', key); window.addEventListener('hashchange', close);   // перехід на іншу сторінку чи «Назад» закриває редактор
       var mi = qs('#pe-mm', ov); if (mi) mi.addEventListener('input', calc);
       qs('#pe-no', ov).addEventListener('click', close);
       var au = qs('#pe-auto', ov); if (au) au.addEventListener('click', function () {
