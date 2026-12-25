@@ -714,3 +714,29 @@ body.test-on .top { top: var(--tbh, 0px); }
 .meas-obj-l { list-style: none; padding-left: 0; }
 .meas-obj-l li { margin: .15rem 0; }
 .obj-lb { display: inline-block; min-width: 2.4em; }
+
+/* 1.25.1: лаконічніше. Розміри плавно залежать від ширини екрана; заголовок лише на 1–2 рівні помітніший за текст. */
+h1 { font-size: clamp(1.45rem, 1.05rem + 1.1vw, 1.85rem); }
+h2 { font-size: clamp(1.1rem, 1rem + .35vw, 1.25rem); }
+.hero { padding: 1.2rem 0 .4rem; }
+.hero-top { padding: clamp(.8rem, 3vw, 2rem) 0 .6rem; }
+.hero h1, .hero-top h1, .gate-hero h1 { font-size: clamp(1.6rem, 1.1rem + 1.7vw, 2.25rem); line-height: 1.12; margin-bottom: .5rem; }
+.hero p { font-size: clamp(1rem, .95rem + .3vw, 1.15rem); max-width: 36rem; line-height: 1.5; margin-bottom: .6rem; }
+.hero-note { display: inline-block; font-size: .92rem !important; line-height: 1.45; padding: .4rem .85rem; max-width: 36rem !important; }
+.hero-act { max-width: none; flex-direction: row; flex-wrap: wrap; justify-content: center; align-items: center; margin-top: .8rem; }
+.hero-act .btn.big { width: auto; min-width: 15rem; padding-left: 1.4rem; padding-right: 1.4rem; }
+@media (max-width: 700px) { .hero-act { flex-direction: column; align-items: stretch; } .hero-act .btn.big { width: 100%; } }
+/* Єдиний вхід: «Увійти» з позначкою Google у меню - угорі праворуч, на телефоні в нижньому меню. */
+.nav-login { display: inline-flex; align-items: center; gap: .4rem; font-weight: 600; }
+.nav-login .g-ic { padding: 2px; box-shadow: 0 0 0 1px var(--line); }
+.nav-login .g-ic svg { width: 14px; height: 14px; }
+#nav a:has(.nav-login) { opacity: 1; background: var(--accent-soft); color: var(--accent-ink); }
+@media (max-width: 700px) { .nav-login { flex-direction: column; gap: .15rem; } }
+.hero p:not(.hero-note) { max-width: 44rem; }
+.hero .ver-line, .hero > .small.muted:last-child { display: block; }
+.hero .ver-tag { display: block; margin-top: .5rem; }
+.hero .hero-note { max-width: 42rem !important; }
+.gate-hero p:not(.hero-note) { max-width: 44rem; }
+/* Рядок тексту до ~75 знаків: довші важко читати. Таблиці, картки й форми не обмежуються. */
+main p { max-width: 75ch; }
+.hero p, .hero-note { margin-left: auto; margin-right: auto; }

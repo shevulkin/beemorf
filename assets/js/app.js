@@ -117,11 +117,12 @@
     return '<img class="hero-logo lg-l" src="' + b + 'logo' + sx + '.svg" alt="' + (en ? 'BeeMorf: honey bee morphometrics' : 'BeeMorf: морфометрія бджоли') + '" width="400" height="207">' +
       '<img class="hero-logo lg-d" src="' + b + 'logo-dark' + sx + '.svg" alt="" width="400" height="207">';
   }
+  var GATE_NOTE = 'Закрите тестування: щоб завантажувати фото, <b>увійдіть</b> через Google і попросіть доступ.';
   function gatePitch() {
-    return '<section class="hero hero-top gate-hero">' + heroLogo() + '<h1>BeeMorf: морфометрія бджоли за фото крила</h1>' +
-      '<p>Сфотографуйте праве переднє крило, і BeeMorf за кілька секунд сам поставить 19 точок, порахує кубітальний індекс та інші ознаки й покаже, яким нормам рас вони відповідають.</p>' +
-      '<div class="btns hero-act">' + gBtn() + '</div>' +
-      '<p class="hero-note">Сайт у закритому тестуванні: ми перевіряємо точність розпізнавання. Увійдіть через Google і попросіть доступ, це безкоштовно.</p>' + verTag() + '</section>' +
+    // 1.25.1: логотип уже в шапці, вхід один («Увійти» в меню), тому тут лише заголовок, одне речення й рядок про тест.
+    return '<section class="hero hero-top gate-hero"><h1>Морфометрія бджоли за фото крила</h1>' +
+      '<p>Сфотографуйте праве переднє крило: сайт сам поставить 19 точок і порівняє індекси з нормами рас.</p>' +
+      '<p class="hero-note">' + GATE_NOTE + '</p>' + verTag() + '</section>' +
       '<div class="gate-grid"><figure class="card gate-fig"><canvas id="gate-demo"></canvas><figcaption class="small muted">Приклад: 19 точок крила за методикою. ' +
       'Помаранчева і синя лінії - жилки a і b, з них кубітальний індекс.</figcaption></figure>' +
       '<div class="card gate-list"><h2>Що ви отримаєте</h2><ul>' +
@@ -238,7 +239,7 @@
       if (window.innerWidth >= 700) items.push(['#/logout', 'Вийти']); // на телефоні вихід у Профілі, нижня панель тісна
     } else {
       items.push([PUB('help'), L('Довідка', 'Help')]);
-      items.push([loginHref(), L('Увійти', 'Sign in')]);
+      items.push([loginHref(), (S.google ? '<span class="nav-login"><span class="g-ic">' + googleIcon() + '</span>' : '<span class="nav-login">') + L('Увійти', 'Sign in') + '</span>']);
     }
     $nav.innerHTML = items.map(function (it) {
       var active = it[0].charAt(0) === '#' ? ('#' + path).indexOf(it[0]) === 0 : it[0] === PUB(path.replace(/^\//, ''));
@@ -250,21 +251,21 @@
   function home() {
     /* Головна дія видна одразу без прокручування: заголовок, одне речення, кнопка. Опис методики нижче.
        Закритий тест: гість не може завантажити фото, тому головна кнопка для нього - «Увійти через Google». */
-    var gate = S.closed && !S.access, one = gate && S.guestSingle, act, sub = '', note = '';
+    /* 1.25.1: логотип є в шапці, тож тут його не повторюємо. Вхід один - «Увійти» в меню (угорі, на телефоні внизу);
+       гостеві під час закритого тесту головна дія саме вхід, і рядок під описом каже про це. */
+    var gate = S.closed && !S.access, one = gate && S.guestSingle, act = '', sub = '', note = '';
     if (!gate) act = '<a class="btn primary big" href="' + PUB('quick') + '">Завантажити фото крил</a>';
     else if (one) { act = '<a class="btn primary big" href="' + PUB('quick') + '">Перевірити одне крило</a>';
-      note = 'Сайт у закритому тестуванні: без входу можна перевірити одне крило. Сімʼї й проби - для учасників тестування.'; }
-    else if (!S.me) { act = gBtn();
-      note = 'Сайт у закритому тестуванні. Щоб завантажити фото крил, увійдіть і попросіть доступ.'; }
+      note = 'Закрите тестування: без входу можна перевірити одне крило.'; }
+    else if (!S.me) note = GATE_NOTE;
     else { act = '<a class="btn primary big" href="#/quick">Попросити доступ</a>';
-      note = 'Сайт у закритому тестуванні. Завантажувати фото можуть учасники тестування.'; }
-    if (S.me && !gate) sub = '<a class="btn big" href="#/cabinet">Мій кабінет: пасіки, сім\'ї, проби</a>';
-    else if (!S.me && (!gate || one)) sub = gBtn('Увійти, щоб зберігати пасіки й проби', '');
+      note = 'Закрите тестування: фото завантажують учасники тесту.'; }
+    if (S.me && !gate) sub = '<a class="btn big" href="#/cabinet">Мій кабінет</a>';
     set(
-      '<section class="hero hero-top">' + heroLogo() + '<h1>Морфологія медоносної бджоли</h1>' +
-      '<p>Сфотографуйте праве переднє крило, і BeeMorf сам поставить 19 точок, порахує індекси й порівняє з нормами рас.</p>' +
-      (note ? '<p class="hero-note">' + esc(note) + '</p>' : '') +
-      '<div class="btns hero-act">' + act + (sub ? sub : '') + '</div>' + verTag() + '</section>' +
+      '<section class="hero hero-top"><h1>Морфологія медоносної бджоли</h1>' +
+      '<p>Фото правого переднього крила: 19 точок, індекси й порівняння з нормами рас.</p>' +
+      (note ? '<p class="hero-note">' + note + '</p>' : '') +
+      (act || sub ? '<div class="btns hero-act">' + act + sub + '</div>' : '') + verTag() + '</section>' +
       '<h2>Що визначає BeeMorf</h2>' +
       '<div class="feat">' +
       '<div class="card"><b>Крило за секунди</b><p>Кубітальний індекс та інші ознаки крила з одного фото, і з якими расами вони збігаються.</p></div>' +
