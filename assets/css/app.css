@@ -811,6 +811,7 @@ main p { max-width: 75ch; }
   .st, .st tbody { display: block; width: 100%; } .st thead { display: none; }
   .st tr { display: grid; grid-template-columns: 1.9rem 1fr 4.4rem 2.8rem; align-items: center; column-gap: .4rem; row-gap: .3rem; border-bottom: 1px solid var(--line); padding: .4rem 0; }
   .st tr td { display: block; border: 0; padding: 0; width: auto !important; }
+  .st tr:not(.sub) td:nth-child(2) { grid-column: 2 / 4; grid-row: 1; }
   .st td.q { grid-column: 2 / 4; grid-row: 2; }
   .st td.f { grid-column: 2 / 4; grid-row: 3; }
   .st td.more { grid-row: 1; grid-column: 4; }
@@ -871,3 +872,11 @@ main p { max-width: 75ch; }
 .rd-agg .rd-site td { background: var(--soft, #f6f3ec); }
 .rd-agg .rd-tot td { border-top: 2px solid var(--line); }
 @media (max-width: 700px) { .rd-agg thead { display: none; } .rd-agg, .rd-agg tbody, .rd-agg tr, .rd-agg td { display: block; } .rd-agg tr { padding: .35rem .4rem; border-bottom: 1px solid var(--line); } .rd-agg td { border: 0; padding: .05rem 0; } .rd-agg td[data-h]::before { content: attr(data-h) ': '; color: var(--muted); } }
+/* Клієнт, який уже звертався (1.28.0) */
+.lab-cl:empty { display: none; }
+.lab-cl { margin: -.3rem 0 .6rem; }
+.lab-cl-l { display: flex; flex-direction: column; gap: .2rem; border: 1px solid var(--line); border-radius: 10px; padding: .3rem; background: var(--card); max-width: 40rem; }
+.lab-cl-i { text-align: left; border: 0; background: none; font: inherit; color: var(--ink); padding: .5rem .6rem; min-height: 44px; border-radius: 8px; cursor: pointer; }
+.lab-cl-i:hover, .lab-cl-i:focus-visible { background: var(--card-2); }
+.lab-cl .chip { border: 1px solid var(--line); background: var(--card-2); border-radius: 999px; padding: .35rem .8rem; font: inherit; font-size: .9rem; cursor: pointer; min-height: 44px; color: var(--ink); margin: .15rem .2rem 0 0; }
+tr[data-pl].sel td, li[data-pl].sel { background: rgba(21,101,192,.14); box-shadow: inset 3px 0 0 #1565c0; }

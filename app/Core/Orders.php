@@ -38,6 +38,8 @@ class Orders
         'cancelled' => 'Скасовано',
     ];
     public const KINDS = ['photo' => 'Лише фото крил', 'visit' => 'Виїзд на пасіку', 'post' => 'Поштою'];
+    /** Як зразки потрапили до лабораторії (замовлення лабораторії, received.how). */
+    public const LAB_HOW = ['self' => 'Відібрали самі на пасіці', 'post' => 'Надіслали', 'brought' => 'Принесли'];
 
     /** Позначка на кожному висновку, доки кафедра не вирішила, чи видає офіційні висновки. */
     public const DISCLAIMER = 'Тестовий висновок, не офіційний документ. Пораховано за фото крил на сайті BeeMorf і перевірено людьми, але це не висновок за наказом Мінагрополітики № 234/2015.';
@@ -82,7 +84,7 @@ class Orders
     /** Тестове замовлення живе лише в тестовому режимі (позначка в самому замовленні: у замовлення лабораторії немає клієнта-користувача). */
     private static function sameWorld(array $o): bool { return (int)($o['is_test'] ?? 0) === (Auth::testMode() ? 1 : 0); }
     private static function worldSql(string $a = 'o'): string { return "$a.is_test = " . (Auth::testMode() ? 1 : 0); }
-    /** Хто працює із замовленнями лабораторії: приймає посилки, бачить їх (підтверджують і видають лише Керівник і адмін). */
+    /** Хто працює із замовленнями лабораторії: приймає замовлення, бачить їх (підтверджують і видають лише Керівник і адмін). */
     public static function isLabStaff(): bool { return Auth::is('scientist', 'expert', 'admin'); }
     private static function isLab(array $o): bool { return ($o['source'] ?? 'cabinet') === 'lab';
     }
@@ -151,10 +153,13 @@ class Orders
             foreach ($log as &$l) { $l['role_name'] = $l['role'] ? Auth::roleName($l['role']) : null; unset($l['role']); }
             unset($l);
         }
-        $out = ['id' => (int)$o['id'], 'code' => $o['code'], 'kind' => $o['kind'], 'kind_name' => self::KINDS[$o['kind']] ?? $o['kind'],
+        $rcv = ($o['source'] ?? '') === 'lab' ? (json_decode((string)($o['received'] ?? ''), true) ?: []) : [];
+        $kn = ($o['source'] ?? '') === 'lab' ? (self::LAB_HOW[$rcv['how'] ?? ''] ?? 'Зразки в лабораторії') : (self::KINDS[$o['kind']] ?? $o['kind']);
+        $out = ['id' => (int)$o['id'], 'code' => $o['code'], 'kind' => $o['kind'], 'kind_name' => $kn,
                 'request' => json_decode((string)$o['request'], true), 'visit' => json_decode((string)$o['visit'], true),
                 'received' => json_decode((string)$o['received'], true), 'status' => $o['status'], 'ver' => (int)$o['ver'], 'note' => $o['note'],
-                'created_at' => $o['created_at'], 'updated_at' => $o['updated_at'], 'sample' => $s, 'source' => $o['source'] ?? 'cabinet'];
+                'created_at' => $o['created_at'], 'updated_at' => $o['updated_at'], 'sample' => $s, 'source' => $o['source'] ?? 'cabinet',
+                'ready' => !empty($o['ready']) ? array_map('intval', (array)json_decode((string)$o['ready'], true)) : null];
         if (!$isClient || $staff || $isSci) {
             $out += ['photo_folder' => $o['photo_folder'] ?? null, 'text' => $o['text'], 'return_note' => $o['return_note'], 'scientist_id' => $o['scientist_id'] ? (int)$o['scientist_id'] : null,
                      'scientist_name' => $o['scientist_id'] ? DB::val('SELECT name FROM users WHERE id = ?', [$o['scientist_id']]) : null,
@@ -279,12 +284,16 @@ class Orders
         $out = array_intersect_key($r, array_flip($keep));
         if ($o) {
             // Разом з таблицею заморожуємо дані документів (паспорт, журнал вимірів) і версію їхніх шаблонів.
+            $fams = self::families($o);
+            // Видача частинами (1.28.0): у версію йдуть лише позначені готовими зразки, решта - у наступну версію.
+            $ready = !empty($o['ready']) ? array_map('intval', (array)json_decode((string)$o['ready'], true)) : [];
+            if ($ready) { $all = count($fams); $fams = array_values(array_filter($fams, fn($f) => in_array((int)$f['sample_id'], $ready, true))); $out['part'] = ['n' => count($fams), 'total' => $all]; }
             $out['families'] = array_map(fn($f) => ['sample_id' => $f['sample_id'], 'code' => $f['code'], 'colony' => $f['colony'], 'colony_id' => $f['colony_id'],
                                                     'apiary' => $f['apiary'], 'site_address' => $f['site_address'] ?? null, 'queen_ref' => $f['queen_ref'] ?? null,
                                                     'received' => $f['received'], 'table' => self::table($o, $f),
                                                     'purpose' => $f['purpose'] ?? null, 'sampled_on' => DB::val('SELECT date FROM samples WHERE id = ?', [$f['sample_id']]),
                                                     'mean_wing' => self::meanWing((int)$f['sample_id']),
-                                                    'passport' => self::docPassport($f['sample_id']), 'journal' => self::journal($f['sample_id'])], self::families($o));
+                                                    'passport' => self::docPassport($f['sample_id']), 'journal' => self::journal($f['sample_id'])], $fams);
             $out['forms_ver'] = self::formsVersion();
             $out['lab_name'] = (string)Settings::get('lab_name');
             $out['table'] = $out['families'][0]['table'] ?? null;
@@ -321,7 +330,7 @@ class Orders
             $prev = DB::row('SELECT id, client_id FROM orders WHERE code = ?', [strtoupper(trim((string)$in['prev_code']))]);
             if (!$prev || (int)$prev['client_id'] !== (int)$u['id']) throw new InvalidArgumentException('Попереднє дослідження з таким номером у вас не знайдено.');
         }
-        // Інші сімʼї для виїзду чи посилки: кафедра відбере бджіл і з них, для кожної - нова проба.
+        // Інші сімʼї для виїзду чи зразків поштою: кафедра відбере бджіл і з них, для кожної - нова проба.
         $cols = [];
         if ($kind !== 'photo') {
             $have = array_map('intval', array_column(DB::all('SELECT colony_id FROM samples WHERE id IN (' . implode(',', array_map('intval', $sids)) . ')'), 'colony_id'));
@@ -337,14 +346,14 @@ class Orders
     }
 
     /**
-     * Замовлення лабораторії (1.27.0): посилка від клієнта без облікового запису. Клієнт лише текстом, зразки без пасіки й сімʼї:
+     * Замовлення лабораторії (1.27.0): зразки від клієнта без облікового запису. Клієнт лише текстом, зразки без пасіки й сімʼї:
      * напис з пакета, бджіл, придатний чи ні, за бажанням матка. Одне натискання - одне замовлення з усіма зразками.
      * Повтор після обриву звʼязку відсікає ключ зміни (SyncOps), як і для черги з пристрою.
      */
     public static function labCreate(): void
     {
         $u = Auth::require();
-        if (!self::isLabStaff()) api_error('Посилки приймають працівники кафедри.', 403);
+        if (!self::isLabStaff()) api_error('Замовлення лабораторії приймають працівники кафедри.', 403);
         $in = input();
         $t = fn($v, int $n) => trim(mb_substr((string)$v, 0, $n));
         $name = $t($in['client_name'] ?? '', 190);
@@ -352,7 +361,7 @@ class Orders
         $contact = $t($in['client_contact'] ?? '', 190);
         $rows = array_values((array)($in['samples'] ?? []));
         if (!$rows) throw new InvalidArgumentException('Додайте хоча б один зразок.');
-        if (count($rows) > 1000) throw new InvalidArgumentException('Забагато зразків в одному замовленні: розділіть посилку.');
+        if (count($rows) > 1000) throw new InvalidArgumentException('Забагато зразків в одному замовленні: розділіть його на кілька.');
         $purpose = ($in['purpose'] ?? 'O') === 'P' ? 'P' : 'O';
         $date = self::dateIn(($in['date'] ?? '') ?: date('Y-m-d'), false);
         $by = $t($in['by'] ?? '', 200) ?: (string)($u['name'] ?? '');
@@ -361,6 +370,7 @@ class Orders
         $S = [];
         foreach ($rows as $i => $r) {
             $fit = ($r['fit'] ?? 'yes') === 'no' ? 'no' : 'yes';
+            // Бджіл і вагу при прийомі не вносять (Євген, 25.12.2026). Кількість у результаті - скільки виміряно.
             $x = ['mark' => $t($r['mark'] ?? '', 120) ?: null, 'n_bees' => max(0, min(5000, (int)($r['n_bees'] ?? 0))), 'fit' => $fit,
                   'reason' => $t($r['reason'] ?? '', 300) ?: null, 'queen_ref' => $t($r['queen_ref'] ?? '', 60) ?: null,
                   'queen_year' => ($qy = (int)($r['queen_year'] ?? 0)) >= 1990 && $qy <= 2100 ? $qy : null,
@@ -372,8 +382,10 @@ class Orders
         $id = DB::tx(function () use ($u, $name, $contact, $in, $t, $S, $purpose, $date, $by, $test, $sampled) {
             $allBad = !array_filter($S, fn($x) => $x['fit'] === 'yes');
             $n = array_sum(array_column($S, 'n_bees'));
-            $rec = ['date' => $date, 'by' => $by, 'by_id' => (int)(Auth::real()['id'] ?? $u['id']), 'n_bees' => $n, 'fit' => $allBad ? 'no' : 'yes',
-                    'note' => $allBad ? 'Усі зразки непридатні.' : null, 'parcel' => $t($in['parcel'] ?? '', 60) ?: null];
+            $rec = ['date' => $date, 'by' => $by, 'by_id' => (int)(Auth::real()['id'] ?? $u['id']), 'n_bees' => $n ?: null, 'fit' => $allBad ? 'no' : 'yes',
+                    'note' => $allBad ? 'Усі зразки непридатні.' : null, 'parcel' => $t($in['parcel'] ?? '', 60) ?: null,
+                    // Як потрапили зразки (відібрали самі, надіслали, принесли) і хто відібрав (методика 09, 6.5.1, паспорт проби). Необовʼязкові.
+                    'how' => in_array($in['how'] ?? '', ['self', 'post', 'brought'], true) ? $in['how'] : null, 'sampled_by' => $t($in['sampled_by'] ?? '', 120) ?: null];
             $id = DB::insert('orders', ['client_id' => null, 'client_name' => $name, 'client_contact' => $contact ?: null, 'client_origin' => $t($in['client_origin'] ?? '', 190) ?: null,
                                         'source' => 'lab', 'is_test' => $test, 'sample_id' => 0, 'kind' => 'post', 'status' => $allBad ? 'unfit' : 'received',
                                         'note' => $t($in['note'] ?? '', 1000) ?: null, 'received' => json_encode($rec, JSON_UNESCAPED_UNICODE),
@@ -389,10 +401,10 @@ class Orders
                                               'caste' => 'worker', 'n_bees' => $x['n_bees'] ?: null, 'status' => 'draft', 'created_at' => now()]);
                 $first = $first ?: $sid;
                 DB::insert('order_families', ['order_id' => $id, 'sample_id' => $sid, 'sort' => $i + 1, 'created_at' => self::utc(),
-                    'received' => json_encode(['date' => $date, 'n_bees' => $x['n_bees'], 'hive' => $x['mark'], 'fit' => $x['fit'], 'reason' => $x['reason']], JSON_UNESCAPED_UNICODE)]);
+                    'received' => json_encode(['date' => $date, 'n_bees' => $x['n_bees'] ?: null, 'hive' => $x['mark'], 'fit' => $x['fit'], 'reason' => $x['reason']], JSON_UNESCAPED_UNICODE)]);
             }
             DB::update('orders', ['code' => $code, 'sample_id' => $first], 'id = ?', [$id]);
-            self::log($id, (int)$u['id'], $allBad ? 'unfit' : 'received', 'Посилку прийнято в лабораторії: зразків ' . count($S) . ', бджіл ' . $n
+            self::log($id, (int)$u['id'], $allBad ? 'unfit' : 'received', 'Замовлення прийнято в лабораторії: зразків ' . count($S) . ($n ? ', бджіл ' . $n : '')
                 . (($bad = count(array_filter($S, fn($x) => $x['fit'] === 'no'))) ? ', непридатних ' . $bad : ''));
             return $id;
         });
@@ -457,6 +469,46 @@ class Orders
     }
 
     /** Архів виданих результатів: пошук за номером, клієнтом, телефоном і датою видачі. Для команди кафедри. */
+    /**
+     * Клієнти лабораторії, які вже звертались (1.28.0): з попередніх замовлень, без окремої таблиці й без облікових записів.
+     * Пошук за імʼям або телефоном (цифри). Видно лише працівникам лабораторії, лише свого «світу» (тест / справжні).
+     * Вибраний клієнт лише підставляє текст у нове замовлення: видані документи не змінюються.
+     */
+    public static function labClients(): void
+    {
+        Auth::require();
+        if (!self::isLabStaff()) api_error('Лише для працівників лабораторії.', 403);
+        $q = trim(mb_substr((string)($_GET['q'] ?? ''), 0, 60));
+        $digits = preg_replace('/\D+/', '', $q);
+        $where = "source = 'lab' AND is_test = ? AND client_name IS NOT NULL"; $p = [Auth::testMode() ? 1 : 0];
+        if ($q !== '') {
+            $where .= ' AND (client_name LIKE ?' . (strlen($digits) >= 4 ? " OR REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(client_contact, ' ', ''), '-', ''), '(', ''), ')', ''), '+', '') LIKE ?" : '') . ')';
+            $p[] = '%' . addcslashes($q, '%_\\') . '%';
+            if (strlen($digits) >= 4) $p[] = '%' . $digits . '%';
+        }
+        $out = []; $key = fn($n, $c) => mb_strtolower(trim((string)$n)) . '|' . preg_replace('/\D+/', '', (string)$c);
+        foreach (DB::all("SELECT id, client_name, client_contact, client_origin, created_at FROM orders WHERE $where ORDER BY id DESC LIMIT 300", $p) as $o) {
+            $k = $key($o['client_name'], $o['client_contact']);
+            if (!isset($out[$k])) {
+                if (count($out) >= 15) continue;
+                $out[$k] = ['name' => $o['client_name'], 'contact' => $o['client_contact'], 'origin' => $o['client_origin'], 'last' => substr((string)$o['created_at'], 0, 10), 'orders' => 0, 'ids' => [], 'sites' => []];
+            }
+            $out[$k]['orders']++; if (count($out[$k]['ids']) < 20) $out[$k]['ids'][] = (int)$o['id'];
+        }
+        foreach ($out as &$c) {
+            $seen = [];
+            foreach (DB::all('SELECT site, site_address FROM samples WHERE order_id IN (' . implode(',', $c['ids']) . ') AND (site IS NOT NULL OR site_address IS NOT NULL) ORDER BY id DESC', []) as $s) {
+                $sk = mb_strtolower(($s['site'] ?? '') . '|' . ($s['site_address'] ?? ''));
+                if (isset($seen[$sk]) || count($c['sites']) >= 10) continue;
+                $seen[$sk] = 1; $c['sites'][] = ['name' => $s['site'], 'address' => $s['site_address']];
+            }
+            if (!$c['sites'] && $c['origin']) $c['sites'][] = ['name' => null, 'address' => $c['origin']];
+            unset($c['ids']);
+        }
+        unset($c);
+        json_response(['ok' => true, 'items' => array_values($out)]);
+    }
+
     public static function archive(): void
     {
         Auth::require();
@@ -475,7 +527,7 @@ class Orders
         json_response(['ok' => true, 'items' => $items]);
     }
 
-    /** Що клієнт пише про виїзд чи посилку. */
+    /** Що клієнт пише про виїзд чи зразки поштою. */
     private static function request(string $kind, array $in, int $families): ?array
     {
         $t = fn(string $k, int $n) => trim(mb_substr((string)($in[$k] ?? ''), 0, $n));
@@ -544,7 +596,7 @@ class Orders
         throw new InvalidArgumentException('Ця проба не належить до замовлення.');
     }
 
-    /** Додати сімʼю на пасіці (виїзд чи посилка з кількома сімʼями): нова проба в сімʼї клієнта. */
+    /** Додати сімʼю на пасіці (виїзд чи зразки поштою з кількох сімʼями): нова проба в сімʼї клієнта. */
     public static function familyAdd(int $id): void
     {
         $u = Auth::require();
@@ -734,7 +786,7 @@ class Orders
             foreach (($d['_src'] ?? []) as $x) if (!empty($x['by'])) $who[(int)$x['by']] = 1;
             $bees[] = ['bee' => (int)$t['bee_no'], 'data' => $d];
         }
-        $wings = DB::all('SELECT id, bee_no, side, ci_goetze, ci_alpatov, ds_sign, excluded FROM wings WHERE sample_id = ? AND landmarks IS NOT NULL ORDER BY bee_no, side', [$sid]);
+        $wings = DB::all('SELECT id, bee_no, side, ci_goetze, ci_alpatov, ds_sign, excluded, lm_source, status FROM wings WHERE sample_id = ? AND landmarks IS NOT NULL ORDER BY bee_no, side', [$sid]);
         $names = [];
         if ($who) foreach (DB::all('SELECT id, name FROM users WHERE id IN (' . implode(',', array_map('intval', array_keys($who))) . ')') as $r) $names[$r['id']] = $r['name'];
         $rec = $f['received'] ?: [];
@@ -881,7 +933,7 @@ class Orders
         json_response(['ok' => true]);
     }
 
-    /** Зразок відібрано на пасіці чи посилку отримано: дата, хто, вулик/сімʼя, кількість, придатність. */
+    /** Зразок відібрано на пасіці чи зразки отримано: дата, хто, вулик/сімʼя, кількість, придатність. */
     public static function receive(int $id): void
     {
         $u = Auth::require();
@@ -906,7 +958,7 @@ class Orders
             $r['n_bees'] = array_sum(array_column($per, 'n_bees'));
             $r['hive'] = implode('; ', array_filter(array_column($per, 'hive'))) ?: null;
         }
-        if (mb_strlen($r['by']) < 2) throw new InvalidArgumentException($o['kind'] === 'visit' ? 'Вкажіть, хто відібрав бджіл.' : 'Вкажіть, хто прийняв посилку.');
+        if (mb_strlen($r['by']) < 2) throw new InvalidArgumentException($o['kind'] === 'visit' ? 'Вкажіть, хто відібрав бджіл.' : 'Вкажіть, хто прийняв зразки.');
         if ($fit === 'no' && mb_strlen((string)$r['note']) < 5) throw new InvalidArgumentException('Напишіть, чому зразок непридатний: клієнт побачить це пояснення.');
         if ($fit === 'yes' && $r['n_bees'] < 1) throw new InvalidArgumentException('Вкажіть кількість бджіл.');
         DB::tx(function () use ($id, $r, $u, $from, $fit, $per) {
@@ -956,11 +1008,17 @@ class Orders
     {
         $u = Auth::require();
         $o = self::mine($id, $u);
-        $text = trim(mb_substr((string)(input()['text'] ?? $o['text'] ?? ''), 0, 20000));
+        $in = input();
+        $text = trim(mb_substr((string)($in['text'] ?? $o['text'] ?? ''), 0, 20000));
         if (mb_strlen($text) < 20) throw new InvalidArgumentException('Напишіть висновок (хоча б одне речення).');
-        DB::tx(function () use ($id, $text, $u) {
-            self::move($id, ['in_work', 'returned'], ['text' => $text, 'status' => 'review', 'return_note' => null]);
-            self::log($id, (int)$u['id'], 'submitted');
+        // Видача частинами: перелік готових зразків; усі або нічого не позначено - видаємо все.
+        $all = array_map(fn($f) => (int)$f['sample_id'], self::families($o));
+        $ready = array_values(array_intersect($all, array_map('intval', (array)($in['ready'] ?? []))));
+        if (isset($in['ready']) && !$ready) throw new InvalidArgumentException('Позначте хоча б один готовий зразок.');
+        $part = $ready && count($ready) < count($all) ? json_encode($ready) : null;
+        DB::tx(function () use ($id, $text, $u, $part, $ready, $all) {
+            self::move($id, ['in_work', 'returned'], ['text' => $text, 'status' => 'review', 'return_note' => null, 'ready' => $part]);
+            self::log($id, (int)$u['id'], 'submitted', $part ? 'частина: зразків ' . count($ready) . ' з ' . count($all) : null);
         });
         json_response(['ok' => true]);
     }
@@ -1021,7 +1079,7 @@ class Orders
         $note = trim(mb_substr((string)(input()['note'] ?? ''), 0, 1000));
         if (mb_strlen($note) < 5) throw new InvalidArgumentException('Напишіть, чому потрібна нова версія.');
         DB::tx(function () use ($id, $o, $u, $note) {
-            self::move($id, ['approved', 'issued'], ['status' => 'in_work', 'ver' => (int)$o['ver'] + 1, 'return_note' => $note]);
+            self::move($id, ['approved', 'issued'], ['status' => 'in_work', 'ver' => (int)$o['ver'] + 1, 'return_note' => $note, 'ready' => null]);
             self::log($id, (int)$u['id'], 'revised', 'версія ' . ((int)$o['ver'] + 1) . ': ' . $note);
         });
         json_response(['ok' => true]);

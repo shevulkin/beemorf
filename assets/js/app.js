@@ -412,8 +412,46 @@
     var scr = document.querySelector('script[src*="auto.js"]');
     return { autoUrl: abs(scr ? scr.getAttribute('src') : 'assets/js/auto.js'), modelUrl: abs(window.BMAuto.modelUrl || 'assets/data/wing_model.json') };
   }
-  /* Кілька крил на одному фото: окремий тимчасовий потік; скасування зупиняє його. */
+  /* Кілька крил на одному фото. auto.js 4.3: ділянки рахуються паралельно в кількох тимчасових потоках (manyPlan → manyOne → manyFinish),
+     прогрес - готові ділянки з усіх. Старіший модуль або збій - один потік, як раніше. Скасування зупиняє всі потоки. */
   function detectManyData(data, onProg) {
+    var B = window.BMAuto;
+    if (B && B.manyPlan && B.manyOne && B.manyFinish && window.Worker) return detectManyPar(data, onProg).catch(function (e) { if (e && e.message === 'cancel') throw e; return detectManyOne(data, onProg); });
+    return detectManyOne(data, onProg);
+  }
+  function detectManyPar(data, onProg) {
+    var u = autoUrls(), url = document.body.getAttribute('data-worker'), key = 'k' + Date.now() + Math.random(), ws = [], dead = false;
+    var hc = navigator.hardwareConcurrency || 2, mem = navigator.deviceMemory || 4;
+    var N = Math.max(1, Math.min(hc - 1, mem <= 2 ? 1 : mem <= 4 ? 2 : 4, 6));   // телефон: 1-2 потоки (памʼять), ноутбук: до 4
+    var mk = function () { var w = new Worker(url), q = {}, n = 0; w.onmessage = function (e) { var cb = q[e.data.id]; if (!cb || e.data.progress) return; delete q[e.data.id]; cb(e.data); };
+      w.onerror = function () { Object.keys(q).forEach(function (k) { var cb = q[k]; delete q[k]; cb({ error: 'worker' }); }); };
+      var o = { w: w, sent: false, call: function (msg) { return new Promise(function (res, rej) { var id = ++n; q[id] = function (d) { if (d.error) rej(new Error(d.error)); else res(d.result); }; msg.id = id; msg.autoUrl = u.autoUrl; msg.modelUrl = u.modelUrl; w.postMessage(msg); }); } };
+      ws.push(o); return o; };
+    var stop = function () { dead = true; ws.forEach(function (o) { try { o.w.terminate(); } catch (e) {} }); manyCancel = null; };
+    return new Promise(function (res, rej) {
+      manyCancel = function () { stop(); rej(new Error('cancel')); };
+      var w0 = mk(), t0 = Date.now();
+      w0.call({ plan: true, image: data }).then(function (plan) {
+        if (dead) return;
+        plan = plan || []; var results = new Array(plan.length), next = 0, done = 0;
+        if (!plan.length) { stop(); Promise.resolve(window.BMAuto.manyFinish(plan, results, t0)).then(res, rej); return; }
+        for (var i = 1; i < Math.min(N, plan.length); i++) mk();
+        if (onProg) onProg('wing', 0, 0, plan.length);
+        var run = function (o) {
+          if (dead) return Promise.resolve();
+          if (next >= plan.length) return Promise.resolve();
+          var i = next++, msg = { one: plan[i], key: key };
+          if (!o.sent) { msg.image = data; o.sent = true; }
+          return o.call(msg).then(function (r) { results[i] = r; done++; if (onProg) onProg('wing', done / plan.length, done, plan.length); return run(o); });
+        };
+        return Promise.all(ws.map(run)).then(function () {
+          if (dead) return;
+          stop(); return Promise.resolve(window.BMAuto.manyFinish(plan, results, t0)).then(res);
+        });
+      }).catch(function (e) { if (!dead) { stop(); rej(e); } });
+    });
+  }
+  function detectManyOne(data, onProg) {
     var w = null;
     try { w = new Worker(document.body.getAttribute('data-worker')); } catch (e) {}
     if (!w) return window.BMAuto.ready().then(function () { return window.BMAuto.detectMany(data, { onProgress: onProg }); });
@@ -2779,8 +2817,12 @@
       tabs.push(['export', 'Друк і вивантаження']);
       // Проба, створена без мережі: поки її не надіслано, лише фото крил і ознаки тіла (обидва стають у чергу).
       if (+id < 0) { tabs = [['wings', 'Крила'], ['body', 'Ознаки тіла']]; if (tab !== 'body') tab = 'wings'; }
-      set('<div class="crumbs"><a href="#/cabinet">Пасіки</a> › <a href="#/apiary/' + d.apiary.id + '">' + esc(d.apiary.name) + '</a> › ' +
-        '<a href="#/colony/' + d.colony.id + '">сімʼя № ' + esc(d.colony.code) + '</a></div>' +
+      // Зразок лабораторії (1.27.0) без пасіки й сімʼї: лише фото крил, решта вимірів - на сторінці замовлення.
+      var labS = !d.colony;
+      if (labS) { tabs = [['wings', 'Крила']]; tab = 'wings'; }
+      set((labS ? '<div class="crumbs"><a href="#/orders">Замовлення</a> › ' + (s.order_id ? '<a href="#/order/' + s.order_id + '">замовлення зразка</a>' : 'зразок') + '</div>'
+        : '<div class="crumbs"><a href="#/cabinet">Пасіки</a> › <a href="#/apiary/' + d.apiary.id + '">' + esc(d.apiary.name) + '</a> › ' +
+        '<a href="#/colony/' + d.colony.id + '">сімʼя № ' + esc(d.colony.code) + '</a></div>') +
         '<h1>Проба ' + esc(s.code) + ' <span class="badge ' + (s.purpose === 'P' ? 'p' : '') + '">' + (s.purpose === 'P' ? 'P племінне' : 'O ознайомче') + '</span> ' + badge(STATUS, s.status) + '</h1>' + sampleDates(d) +
         '<nav class="tabs">' + tabs.map(function (t) { return '<a href="#/sample/' + id + '/' + t[0] + '"' + (t[0] === tab ? ' class="on"' : '') + '>' + t[1] + '</a>'; }).join('') + '</nav>' +
         '<div id="tab"></div>');
@@ -2817,20 +2859,76 @@
     }).then(function (r) {
       URL.revokeObjectURL(url);
       out.thumb = r[0];
+      out.wingLike = r[1] ? ((r[1].info || {}).wingLike || 0) : 0;
       if (r[1] && r[1].landmarks) { out.landmarks = r[1].landmarks; out.asp = BMWing.aspStr((r[1].info || {}).aspectFix); out.reliable = r[1].reliable; out.raceOk = r[1].raceOk; out.atyp = r[1].atyp; }
       LOCAL[out.sha256] = f;
       return out;
     }, function (e) { URL.revokeObjectURL(url); throw e; });
   }
+  /* Скельце: кілька крил на одному фото (auto.js detectMany). Кожне виміряне крило - окрема бджола проби з номером К
+     і рамкою на фото (wings.frame), мініатюра - вирізка навколо крила. Точки - у пікселях усього фото, тож виправлення
+     точок працює як для звичайного фото. Невиміряні крила не зберігаються, їх показуємо з причиною. */
+  function wingFrame(w) { var f = w && w.frame; if (typeof f === 'string') try { f = JSON.parse(f); } catch (e) { f = null; } return f && f.box ? f : null; }
+  function slideWings(f, sampleId, opts, onProg) {
+    opts = opts || {};
+    var url = URL.createObjectURL(f), out = { saved: [], skipped: [], dup: 0, rough: 0, queued: 0 }, img, sha;
+    return sha256(f).then(function (h) { sha = h; return loadImage(url); }).then(function (im) {
+      img = im;
+      var c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight;
+      var x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0);
+      var dd = x.getImageData(0, 0, c.width, c.height); c.width = c.height = 0;
+      return detectManyData(dd, function (stage, fr, i, n) { if (onProg && stage === 'wing' && n) onProg(fr || 0, 'Крило ' + Math.min(i, n) + ' з ' + n); });
+    }).then(function (res) {
+      var ws = ((res && res.wings) || []).filter(function (w) { return w.landmarks; }), mi = (res && res.info) || {};
+      var cands = (mi.candidates || []).filter(function (c) { return c.kind === 'wing' && c.status !== 'other'; });
+      out.cands = cands; out.width = img.naturalWidth; out.height = img.naturalHeight; out.sha = sha;
+      cands.filter(function (c) { return c.status === 'not_measurable'; }).forEach(function (c) { out.skipped.push({ label: c.label, why: c.reasonText || 'не вдалося виміряти' }); });
+      // Звичайний режим: менше двох крил - це не скельце. Режим «скельце» без жодного виміряного крила: показуємо невиміряні з причинами.
+      if (ws.length < 2 && !opts.force) { out.single = true; return out; }
+      if (!ws.length && !out.skipped.length) { out.single = true; return out; }
+      ws.sort(function (a, b) { return (a.n || 1e9) - (b.n || 1e9); });
+      LOCAL[sha] = f;
+      var W = img.naturalWidth, H = img.naturalHeight;
+      return ws.reduce(function (pr, w, k) {
+        return pr.then(function () {
+          var lab = w.label || ('К' + (k + 1)), n = parseInt(lab.replace(/\D+/g, ''), 10) || (k + 1);
+          var cd = cands.filter(function (c) { return c.label === lab; })[0], P = cd && cd.poly ? cd.poly : w.landmarks.filter(Boolean);
+          var xs = P.map(function (p) { return p[0]; }), ys = P.map(function (p) { return p[1]; });
+          var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs), y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys), pd = 0.08 * Math.max(x1 - x0, y1 - y0);
+          var box = [Math.max(0, x0 - pd), Math.max(0, y0 - pd), Math.min(W, x1 + pd), Math.min(H, y1 + pd)].map(function (v) { return Math.round(v * 10) / 10; });
+          var cw = box[2] - box[0], ch = box[3] - box[1], kk = Math.min(1, 480 / Math.max(cw, ch));
+          var cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(cw * kk)); cv.height = Math.max(1, Math.round(ch * kk));
+          var cx = cv.getContext('2d'); cx.imageSmoothingQuality = 'high'; cx.drawImage(img, box[0], box[1], cw, ch, 0, 0, cv.width, cv.height);
+          return new Promise(function (r2) { cv.toBlob(r2, 'image/webp', 0.82); }).then(function (thumb) {
+            var lm = w.landmarks.map(function (p) { return p ? [+(+p[0]).toFixed(2), +(+p[1]).toFixed(2)] : null; }), info = w.info || {};
+            var atyp = (info.issues || []).indexOf('atypical') >= 0, ok = w.raceOk !== false || atyp;
+            var fd = new FormData();
+            fd.append('thumb', thumb, 'thumb.webp'); fd.append('sha256', sha); fd.append('width', W); fd.append('height', H); fd.append('mime', f.type);
+            fd.append('orig_name', f.name); fd.append('rel_path', f.webkitRelativePath || ''); fd.append('side', opts.side || 'R'); fd.append('px_per_mm', opts.ppm || '');
+            fd.append('frame', JSON.stringify({ n: n, box: box }));
+            if (opts.arch) fd.append('archive_path', opts.arch);
+            if (ok) { fd.append('landmarks', JSON.stringify(lm)); fd.append('lm_source', w.reliable ? 'auto' : 'check'); var asp = BMWing.aspStr(info.aspectFix); if (asp) fd.append('aspect_fix', asp); }
+            else out.rough++;
+            return BMApi.upload('/samples/' + sampleId + '/wings', fd, null, { queue: true, label: 'крило ' + lab + ' з фото ' + f.name }).then(function (r) {
+              if (r && r.queued) out.queued++;
+              out.saved.push({ label: lab, id: r && r.id, ok: ok });
+            }, function (e) { if (/вже є в пробі/.test(e.message)) out.dup++; else out.skipped.push({ label: lab, why: e.message }); });
+          });
+        });
+      }, Promise.resolve()).then(function () { return out; });
+    }).then(function (o) { URL.revokeObjectURL(url); return o; }, function (e) { URL.revokeObjectURL(url); throw e; });
+  }
   /* Мініатюра з точками для крила, оригінал якого не на сервері. */
   function thumbWithPoints(host, w) {
     loadImage(BMApi.url('/wings/' + w.id + '/thumb')).then(function (img) {
       var c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight; c.className = 'thumb-pts';
-      var x = c.getContext('2d'), k = img.naturalWidth / w.width; x.drawImage(img, 0, 0);
+      var fr = wingFrame(w), o0 = fr ? fr.box : [0, 0, w.width, w.height];   // мініатюра крила скельця - вирізка з рамки
+      var x = c.getContext('2d'), k = img.naturalWidth / (o0[2] - o0[0]); x.drawImage(img, 0, 0);
       (w.landmarks || []).forEach(function (p, i) {
         if (!p) return;
-        x.fillStyle = '#ff3b30'; x.beginPath(); x.arc(p[0] * k, p[1] * k, 3, 0, 7); x.fill();
-        x.fillStyle = '#fff'; x.font = '10px system-ui'; x.fillText(i + 1, p[0] * k + 4, p[1] * k - 3);
+        var px = (p[0] - o0[0]) * k, py = (p[1] - o0[1]) * k;
+        x.fillStyle = '#ff3b30'; x.beginPath(); x.arc(px, py, 3, 0, 7); x.fill();
+        x.fillStyle = '#fff'; x.font = '10px system-ui'; x.fillText(i + 1, px + 4, py - 3);
       });
       host.innerHTML = ''; host.appendChild(c);
     }).catch(function () {
@@ -2848,21 +2946,27 @@
   }
 
   function tabWings(host, d, id, edit) {
-    var s = d.sample, minW = s.purpose === 'P' ? S.limits.p_min_wings : S.limits.o_min_wings;
+    var s = d.sample, labS = !d.colony, minW = labS ? 30 : s.purpose === 'P' ? S.limits.p_min_wings : S.limits.o_min_wings;
     var marked = d.wings.filter(function (w) { return w.landmarks && !+w.excluded; }).length;
+    var relW = d.wings.filter(function (w) { return w.landmarks && !+w.excluded && (w.lm_source !== 'check' || w.status === 'checked'); }).length;
     host.innerHTML =
-      '<p>Розпізнано <b>' + marked + '</b> з ' + d.wings.length + ' крил' + (minW ? ' · для оцінки потрібно не менше ' + minW : '') + '</p>' +
+      (labS ? '<p>Виміряно крил: <b>' + relW + '</b></p>'
+        : '<p>Розпізнано <b>' + marked + '</b> з ' + d.wings.length + ' крил' + (minW ? ' · для оцінки потрібно не менше ' + minW : '') + '</p>') +
+      (function () { var sk = []; try { sk = JSON.parse(sessionStorage.getItem('bm-slideskip-' + id) || '[]'); } catch (e) {}
+        return sk.length ? '<details class="callout small"><summary>Зі скельця не виміряно крил: ' + sk.length + '</summary><ul>' + sk.map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') +
+          '</ul><p>Крило має бути ціле й не торкатися інших. Можна сфотографувати його окремо.</p></details>' : ''; })() +
       (edit ? '<div class="drop no-print"><div class="form cols" style="text-align:left">' +
         selectField('side', 'Крило', 'R', { R: 'праве (стандарт методики)', L: 'ліве' }) +
+        selectField('many', 'На фото', lsGet('bm-slide') === '1' ? '1' : '0', { 0: 'одне крило', 1: 'скельце, кілька крил' }) +
         field('ppm', 'Масштаб для всіх фото', '', { type: 'number', step: 'any', unit: 'пікс/мм', help: '1200 dpi = 47,244; 2400 dpi = 94,488. Можна задати пізніше.' }) +
         field('arch', 'Тека з оригіналами в архіві', localStorage.getItem('bm-arch-' + id) || '', { help: 'Необовʼязково. Сайт оригінали фото не зберігає: лише точки, мініатюру й хеш. Вкажіть, де вони лежатимуть (мережева тека чи диск), щоб потім знайти файл.' }) +
         '</div><div class="btns" style="justify-content:center"><label class="btn primary">Додати фото крил<input type="file" accept="image/jpeg,image/png,image/webp" multiple id="up" hidden></label>' +
         '<label class="btn">Папка<input type="file" webkitdirectory multiple id="updir" hidden></label>' +
         '<label class="btn">Зняти камерою<input type="file" accept="image/*" capture="environment" id="cam" hidden></label></div>' +
-        '<div class="small muted">Кожне фото = одна бджола, номер присвоюється по порядку. Точки ставляться на цьому пристрої; на сервер іде лише мініатюра, точки і хеш файлу.</div><div id="upst"></div></div>' : '') +
+        '<div class="small muted">Кожне крило = одна бджола, номер присвоюється по порядку. Зі скельця кожне крило отримує номер К1, К2… за місцем на фото. Точки ставляться на цьому пристрої; на сервер іде лише мініатюра, точки і хеш файлу.</div><div id="upst"></div></div>' : '') +
       (d.wings.length ? '<div class="wings" style="margin-top:1rem">' + d.wings.map(function (w) {
         return '<a class="wing" href="#/wing/' + w.id + '"><img loading="lazy" decoding="async" width="480" height="320" src="' + BMApi.url('/wings/' + w.id + '/thumb') + '" alt="Крило, бджола ' + w.bee_no + '">' +
-          '<div class="meta"><b>Бджола ' + w.bee_no + '</b> · ' + (w.side === 'R' ? 'праве' : 'ліве') + '<br>' +
+          '<div class="meta"><b>Бджола ' + w.bee_no + '</b> · ' + (w.side === 'R' ? 'праве' : 'ліве') + (wingFrame(w) ? ' · ' + esc(wingFrame(w).l) : '') + '<br>' +
           (+w.excluded ? '<span class="badge bad">виключено</span>' : (w.status === 'marked' && w.lm_source === 'check' ? '<span class="badge warn">перевірити точки</span>'
             : w.status === 'marked' && w.lm_source === 'auto' ? '<span class="badge ok">розпізнано</span>' : badge(WSTATUS, w.status))) +
           (w.ci_goetze ? '<br><span class="small">КІ ' + fmt(w.ci_goetze, 2) + (DS_ON ? ' · ДЗ ' + (w.ds_sign > 0 ? '+' : w.ds_sign < 0 ? '−' : '0') : '') + '</span>' : '') + '</div></a>';
@@ -2871,24 +2975,49 @@
       files = Array.prototype.slice.call(files || []);
       if (!files.length) return;
       var st = qs('#upst'), i = 0, okN = 0, qN = 0, dupN = 0, roughN = 0, arch = qs('#f-arch').value.trim();
-      var have = {}; d.wings.forEach(function (w) { if (w.sha256) have[w.sha256] = w; });
-      localStorage.setItem('bm-arch-' + id, arch);
+      var have = {}, frames = {}; d.wings.forEach(function (w) { if (!w.sha256) return; have[w.sha256] = w; if (wingFrame(w)) frames[w.sha256] = (frames[w.sha256] || 0) + 1; });
+      var many = qs('#f-many').value === '1', slideN = 0, slideSkip = [];
+      localStorage.setItem('bm-arch-' + id, arch); lsSet('bm-slide', many ? '1' : null);
+      var archOf = function (f) { return arch ? arch.replace(/[\\/]+$/, '') + (arch.indexOf('\\') >= 0 ? '\\' : '/') + f.name : ''; };
+      var prog = function (p, t) { var b = qs('.progress i', st); if (b) b.style.width = Math.round(p * 100) + '%'; if (t) { var e = qs('.up-t', st); if (e) e.textContent = t; } };
+      // Скельце: усі крила одного фото. Фото, з якого вже збережено стільки крил, скільки знайшли минулого разу, вдруге не розбираємо (продовження після F5).
+      var slide = function (f, h) {
+        return slideWings(f, id, { side: qs('#f-side').value, ppm: qs('#f-ppm').value, arch: archOf(f), force: many }, prog).then(function (o) {
+          if (o.single && many) { slideSkip.push(f.name + ': крил не знайдено'); return 'done'; }
+          if (o.single) return 'single';
+          okN += o.saved.length; qN += o.queued; dupN += o.dup; roughN += o.rough; slideN++;
+          o.skipped.forEach(function (x) { slideSkip.push(f.name + ' ' + x.label + ': ' + x.why); });
+          lsSet('bm-slide-' + h, String(o.saved.length + o.dup));
+          return 'done';
+        });
+      };
       function next() {
-        if (i >= files.length) { toast('Додано: ' + okN + (qN ? ', з них чекають надсилання ' + qN : '') + (dupN ? '. Повтори пропущено: ' + dupN : '') + (roughN ? '. Точки вручну: ' + roughN : '') + '.', !!(dupN || roughN) && !okN); sample(id, 'wings'); return; }
+        if (i >= files.length) {
+          toast('Додано: ' + okN + (slideN ? ' (зі скелець: ' + slideN + ')' : '') + (qN ? ', з них чекають надсилання ' + qN : '') + (dupN ? '. Повтори пропущено: ' + dupN : '') + (roughN ? '. Точки вручну: ' + roughN : '') + '.', !!(dupN || roughN) && !okN);
+          if (slideSkip.length) sessionStorage.setItem('bm-slideskip-' + id, JSON.stringify(slideSkip.slice(0, 200)));
+          sample(id, 'wings'); return;
+        }
         var f = files[i++];
-        st.innerHTML = '<div class="small">' + i + ' з ' + files.length + ': ' + esc(f.name) + ', розставляю точки…</div><div class="progress"><i></i></div>';
-        // Те саме фото (за вмістом) у пробі вдруге не розпізнаємо й не надсилаємо.
+        st.innerHTML = '<div class="small">' + i + ' з ' + files.length + ': ' + esc(f.name) + ', <span class="up-t">' + (many ? 'шукаю крила на скельці' : 'розставляю точки') + '…</span></div><div class="progress"><i></i></div>';
+        // Те саме фото (за вмістом) у пробі вдруге не розпізнаємо й не надсилаємо. Скельце - доки не збережено всі його крила.
+        var sh = '';
         sha256(f).catch(function () { return ''; }).then(function (h) {
-          if (h && have[h]) { dupN++; return null; }
-          if (h) have[h] = { sha256: h };
-          return wingFromFile(f, function (p) { var b = qs('.progress i', st); if (b) b.style.width = Math.round(p * 100) + '%'; });
+          sh = h;
+          if (h && have[h] && !(frames[h] && frames[h] < (+lsGet('bm-slide-' + h) || 1e9))) { dupN++; return null; }
+          if (h && !frames[h]) have[h] = { sha256: h };
+          if (many || frames[h]) return slide(f, h).then(function (r) { return r === 'done' ? null : wingFromFile(f, prog); });
+          return wingFromFile(f, prog).then(function (w) {
+            // Звичайний режим, але на фото схоже кілька крил: пробуємо як скельце.
+            if (w && (w.wingLike || 0) >= 2 && window.BMAuto && window.BMAuto.detectMany) return slide(f, h).then(function (r) { return r === 'done' ? null : w; });
+            return w;
+          });
         }).then(function (w) {
           if (!w) return;
           var fd = new FormData();
           fd.append('thumb', w.thumb, 'thumb.webp');
           ['sha256', 'width', 'height', 'mime'].forEach(function (k) { fd.append(k, w[k]); });
           fd.append('orig_name', f.name); fd.append('rel_path', f.webkitRelativePath || ''); fd.append('side', qs('#f-side').value); fd.append('px_per_mm', qs('#f-ppm').value);
-          if (arch) fd.append('archive_path', arch.replace(/[\\/]+$/, '') + (arch.indexOf('\\') >= 0 ? '\\' : '/') + f.name);
+          if (arch) fd.append('archive_path', archOf(f));
           if (w.landmarks && (w.raceOk !== false || w.atyp)) { fd.append('landmarks', JSON.stringify(w.landmarks)); fd.append('lm_source', w.reliable ? 'auto' : 'check'); if (w.asp) fd.append('aspect_fix', w.asp); }
           else if (w.landmarks) roughN++;
           return BMApi.upload('/samples/' + id + '/wings', fd, null, { queue: true, label: 'фото крила ' + f.name }).then(function (res) {
@@ -3362,7 +3491,7 @@
       BMApi.get('/orders/find?code=' + encodeURIComponent(q)).then(function (r) { location.hash = r.sample_id ? '#/sample/' + r.sample_id : '#/order/' + r.id; }).catch(fail); });
   }
   function orders() {
-    set('<h1>Замовлення</h1>' + (isStaff() ? '<div class="btns"><a class="btn primary" href="#/orders/new">+ Прийняти посилку</a><a class="btn" href="#/orders/archive">Архів виданих</a></div>' : '') +
+    set('<h1>Замовлення</h1>' + (isStaff() ? '<div class="btns"><a class="btn primary" href="#/orders/new">+ Нове замовлення</a><a class="btn" href="#/orders/archive">Архів виданих</a></div>' : '') +
       orderFind() + '<div id="ol"><p class="muted">Завантаження…</p></div>');
     bindOrderFind();
     BMApi.get('/orders').then(function (d) {
@@ -3380,7 +3509,7 @@
       '<p class="small">Кафедра досліджує бджіл за методикою: кожну бджолу окремо, усі ознаки. Висновок підтверджує керівник, і він зʼявиться у вашому кабінеті.</p>' +
       '<div class="field"><label>Як бджоли потраплять до кафедри</label>' +
       r('visit', 'Приїдьте на пасіку', 'фахівці кафедри самі відберуть бджіл з вуликів') +
-      r('post', 'Надішлю поштою', 'ви відбираєте бджіл і надсилаєте посилку') +
+      r('post', 'Надішлю поштою', 'ви відбираєте бджіл і надсилаєте зразки поштою') +
       r('photo', 'Лише фото крил', hasWings ? 'кафедра перевіряє фото, які вже є в цій пробі' : 'спершу додайте в пробу фото крил', !hasWings) + '</div>' +
       '<div id="ord-more"></div>' +
       '<div class="field"><label for="ord-prev">Номер попереднього дослідження, якщо це повтор (необовʼязково)</label><input id="ord-prev" maxlength="40" placeholder="BM-2026-0001" autocomplete="off"><div class="help">У висновку буде порівняння з попереднім.</div></div>' +
@@ -3400,7 +3529,8 @@
           '<div class="field"><label for="ord-fam">Скільки всього сімей дослідити</label><input id="ord-fam" type="number" min="1" max="500" value="1"></div>' +
           '<div id="ord-cols"></div>'
         : kind === 'post'
-        ? '<div class="field"><label for="ord-parcel">Номер посилки, якщо вже надіслали</label><input id="ord-parcel" maxlength="60"><div class="help">Можна не заповнювати зараз. Як відібрати й запакувати бджіл, кафедра підкаже.</div></div>' +
+        ? '<p class="callout small">' + SAMPLE_TIP_CLIENT + '</p>' +
+          '<div class="field"><label for="ord-parcel">Номер поштового відправлення, якщо вже надіслали</label><input id="ord-parcel" maxlength="60"><div class="help">Можна не заповнювати зараз. Як відібрати й запакувати бджіл, кафедра підкаже.</div></div>' +
           '<div class="field"><label for="ord-carrier">Служба доставки</label><input id="ord-carrier" maxlength="60" placeholder="наприклад, Нова пошта"></div><div id="ord-cols"></div>'
         : '';
       // Кілька сімей: кожна сімʼя з кабінету стане окремою пробою в цьому дослідженні.
@@ -3423,10 +3553,13 @@
         .catch(function (e) { btn.disabled = false; fail(e); });
     });
   }
+  /* Скільки бджіл відібрати (Євген, 25.12.2026). Клієнтові - обʼєм, працівникові - кількість. Текст лише тут. */
+  var SAMPLE_TIP_CLIENT = 'Насипте не менше половини чарки бджіл (25 мл) з одного вулика й висипте в окремий пакетик.';
+  var SAMPLE_TIP_STAFF = 'Від кожного вулика потрібно не менше 30 бджіл, краще 50: частина крил може бути пошкоджена.';
   var ORD_ACT = { recode: 'Номер змінено', link: 'Посилання на результат', unlink: 'Посилання відкликано', ordered: 'Замовлено', visit_planned: 'Заплановано виїзд', visit_moved: 'Виїзд перенесено', folder: 'Папка з фото', received: 'Зразок отримано', unfit: 'Зразок непридатний', assigned: 'Призначено виконавця', submitted: 'Надіслано на підтвердження', returned: 'Повернуто на виправлення',
     approved: 'Підтверджено', issued: 'Видано клієнту', revised: 'Розпочато нову версію', cancelled: 'Скасовано' };
   function orderSteps(st, kind) {
-    var steps = ['Замовлено'].concat(kind === 'visit' ? ['Виїзд', 'Бджіл відібрано'] : kind === 'post' ? ['Посилку отримано'] : [], ['Дослідження', 'На підтвердженні', 'Підтверджено', S.me && isStaff() ? 'Видано' : 'Видано вам']);
+    var steps = ['Замовлено'].concat(kind === 'visit' ? ['Виїзд', 'Бджіл відібрано'] : kind === 'post' ? ['Зразки отримано'] : [], ['Дослідження', 'На підтвердженні', 'Підтверджено', S.me && isStaff() ? 'Видано' : 'Видано вам']);
     var pre = kind === 'visit' ? 2 : kind === 'post' ? 1 : 0;
     var cur = { ordered: 0, visit_planned: 1, unfit: pre, received: pre + 1, in_work: pre + 1, returned: pre + 1, review: pre + 2, approved: pre + 3, issued: pre + 4 }[st];
     if (cur == null) return '';
@@ -3548,18 +3681,21 @@
     var x = cv.getContext('2d'); x.drawImage(c0, 0, 0, cv.width, cv.height);
     var lw = Math.max(2, cv.width / 400);
     if (o.r.ruler && o.r.ruler.line) { x.strokeStyle = '#1e88e5'; x.lineWidth = lw; x.beginPath(); x.moveTo(o.r.ruler.line[0][0] * k, o.r.ruler.line[0][1] * k); x.lineTo(o.r.ruler.line[1][0] * k, o.r.ruler.line[1][1] * k); x.stroke(); }
+    o.prevK = k;
     o.P.forEach(function (p) {
-      var ok = p.status === 'ok' && p.lengthMm != null, col = ok ? '#2e7d32' : '#e65100', b = p.box || [p.cx - 20, p.cy - 20, p.cx + 20, p.cy + 20];
-      x.strokeStyle = col; x.lineWidth = lw;
+      var ok = p.status === 'ok' && p.lengthMm != null, sel = o.sel && o.sel === p.label, col = sel ? '#1565c0' : ok ? '#2e7d32' : '#e65100', b = p.box || [p.cx - 20, p.cy - 20, p.cx + 20, p.cy + 20];
+      x.strokeStyle = col; x.lineWidth = sel ? lw * 2.2 : lw;
       if (p.poly && p.poly.length === 4) { x.beginPath(); p.poly.forEach(function (q, j) { x[j ? 'lineTo' : 'moveTo'](q[0] * k, q[1] * k); }); x.closePath(); x.stroke(); }
       else x.strokeRect(b[0] * k, b[1] * k, (b[2] - b[0]) * k, (b[3] - b[1]) * k);
       var ln = p.manual && p.points && window.BMObjects ? window.BMObjects.curve(p.points) : p.path;
       if (ln && ln.length > 1) { x.beginPath(); ln.forEach(function (q, j) { x[j ? 'lineTo' : 'moveTo'](q[0] * k, q[1] * k); }); x.stroke(); }
       // Номер на білій підкладці біля верхнього лівого кута, щоб читався на будь-якому тлі.
       var fs = Math.max(14, cv.width / 50), tx = b[0] * k, ty = Math.max(fs + 2, b[1] * k - 4), w = x.measureText ? 0 : 0;
-      x.font = 'bold ' + fs + 'px sans-serif'; w = x.measureText(p.label).width;
-      x.fillStyle = 'rgba(255,255,255,.85)'; x.fillRect(tx - 2, ty - fs, w + 4, fs + 4);
-      x.fillStyle = col; x.fillText(p.label, tx, ty);
+      // Номер і довжина просто на фото: видно, який хоботок який, без таблиці.
+      var lt = p.label + (ok ? ' ' + fmt(p.lengthMm, p.digits === 2 ? 2 : 1) : '');
+      x.font = 'bold ' + fs + 'px sans-serif'; w = x.measureText(lt).width;
+      x.fillStyle = 'rgba(255,255,255,.88)'; x.fillRect(tx - 2, ty - fs, w + 4, fs + 4);
+      x.fillStyle = col; x.fillText(lt, tx, ty);
     });
     return cv.toDataURL('image/jpeg', 0.85);
   }
@@ -3580,6 +3716,29 @@
   function objSync(o) {   // список хоботків з відповіді модуля, за номером
     o.P = (o.r.objects || []).filter(function (q) { return q.kind === 'proboscis'; }).sort(function (a, b) { return (a.n || 0) - (b.n || 0); });
     o.P.forEach(function (q) { if (q.cx == null && q.box) { q.cx = (q.box[0] + q.box[2]) / 2; q.cy = (q.box[1] + q.box[3]) / 2; } if (q.boxLengthPx == null && q.box) q.boxLengthPx = Math.max(q.box[2] - q.box[0], q.box[3] - q.box[1]); });
+  }
+  /* Торкання хоботка на фото відкриває його точки (1.28.0). Хоботок під пальцем - той, чия рамка ближча до точки дотику. */
+  function objPickAt(o, img, e) {
+    var b = img.getBoundingClientRect(), W = o.canvas.width, H = o.canvas.height;
+    var px = (e.clientX - b.left) / b.width * W, py = (e.clientY - b.top) / b.height * H, best = null, bd = 1e9;
+    o.P.forEach(function (p) {
+      var bx = p.box || [p.cx - 20, p.cy - 20, p.cx + 20, p.cy + 20], pad = Math.max(12, 0.03 * W);
+      var dx = Math.max(bx[0] - pad - px, 0, px - bx[2] - pad), dy = Math.max(bx[1] - pad - py, 0, py - bx[3] - pad);
+      if (dx || dy) return;
+      var d = Math.hypot(p.cx - px, p.cy - py); if (d < bd) { bd = d; best = p; }
+    });
+    return best;
+  }
+  function bindObjImg(host, o, redo) {
+    var img = qs('.meas-obj-img', host); if (!img) return;
+    img.style.cursor = 'pointer';
+    img.addEventListener('click', function (e) {
+      var p = objPickAt(o, img, e);
+      if (!p) { toast('Тут хоботка не знайдено. Щоб додати, натисніть «+ Додати хоботок».'); return; }
+      o.sel = p.label; o.img = objectsPreview(o); img.src = o.img;
+      qsa('tr[data-pl]', host).forEach(function (tr) { tr.classList.toggle('sel', tr.getAttribute('data-pl') === p.label); });
+      objEditor(o, p, 'pts', redo);
+    });
   }
   function objPut(o, old, nw) {
     var i = o.r.objects.indexOf(old);
@@ -3607,6 +3766,7 @@
         '<div class="btns"><button type="button" class="btn primary" id="pe-ok">Готово</button>' +
         (mode === 'scale' ? (o.r.scaleAuto !== undefined ? '<button type="button" class="btn" id="pe-auto">Повернути автоматичний масштаб</button>' : '')
           : (p && p.manual ? '<button type="button" class="btn" id="pe-auto">Повернути автоматичні</button>' : '')) +
+        (mode !== 'scale' && p ? '<button type="button" class="btn danger" id="pe-del">Прибрати, це не хоботок</button>' : '') +
         '<button type="button" class="btn" id="pe-no">Скасувати</button></div></div>';
       document.body.appendChild(ov);
       var cv = qs('.pe-view canvas', ov), lp = qs('.pe-loupe', ov), info = qs('.pe-info', ov), x = cv.getContext('2d');
@@ -3669,6 +3829,7 @@
       document.addEventListener('keydown', key); window.addEventListener('hashchange', close);   // перехід на іншу сторінку чи «Назад» закриває редактор
       var mi = qs('#pe-mm', ov); if (mi) mi.addEventListener('input', calc);
       qs('#pe-no', ov).addEventListener('click', close);
+      var dl = qs('#pe-del', ov); if (dl) dl.addEventListener('click', function () { objPut(o, p, null); o.sel = null; close(); onDone(o); });
       var au = qs('#pe-auto', ov); if (au) au.addEventListener('click', function () {
         if (mode === 'scale') { o.r = BO.rescale(o.r, null); objSync(o); }
         else objPut(o, p, BO.reset(o.r, p));
@@ -3726,9 +3887,9 @@
         o.P.forEach(function (p) { cnt[pbQual(p).lv]++; });
         h += '<div class="card" id="pb-res"><h3>' + esc(PB.file) + '</h3><p><img class="meas-obj-img" src="' + o.img + '" alt="Знайдені хоботки з номерами"></p>' + objScaleHtml(o) +
           (o.r.fallback === 'whole' ? '' : '<p class="small">На фото ' + (whole ? 'цілі хоботки.' : 'препарат нижньої губи.') + (PB.om !== 'labium' ? ' <button type="button" class="linkbtn" id="pb-kind">Це препарат</button>' : ' <button type="button" class="linkbtn" id="pb-kind">Це цілі хоботки</button>') + '</p>') +
-          (o.P.length ? '<p class="small">' + ['reliable', 'quick', 'none'].map(function (k) { return qBadge({ lv: k }) + ' ' + cnt[k]; }).join(' &nbsp; ') + '</p>' +
+          (o.P.length ? '<p class="small"><b>Торкніться хоботка на фото</b>, щоб побачити й виправити його точки.</p><p class="small">' + ['reliable', 'quick', 'none'].map(function (k) { return qBadge({ lv: k }) + ' ' + cnt[k]; }).join(' &nbsp; ') + '</p>' +
             '<div class="tbl-wrap"><table class="tbl"><tr><th>№</th><th>Довжина</th><th>Якість</th><th>Чому</th><th></th></tr>' + o.P.map(function (p, i) { var q = pbQual(p);
-              return '<tr><td><b class="obj-lb">' + esc(p.label) + '</b></td><td>' + (p.lengthMm != null && (p.status === 'ok' || p.status === 'range') ? '<b>' + objLen(p) : '–') + (p.manual ? '<br><span class="badge">вручну</span>' : '') + '</td><td>' + qBadge(q) + '</td><td class="small">' + esc(q.text) + '</td>' +
+              return '<tr data-pl="' + esc(p.label) + '"' + (o.sel === p.label ? ' class="sel"' : '') + '><td><b class="obj-lb">' + esc(p.label) + '</b></td><td>' + (p.lengthMm != null && (p.status === 'ok' || p.status === 'range') ? '<b>' + objLen(p) : '–') + (p.manual ? '<br><span class="badge">вручну</span>' : '') + '</td><td>' + qBadge(q) + '</td><td class="small">' + esc(q.text) + '</td>' +
                 '<td><button type="button" class="btn sm" data-pe="' + i + '">✎ Точки</button></td></tr>'; }).join('') + '</table></div>' +
             '<div class="btns"><button type="button" class="btn sm" id="pb-add">+ Додати хоботок, якого не знайдено</button><button class="btn sm" id="pb-csv">Вивантажити CSV</button></div>' +
             '<p class="small muted">Номери: рядами згори вниз, у ряду зліва направо. У висновок про расу йдуть лише «Надійно» виміряні хоботки препарату.</p>'
@@ -3740,8 +3901,8 @@
       var sc = qs('#pb-scale'); if (sc) sc.addEventListener('change', function () { if (this.files && this.files[0]) { PB.scale = this.files[0]; if (PB.last) run(); else draw(); } });
       var sx = qs('#pb-scale-x'); if (sx) sx.addEventListener('click', function () { PB.scale = null; if (PB.last) run(); else draw(); });
       var kd = qs('#pb-kind'); if (kd) kd.addEventListener('click', function () { PB.om = PB.om === 'labium' ? 'whole' : 'labium'; run(); });
-      if (PB.obj && PB.obj.r && !PB.obj.r.error) bindObjScale(qs('#pb-res'), PB.obj, redo);
-      qsa('[data-pe]').forEach(function (b) { b.addEventListener('click', function () { objEditor(PB.obj, PB.obj.P[+b.getAttribute('data-pe')], 'pts', redo); }); });
+      if (PB.obj && PB.obj.r && !PB.obj.r.error) { bindObjScale(qs('#pb-res'), PB.obj, redo); bindObjImg(qs('#pb-res'), PB.obj, redo); }
+      qsa('[data-pe]').forEach(function (b) { b.addEventListener('click', function () { var p = PB.obj.P[+b.getAttribute('data-pe')]; PB.obj.sel = p.label; objEditor(PB.obj, p, 'pts', redo); }); });
       var pa = qs('#pb-add'); if (pa) pa.addEventListener('click', function () { objEditor(PB.obj, null, 'pts', redo); });
       var cs = qs('#pb-csv'); if (cs) cs.addEventListener('click', function () {
         var q = function (v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; }, o = PB.obj;
@@ -3754,6 +3915,9 @@
     };
     draw();
   }
+  /* Фото скельця в дослідженні (1.28.0): одне фото - усі крила (К1, К2…, кожне окрема бджола проби) і хоботки (Х1, Х2…).
+     Результат хоботків тримаємо до перезавантаження сторінки, щоб після збереження крил список Х лишився. */
+  var MEAS_OBJ = {}, MEAS_G = {};
   function measureBlock(host, d, orderId, sid) {
     var M = d.measure; if (!M) return;
     var F = {}; ((S.forms && S.forms.sheets.body.fields) || []).forEach(function (f) { F[f.key] = f; });
@@ -3761,7 +3925,8 @@
     if (S.me) M.names[S.me.id] = S.me.name;
     var W = {}; M.wings.forEach(function (w) { (W[w.bee_no] = W[w.bee_no] || []).push(w); });
     var maxBee = Math.max.apply(null, [1, M.n_received || 0].concat(Object.keys(B).map(Number), Object.keys(W).map(Number)));
-    var st = { g: 'wing', bee: 1, view: window.innerWidth >= 900 ? 'table' : 'bee', n: maxBee };
+    var st = { g: MEAS_G[sid] || 'wing', bee: 1, view: window.innerWidth >= 900 ? 'table' : 'bee', n: maxBee, obj: MEAS_OBJ[sid] || null };
+    delete MEAS_G[sid];
     var can = M.can, req = M.required;
     var groups = [{ key: 'wing', title: 'Крило', fields: [] }].concat(M.groups);
     var unitOf = function (f) { return f && f.unit && ['безрозмірний', 'ціле', 'текст'].indexOf(f.unit) < 0 && !/\//.test(f.unit) ? f.unit : ''; };
@@ -3805,6 +3970,8 @@
         h += '<p class="small">Кубітальний індекс і дискоїдальне зміщення рахуються з 19 точок на фото крила кожної бджоли. Номер бджоли на фото = номер бджоли тут.</p>' +
           '<div class="tbl-wrap"><table class="tbl meas-t"><thead><tr><th>Бджола</th><th>Крило</th></tr></thead><tbody>' +
           Array.apply(null, { length: st.n }).map(function (_, i) { return '<tr><th>' + (i + 1) + '</th><td>' + wingTxt(i + 1) + '</td></tr>'; }).join('') + '</tbody></table></div>' +
+          (can ? '<div class="meas-slide"><label class="btn sm primary"><input type="file" id="m-slide" accept="image/jpeg,image/png,image/webp" hidden>Фото скельця: крила й хоботки</label>' +
+            '<p class="small muted">Одне фото: сайт сам знайде всі крила (К1, К2…) і хоботки (Х1, Х2…). Крила стануть бджолами по порядку, хоботки зʼявляться на вкладці «Хоботок».</p><div id="m-slst" class="small"></div></div>' : '') +
           (d.order.sample ? '<p class="small"><a class="btn sm" href="#/sample/' + d.order.sample.id + '/wings">' + (can ? 'Додати або виправити фото крил' : 'Відкрити фото крил') + '</a></p>' : '');
       } else {
         h += '<div class="seg"><button type="button" data-mv="bee" class="' + (st.view === 'bee' ? 'on' : '') + '">По бджолі</button><button type="button" data-mv="table" class="' + (st.view === 'table' ? 'on' : '') + '">Таблиця</button></div>';
@@ -3840,10 +4007,28 @@
           .then(function (o) { if (!o.r.error) { objRelabel(o); o.img = objectsPreview(o); } st.obj = o; }, function (e) { st.obj = { error: e.message }; }).then(draw);
       });
       var oi = qs('#m-objin', host); if (oi) oi.addEventListener('click', objInsert);
+      var sl = qs('#m-slide', host); if (sl) sl.addEventListener('change', function () {
+        var f = this.files && this.files[0]; this.value = ''; if (!f) return;
+        var box = qs('#m-slst', host), t0 = Date.now(), say = function (t, p) { box.innerHTML = esc(t) + (p != null ? '<div class="progress"><i style="width:' + Math.round(p * 100) + '%"></i></div>' : ''); };
+        say('Шукаю хоботки…', 0);
+        objectsDetect(f, { prep: 'labium', tickMm: tickFor() }).then(function (o) { if (!o.r.error) { objRelabel(o); o.img = objectsPreview(o); MEAS_OBJ[sid] = o; st.obj = o; } return o; }, function () { return null; })
+          .then(function (o) {
+            var nP = o && o.P ? o.P.length : 0;
+            say('Хоботків: ' + nP + '. Шукаю крила…', 0.05);
+            return slideWings(f, sid, { force: true }, function (p, t) { say('Хоботків: ' + nP + '. ' + (t || 'Шукаю крила…'), 0.05 + 0.95 * p); }).then(function (w) { return { o: o, w: w, nP: nP }; });
+          }).then(function (x) {
+            var w = x.w, s = Math.round((Date.now() - t0) / 1000);
+            var msg = 'Готово за ' + s + ' с. Крил збережено: ' + (w.single ? 0 : w.saved.length) + (w.saved.length ? ' (' + w.saved.map(function (z) { return z.label; }).join(', ') + ')' : '') +
+              (w.dup ? ', уже були: ' + w.dup : '') + (w.skipped.length ? ', не виміряно: ' + w.skipped.map(function (z) { return z.label; }).join(', ') : '') + '. Хоботків: ' + x.nP + '.';
+            toast(msg); MEAS_G[sid] = x.nP ? 'proboscis' : 'wing'; sessionStorage.setItem('bm-slmsg-' + sid, msg);
+            orderPage(orderId);
+          }).catch(function (e) { say('Не вдалося обробити фото: ' + e.message); });
+      });
+      (function () { var m = sessionStorage.getItem('bm-slmsg-' + sid), b = qs('#m-slst', host); if (m && b) b.textContent = m; })();
       var mredo = function (o) { o.img = objectsPreview(o); draw(); };
       qsa('[data-me]', host).forEach(function (b) { b.addEventListener('click', function () { objEditor(st.obj, st.obj.P[+b.getAttribute('data-me')], 'pts', mredo); }); });
       var ma = qs('#m-objadd', host); if (ma) ma.addEventListener('click', function () { objEditor(st.obj, null, 'pts', mredo); });
-      var mres = qs('#m-objres', host); if (mres && st.obj && st.obj.r) bindObjScale(mres, st.obj, mredo);
+      var mres = qs('#m-objres', host); if (mres && st.obj && st.obj.r) { bindObjScale(mres, st.obj, mredo); bindObjImg(mres, st.obj, mredo); }
       qsa('[data-mb]', host).forEach(function (el) { el.addEventListener('change', function () { save(el); }); });
     };
     // У ознаку «довжина хоботка» (з неї рахується висновок) вносимо лише виміри, які можна порівнювати з нормами (comparable).
@@ -3862,10 +4047,10 @@
       else if (o && o.r && o.r.error) h += '<p class="small bad-t">' + esc(OBJ_ERR[o.r.error] || o.r.error) + '.</p>';
       else if (o && o.r) {
         var ok = objOk();
-        h += '<div id="m-objres"><p><img class="meas-obj-img" src="' + o.img + '" alt="Знайдені хоботки з номерами"></p>' + objScaleHtml(o) + '</div>';
+        h += '<div id="m-objres"><p><img class="meas-obj-img" src="' + o.img + '" alt="Знайдені хоботки з номерами"></p>' + (o.P.length ? '<p class="small"><b>Торкніться хоботка на фото</b>, щоб виправити його точки.</p>' : '') + objScaleHtml(o) + '</div>';
         if (!o.P.length) h += '<p class="small">Хоботків на фото не знайдено. Потрібне кольорове фото, хоботки окремо один від одного.</p>';
         else h += '<ul class="small meas-obj-l">' + o.P.map(function (p) {
-          return '<li><b class="obj-lb">' + esc(p.label) + '</b> ' + (p.bee ? '<span class="muted">(було внесено в бджолу ' + p.bee + ')</span> ' : '') + (p.status === 'ok' && p.lengthMm != null ? '<b>' + objLen(p) + (p.comparable ? '' : ' <span class="muted">(видима частина, не для норм)</span>')
+          return '<li data-pl="' + esc(p.label) + '"' + (o.sel === p.label ? ' class="sel"' : '') + '><b class="obj-lb">' + esc(p.label) + '</b> ' + (p.bee ? '<span class="muted">(було внесено в бджолу ' + p.bee + ')</span> ' : '') + (p.status === 'ok' && p.lengthMm != null ? '<b>' + objLen(p) + (p.comparable ? '' : ' <span class="muted">(видима частина, не для норм)</span>')
             : p.status === 'ok' ? 'знайдено, але без шкали довжину не виміряно' : esc(OBJ_WHY[p.status] || 'довжину не міряно')) + (p.count > 1 ? ' (щонайменше ' + p.count + ')' : '') +
             (p.manual ? ' <span class="badge">вручну</span>' : '') + ' <button type="button" class="btn sm" data-me="' + o.P.indexOf(p) + '">✎ Точки</button></li>'; }).join('') + '</ul>' +
           '<div class="btns"><button type="button" class="btn sm" id="m-objadd">+ Хоботок, якого не знайдено</button></div>';
@@ -3968,7 +4153,7 @@
   function orderFacts(o) {
     var rq = o.request || {}, v = o.visit, r = o.received, rows = [];
     if (o.kind === 'visit') { rows.push(['Адреса пасіки', rq.address], ['Телефон', rq.contact], ['Коли зручно', rq.dates], ['Сімей', rq.families]); }
-    if (o.kind === 'post') { rows.push(['Посилка', [rq.carrier, rq.parcel].filter(Boolean).join(', ') || 'номер ще не вказано']); }
+    if (o.kind === 'post') { rows.push(['Відправлення', [rq.carrier, rq.parcel].filter(Boolean).join(', ') || 'номер ще не вказано']); }
     if (v) rows.push(['Виїзд', fmtDay(v.date) + (v.who ? ', ' + v.who : '') + (v.note ? '. ' + v.note : '')]);
     if (r) rows.push([o.kind === 'visit' ? 'Відбір' : 'Приймання', fmtDay(r.date) + (r.by ? ', ' + r.by : '')],
       ['Вулик і сімʼя', r.hive], ['Бджіл', r.n_bees], ['Придатні', r.fit === 'no' ? 'ні' : 'так'], [r.fit === 'no' ? 'Чому непридатні' : 'Примітка', r.note]);
@@ -4100,7 +4285,7 @@
     var out = [], many = fams.length > 1;
     fams.forEach(function (f) { var t = f.table; if (!t) return;
       var pre = many ? (/^\d/.test(f.colony || '') ? 'сімʼя № ' : '') + (f.colony || f.code || '') + ': ' : '';
-      if (t.n_bees < t.min_bees) out.push(pre + 'бджіл ' + t.n_bees + ' з ' + t.min_bees);
+      if (t.n_bees < t.min_bees) out.push(pre + 'виміряно ' + t.n_bees + ', а наказ № 234 вимагає не менше ' + t.min_bees);
       if ((t.must_missing || []).length) out.push(pre + 'не виміряно ' + t.must_missing.map(lcFirst).join(', ')); });
     return out;
   }
@@ -4118,7 +4303,7 @@
             return '<li><a class="mk-code" href="#/sample/' + f.sample_id + '" title="Код для маркера">' + d.order.id + '-' + f.sort + '</a> ' + esc(f.mark || '') +
               (f.queen_ref ? ' <span class="small">· матка ' + esc(f.queen_ref) + '</span>' : '') +
               (f.queen_seen && Object.keys(f.queen_seen).length ? ' <span class="small warn-t">· ця матка вже була в ' + Object.keys(f.queen_seen).map(function (oid) { return '<a href="#/order/' + oid + '">' + esc(f.queen_seen[oid]) + '</a>'; }).join(', ') + '</span>' : '') +
-              '<br><span class="small muted">' + esc(f.code) + '</span><span class="small muted"> · ' + (r.fit === 'no' ? '<span class="bad-t">непридатний' + (r.reason ? ': ' + esc(r.reason) : '') + '</span>' : 'бджіл ' + (r.n_bees || 0)) + '</span></li>'; }).join('') + '</ul>';
+              '<br><span class="small muted">' + esc(f.code) + '</span><span class="small muted"> · ' + (r.fit === 'no' ? '<span class="bad-t">непридатний' + (r.reason ? ': ' + esc(r.reason) : '') + '</span>' : 'придатний') + '</span></li>'; }).join('') + '</ul>';
       }).join('') + '</div>';
     }
     if (fams.length < 2 && !c.families) return '';
@@ -4133,18 +4318,28 @@
           return '<option value="' + x.id + '">№ ' + esc(x.code) + ' · ' + esc(x.apiary) + '</option>'; }).join('') + '</select><button type="button" class="btn sm" id="fam-add">Додати</button></div>'
         : '<p class="small muted">Інших сімей у кабінеті клієнта немає. Якщо на пасіці дослідили ще сімʼю, клієнт додає її в Кабінеті, тоді вона зʼявиться тут.</p>') : '') + '</div>';
   }
-  /* ───────────── Лабораторія (1.27.0): посилка від клієнта без облікового запису ─────────────
+  /* ───────────── Лабораторія (1.27.0): замовлення від клієнта без облікового запису ─────────────
      Клієнт лише текстом, зразки без пасіки й сімʼї: напис з пакета, бджіл, придатний; матка й причина за «⋯».
      Кілька пасік з різними адресами - групами в межах одного замовлення. Один зразок - звичайний випадок. */
   var LAB = null;
-  function labBlankRow() { return { mark: '', n_bees: '', fit: 'yes', reason: '', queen_ref: '', queen_year: '', open: false }; }
+  function labClientHtml(L) {
+    var h = '';
+    if (L.clist && L.clist.length) h += '<div class="lab-cl-l" role="list">' + L.clist.map(function (c, i) {
+      return '<button type="button" class="lab-cl-i" role="listitem" data-clp="' + i + '"><b>' + esc(c.name) + '</b> <span class="small muted">' + esc([c.contact, c.orders + ' ' + plural(c.orders, 'замовлення', 'замовлення', 'замовлень'), 'останнє ' + fmtDay(c.last)].filter(Boolean).join(' · ')) + '</span></button>'; }).join('') +
+      '<button type="button" class="lnk" id="lab-clnew">Новий клієнт</button></div>';
+    if (L.cdup) h += '<p class="small warn-t">Цей телефон уже є в замовленнях: ' + esc(L.cdup.name) + '. <button type="button" class="lnk" data-clp="0" data-cld="1">Вибрати цього клієнта</button></p>';
+    if (L.picked && L.picked.sites && L.picked.sites.length > 1) h += '<p class="small">Попередні пасіки: ' + L.picked.sites.map(function (st, i) {
+      return '<button type="button" class="chip" data-cls="' + i + '">' + esc([st.name, st.address].filter(Boolean).join(', ')) + '</button>'; }).join(' ') + '</p>';
+    return h;
+  }
+  function labBlankRow() { return { mark: '', fit: 'yes', reason: '', queen_ref: '', queen_year: '', open: false }; }
   function labNew() {
-    if (!isStaff()) { set('<div class="empty">Посилки приймають працівники кафедри.</div>'); return; }
+    if (!isStaff()) { set('<div class="empty">Замовлення лабораторії приймають працівники кафедри.</div>'); return; }
     if (!LAB) LAB = { key: BMApi.newKey(), client_name: '', client_contact: '', date: localDay(), purpose: 'O', by: S.me.name || '', parcel: '', code: '', ownCode: false,
                       sites: [{ name: '', address: '', rows: [labBlankRow()] }] };
-    var L = LAB, multi = L.sites.length > 1, total = 0, fit = 0, bees = 0;
-    L.sites.forEach(function (st) { st.rows.forEach(function (r) { total++; if (r.fit === 'yes') fit++; bees += +r.n_bees || 0; }); });
-    // Той самий номер матки двічі в посилці - попередження (не заборона: буває повторний відбір).
+    var L = LAB, multi = L.sites.length > 1, total = 0, fit = 0;
+    L.sites.forEach(function (st) { st.rows.forEach(function (r) { total++; if (r.fit === 'yes') fit++; }); });
+    // Той самий номер матки двічі в замовленні - попередження (не заборона: буває повторний відбір).
     var norm = function (q) { return String(q || '').toUpperCase().replace(/[^0-9A-ZА-ЯІЇЄҐ]/g, ''); }, dupQ = {};
     L.sites.forEach(function (s) { s.rows.forEach(function (r) { var k = norm(r.queen_ref); if (k) dupQ[k] = (dupQ[k] || 0) + 1; }); });
     var dupN = Object.keys(dupQ).filter(function (k) { return dupQ[k] > 1; }).length;
@@ -4153,69 +4348,101 @@
       return '<tr' + (r.open ? ' class="x"' : '') + '><td class="n">' + nn + '</td>' +
         '<td><input data-lf="mark" data-s="' + si + '" data-r="' + ri + '" value="' + esc(r.mark) + '" maxlength="120" placeholder="наприклад, вулик 15" aria-label="Напис з пакета, зразок ' + nn + '"></td>' +
         '<td class="q"><input data-lf="queen_ref" data-s="' + si + '" data-r="' + ri + '" value="' + esc(r.queen_ref) + '" maxlength="60" placeholder="матка, як у документі" aria-label="Номер матки, зразок ' + nn + '"' + (dupQ[norm(r.queen_ref)] > 1 ? ' class="warn-in"' : '') + '></td>' +
-        '<td class="b"><input data-lf="n_bees" data-s="' + si + '" data-r="' + ri + '" value="' + esc(r.n_bees) + '" type="number" min="0" max="5000" inputmode="numeric" placeholder="бджіл" aria-label="Бджіл, зразок ' + nn + '"></td>' +
         '<td class="f"><label class="fit"><input type="checkbox" data-lf="fit" data-s="' + si + '" data-r="' + ri + '"' + (r.fit === 'yes' ? ' checked' : '') + '> ' + (r.fit === 'yes' ? 'так' : '<span class="bad-t">ні</span>') + '</label></td>' +
         '<td class="more"><button type="button" data-lmore="' + si + ',' + ri + '" aria-expanded="' + r.open + '" aria-label="' + (r.open ? 'Сховати' : 'Примітка або причина') + '">' + (r.open ? '⌃' : '⋯') + '</button></td></tr>' +
-        (r.open ? '<tr class="sub x"><td></td><td colspan="5"><div class="sub-in one">' +
+        (r.open ? '<tr class="sub x"><td></td><td colspan="4"><div class="sub-in one">' +
           '<input data-lf="reason" data-s="' + si + '" data-r="' + ri + '" value="' + esc(r.reason) + '" maxlength="300" placeholder="' + (r.fit === 'yes' ? 'Примітка' : 'Чому непридатний (обовʼязково)') + '" aria-label="Причина"></div></td></tr>' : ''); };
     var site = function (st, si) {
       return (multi ? '<div class="lab-site"><div class="lab-site-h"><b>Пасіка ' + (si + 1) + '</b>' +
           '<button type="button" class="btn sm" data-ldel="' + si + '">Прибрати</button></div>' +
           '<div class="g2s"><input data-ls="name" data-s="' + si + '" value="' + esc(st.name) + '" maxlength="120" placeholder="Коротка назва, для етикетки" aria-label="Назва пасіки ' + (si + 1) + '">' +
           '<input data-ls="address" data-s="' + si + '" value="' + esc(st.address) + '" maxlength="255" placeholder="Адреса: село, громада, область" aria-label="Адреса пасіки ' + (si + 1) + '"></div>' : '') +
-        '<table class="st"><thead><tr><th>№</th><th>Напис з пакета</th><th>Матка</th><th>Бджіл</th><th>Придатний</th><th></th></tr></thead><tbody>' + st.rows.map(function (r, ri) { return row(r, si, ri); }).join('') + '</tbody></table>' +
+        '<table class="st"><thead><tr><th>№</th><th>Напис з пакета</th><th>Матка</th><th>Придатний</th><th></th></tr></thead><tbody>' + st.rows.map(function (r, ri) { return row(r, si, ri); }).join('') + '</tbody></table>' +
         '<div class="tools"><button type="button" class="lnk" data-ladd="' + si + '">+ Зразок</button></div>' + (multi ? '</div>' : '');
     };
     set('<p class="small"><a href="#/orders">← Замовлення</a></p>' +
-      '<div class="lab-head"><h1>Нова посилка</h1><span class="small muted">' + (L.ownCode ? '' : 'номер дасться сам · <button type="button" class="lnk" id="lab-own">свій номер</button>') + '</span></div>' +
+      '<div class="lab-head"><h1>Нове замовлення</h1><span class="small muted">' + (L.ownCode ? '' : 'номер дасться сам · <button type="button" class="lnk" id="lab-own">свій номер</button>') + '</span></div>' +
       '<div class="card lab-card"><h3>Клієнт</h3>' +
-      '<div class="g3"><div class="field"><label for="lab-cn">Імʼя або організація</label><input id="lab-cn" data-lt="client_name" value="' + esc(L.client_name) + '" maxlength="190" autocomplete="off"></div>' +
+      '<div class="g3"><div class="field"><label for="lab-cn">Імʼя або організація</label><input id="lab-cn" data-lt="client_name" value="' + esc(L.client_name) + '" maxlength="190" autocomplete="off" placeholder="почніть вводити: імʼя або телефон" aria-describedby="lab-cl"></div>' +
       '<div class="field"><label for="lab-cc">Телефон або пошта</label><input id="lab-cc" data-lt="client_contact" value="' + esc(L.client_contact) + '" maxlength="190" autocomplete="off"></div>' +
       '<div class="field"><label for="lab-d">Отримано</label><input id="lab-d" type="date" data-lt="date" value="' + esc(L.date) + '"></div></div>' +
+      '<div id="lab-cl" class="lab-cl" aria-live="polite">' + labClientHtml(L) + '</div>' +
       '<div class="g3">' + (multi ? '' : '<div class="field"><label for="lab-ad">Звідки бджоли</label><input id="lab-ad" data-ls="address" data-s="0" value="' + esc(L.sites[0].address) + '" maxlength="255" placeholder="село, громада, область"></div>') +
-      '<div class="field"><label for="lab-p">Мета</label><select id="lab-p" data-lt="purpose"><option value="O"' + (L.purpose === 'O' ? ' selected' : '') + '>Ознайомче, від 30 бджіл</option><option value="P"' + (L.purpose === 'P' ? ' selected' : '') + '>Племінне, 50 бджіл</option></select></div>' +
+      '<div class="field"><label for="lab-p">Мета</label><select id="lab-p" data-lt="purpose"><option value="O"' + (L.purpose === 'O' ? ' selected' : '') + '>Ознайомче (O)</option><option value="P"' + (L.purpose === 'P' ? ' selected' : '') + '>Племінне (P)</option></select></div>' +
       '<div class="field"><label for="lab-sd">Дата відбору <span class="muted">(якщо відома)</span></label><input id="lab-sd" type="date" data-lt="sampled" value="' + esc(L.sampled || '') + '"></div>' +
+      '<div class="field"><label for="lab-how">Як отримано зразки <span class="muted">(необовʼязково)</span></label><select id="lab-how" data-lt="how"><option value=""></option>' +
+        [['self', 'Відібрали самі на пасіці'], ['post', 'Надіслали'], ['brought', 'Принесли']].map(function (o) { return '<option value="' + o[0] + '"' + (L.how === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></div>' +
+      '<div class="field"><label for="lab-sby">Хто відібрав <span class="muted">(необовʼязково)</span></label><input id="lab-sby" data-lt="sampled_by" value="' + esc(L.sampled_by || '') + '" maxlength="120" placeholder="ПІБ" autocomplete="off"></div>' +
       (L.ownCode ? '<div class="field"><label for="lab-code">Свій номер</label><input id="lab-code" data-lt="code" value="' + esc(L.code) + '" maxlength="40" placeholder="BM-2026-0001" autocomplete="off"></div>' : '') + '</div></div>' +
-      '<div class="card lab-card"><h3>Зразки</h3>' +
-      '<div class="tools"><button type="button" class="lnk" id="lab-paste">Вставити з Excel</button>' + (total > 1 ? '<button type="button" class="lnk" id="lab-all50">Усім по ' + (L.purpose === 'P' ? 50 : 30) + ' бджіл</button>' : '') + '</div>' +
+      '<div class="card lab-card"><h3>Зразки</h3><p class="small muted">' + SAMPLE_TIP_STAFF + '</p>' +
+      '<div class="tools"><button type="button" class="lnk" id="lab-paste">Вставити з Excel</button>' + '</div>' +
       '<div id="lab-pastebox"></div>' +
       (dupN ? '<p class="small warn-t">Той самий номер матки вписано кілька разів (' + dupN + '). Перевірте, чи це не помилка.</p>' : '') +
       L.sites.map(site).join('') +
       '<div class="tools"><button type="button" class="lnk" id="lab-site">+ Ще одна пасіка</button></div></div>' +
       '<div class="lab-foot"><button class="btn primary" id="lab-save">Прийняти ' + (total === 1 ? 'зразок' : total + ' ' + plural(total, 'зразок', 'зразки', 'зразків')) + '</button>' +
-      '<span class="small muted">' + (total > 1 ? 'придатних ' + fit + ' · ' : '') + 'бджіл ' + bees + '</span></div>' +
+      (total > 1 ? '<span class="small muted">придатних ' + fit + '</span>' : '') + '</div>' +
       '<p class="small muted">Пасік і сімей кафедра не заводить, клієнтові реєструватися не треба. Повторне натискання дубля не створить.</p>');
     var keep = function () { qsa('[data-lt]').forEach(function (e) { L[e.getAttribute('data-lt')] = e.value; }); };
+    // Клієнт, який уже звертався: пошук за імʼям чи телефоном, вибір підставляє контакти й пасіки (1.28.0).
+    var findT = null, findQ = function (q, mode) {
+      clearTimeout(findT);
+      findT = setTimeout(function () {
+        if (String(q || '').trim().length < 2) { L.clist = null; L.cdup = null; qs('#lab-cl').innerHTML = labClientHtml(L); return; }
+        BMApi.get('/orders/lab/clients?q=' + encodeURIComponent(q.trim())).then(function (r) {
+          var items = r.items || [];
+          if (mode === 'dup') { var nm = String(L.client_name || '').trim().toLowerCase(); L.cdup = items.filter(function (c) { return String(c.name).trim().toLowerCase() !== nm; })[0] || null; }
+          else L.clist = L.picked && L.picked.name === q ? null : items;
+          var box = qs('#lab-cl'); if (box) { box.innerHTML = labClientHtml(L); bindCl(); }
+        }).catch(function () {});
+      }, 250);
+    };
+    var pick = function (c) {
+      keep(); L.client_name = c.name; L.client_contact = c.contact || ''; L.picked = c; L.clist = null; L.cdup = null;
+      if (c.sites && c.sites.length === 1 && L.sites.length === 1 && !L.sites[0].address) { L.sites[0].address = c.sites[0].address || c.sites[0].name || ''; L.sites[0].name = c.sites[0].name || ''; }
+      labNew();
+    };
+    var bindCl = function () {
+      qsa('[data-clp]').forEach(function (b) { b.addEventListener('click', function () { var i = +b.getAttribute('data-clp'); pick(b.hasAttribute('data-cld') ? L.cdup : L.clist[i]); }); });
+      qsa('[data-cls]').forEach(function (b) { b.addEventListener('click', function () {
+        keep(); var st = L.picked.sites[+b.getAttribute('data-cls')], t = L.sites[L.sites.length - 1];
+        if (t.address || t.name) { L.sites.push({ name: st.name || '', address: st.address || '', rows: [labBlankRow()] }); }
+        else { t.address = st.address || (L.sites.length === 1 ? st.name : '') || ''; t.name = st.name || ''; }
+        labNew(); }); });
+      var nw = qs('#lab-clnew'); if (nw) nw.addEventListener('click', function () { L.clist = null; L.picked = null; qs('#lab-cl').innerHTML = ''; qs('#lab-cc').focus(); });
+    };
+    bindCl();
+    qs('#lab-cn').addEventListener('input', function () { L.picked = null; findQ(this.value, 'list'); });
+    qs('#lab-cc').addEventListener('change', function () { if (!L.picked && String(this.value).replace(/\D+/g, '').length >= 6) findQ(this.value, 'dup'); });
     qsa('[data-lt]').forEach(function (e) { e.addEventListener('input', keep); e.addEventListener('change', keep); });
     qsa('[data-ls]').forEach(function (e) { e.addEventListener('input', function () { L.sites[+e.getAttribute('data-s')][e.getAttribute('data-ls')] = e.value; }); });
     qsa('[data-lf]').forEach(function (e) {
       var r = L.sites[+e.getAttribute('data-s')].rows[+e.getAttribute('data-r')], f = e.getAttribute('data-lf');
       if (f === 'fit') e.addEventListener('change', function () { keep(); r.fit = e.checked ? 'yes' : 'no'; if (r.fit === 'no') r.open = true; labNew(); });
-      else e.addEventListener('input', function () { r[f] = e.value; if (f === 'n_bees') { var b = 0; L.sites.forEach(function (s) { s.rows.forEach(function (x) { b += +x.n_bees || 0; }); }); var sp = qs('.lab-foot .small'); if (sp) sp.textContent = sp.textContent.replace(/бджіл \d+/, 'бджіл ' + b); } });
+      else e.addEventListener('input', function () { r[f] = e.value; });
     });
     qsa('[data-lmore]').forEach(function (b) { b.addEventListener('click', function () { keep(); var p = b.getAttribute('data-lmore').split(','), r = L.sites[+p[0]].rows[+p[1]]; r.open = !r.open; labNew(); }); });
     qsa('[data-ladd]').forEach(function (b) { b.addEventListener('click', function () { keep(); L.sites[+b.getAttribute('data-ladd')].rows.push(labBlankRow()); labNew(); var all = qsa('[data-lf=mark]'); if (all.length) all[all.length - 1].focus(); }); });
     qsa('[data-ldel]').forEach(function (b) { b.addEventListener('click', function () { keep(); var si = +b.getAttribute('data-ldel'); if (L.sites[si].rows.some(function (r) { return r.mark || r.n_bees; }) && !confirm('Прибрати пасіку разом з її зразками?')) return; L.sites.splice(si, 1); labNew(); }); });
     qs('#lab-site').addEventListener('click', function () { keep(); L.sites.push({ name: '', address: '', rows: [labBlankRow()] }); labNew(); });
     var own = qs('#lab-own'); if (own) own.addEventListener('click', function () { keep(); L.ownCode = true; labNew(); var c = qs('#lab-code'); if (c) c.focus(); });
-    var a50 = qs('#lab-all50'); if (a50) a50.addEventListener('click', function () { keep(); L.sites.forEach(function (s) { s.rows.forEach(function (r) { if (!r.n_bees) r.n_bees = L.purpose === 'P' ? 50 : 30; }); }); labNew(); });
     qs('#lab-paste').addEventListener('click', function () {
       var box = qs('#lab-pastebox');
-      box.innerHTML = '<div class="field"><label for="lab-pt">Скопіюйте з Excel стовпці: напис, бджіл, номер матки, за бажанням пасіка (назва або адреса)</label><textarea id="lab-pt" rows="5"></textarea></div>' +
+      box.innerHTML = '<div class="field"><label for="lab-pt">Скопіюйте з Excel стовпці: напис, номер матки, за бажанням пасіка (назва або адреса)</label><textarea id="lab-pt" rows="5"></textarea></div>' +
         '<div class="btns"><button type="button" class="btn sm primary" id="lab-pgo">Додати рядки</button><button type="button" class="btn sm" id="lab-px">Скасувати</button></div>';
       qs('#lab-pt').focus();
       qs('#lab-px').addEventListener('click', function () { box.innerHTML = ''; });
       qs('#lab-pgo').addEventListener('click', function () {
         keep();
         var lines = qs('#lab-pt').value.split(/\r?\n/).map(function (l) { return l.split('\t').map(function (c) { return c.trim(); }); }).filter(function (c) { return c.join('') !== ''; });
-        if (lines.length && !/\d/.test(lines[0][1] || '') && /напис|вулик|mark/i.test(lines[0].join(' '))) lines.shift();   // рядок заголовків
+        if (lines.length && /напис|вулик|mark/i.test(lines[0].join(' '))) lines.shift();   // рядок заголовків
         if (!lines.length) return toast('Нічого не вставлено.', true);
         // Порожні рядки, що лишились від початкового «1 зразок», замінюємо; пасіки з третього стовпця розкладаємо по групах.
-        L.sites.forEach(function (s) { s.rows = s.rows.filter(function (r) { return r.mark || r.n_bees || r.queen_ref; }); });
+        L.sites.forEach(function (s) { s.rows = s.rows.filter(function (r) { return r.mark || r.queen_ref; }); });
         lines.forEach(function (c) {
-          var sn = c[3] || '', st = sn ? L.sites.filter(function (s) { return s.name === sn || s.address === sn; })[0] : L.sites[0];
+          var sn = c[2] || '', st = sn ? L.sites.filter(function (s) { return s.name === sn || s.address === sn; })[0] : L.sites[0];
           if (!st) { st = L.sites[0].rows.length || L.sites[0].name || L.sites[0].address ? null : L.sites[0]; if (st) st.name = sn; else { st = { name: sn, address: '', rows: [] }; L.sites.push(st); } }
-          st.rows.push({ mark: c[0] || '', n_bees: (c[1] || '').replace(/\D/g, ''), fit: 'yes', reason: '', queen_ref: c[2] || '', queen_year: '', open: false });
+          st.rows.push({ mark: c[0] || '', fit: 'yes', reason: '', queen_ref: c[1] || '', queen_year: '', open: false });
         });
         L.sites = L.sites.filter(function (s) { return s.rows.length; });
         if (!L.sites.length) L.sites = [{ name: '', address: '', rows: [labBlankRow()] }];
@@ -4225,17 +4452,17 @@
     qs('#lab-save').addEventListener('click', function () {
       keep();
       var samples = [];
-      L.sites.forEach(function (s) { s.rows.forEach(function (r) { samples.push({ mark: r.mark, n_bees: r.n_bees, fit: r.fit, reason: r.reason, queen_ref: r.queen_ref,
+      L.sites.forEach(function (s) { s.rows.forEach(function (r) { samples.push({ mark: r.mark, fit: r.fit, reason: r.reason, queen_ref: r.queen_ref,
         site: L.sites.length > 1 ? s.name : '', site_address: s.address }); }); });
       if ((L.client_name || '').trim().length < 2) { toast('Вкажіть клієнта.', true); return qs('#lab-cn').focus(); }
       var bad = samples.filter(function (x) { return x.fit === 'no' && !x.reason.trim(); });
       if (bad.length) return toast('Напишіть, чому зразок непридатний.', true);
       var btn = qs('#lab-save'); btn.disabled = true;
       BMApi.post('/orders/lab', { client_name: L.client_name, client_contact: L.client_contact, client_origin: L.sites.length === 1 ? L.sites[0].address : '',
-        date: L.date, sampled: L.sampled || '', purpose: L.purpose, by: L.by, code: L.ownCode ? L.code : '', samples: samples }, { key: L.key, queue: true, label: 'посилка: ' + L.client_name })
+        date: L.date, sampled: L.sampled || '', how: L.how || '', sampled_by: L.sampled_by || '', purpose: L.purpose, by: L.by, code: L.ownCode ? L.code : '', samples: samples }, { key: L.key, queue: true, label: 'замовлення: ' + L.client_name })
         .then(function (r) {
           LAB = null;
-          if (r.queued) { toast('Немає звʼязку: посилку збережено на пристрої, надішлемо самі.'); location.hash = '#/outbox'; return; }
+          if (r.queued) { toast('Немає звʼязку: замовлення збережено на пристрої, надішлемо самі.'); location.hash = '#/outbox'; return; }
           toast('Прийнято: ' + r.code); location.hash = '#/order/' + r.id;
         })
         .catch(function (e) { btn.disabled = false; fail(e); });
@@ -4314,10 +4541,12 @@
       '<table class="rd-f"><tbody>' +
       (opt.full ? '<tr><th>Замовник</th><td>' + esc(R.client_name || '') + '</td></tr><tr><th>Місце розташування пасіки</th><td>' + esc(addr || 'не вказано') + '</td></tr>' : '') +
       '<tr><th>Дата відбору</th><td>' + esc(day((F[0] || {}).sampled_on)) + '</td></tr>' +
+      (R.sampled_by_lab != null || R.sampled_by ? '<tr><th>Зразки відібрав</th><td>' + esc([R.sampled_by_lab === true ? 'лабораторія' : R.sampled_by_lab === false ? 'замовник' : '', R.sampled_by || ''].filter(Boolean).join(', ')) + '</td></tr>' : '') +
       '<tr><th>Надійшло до лабораторії</th><td>' + esc(day(R.received_on)) + '</td></tr>' +
       '<tr><th>Дата досліджень</th><td>' + esc(day(R.approved_at)) + '</td></tr>' +
       '<tr><th>Досліджені ознаки</th><td>' + esc(Object.keys(traits).join(', ') || 'немає') + '</td></tr>' +
-      '<tr><th>Зразків</th><td>' + F.length + '</td></tr></tbody></table>';
+      '<tr><th>Зразків</th><td>' + (R.part ? F.length + ' з ' + R.part.total : F.length) + '</td></tr></tbody></table>' +
+      (R.part ? '<p class="callout small">Частковий результат: зразків ' + R.part.n + ' з ' + R.part.total + '. Результати решти зразків буде видано окремо.</p>' : '');
     // Зведена таблиця: графи форми з додатка Д.1.
     h += '<h2>Результати по зразках</h2><div class="tbl-wrap"><table class="tbl rd-sum"><thead><tr><th>№</th><th>Зразок</th><th>Довжина хоботка, мм</th><th>Ширина 3-го тергіта, мм</th>' +
       '<th>Кубітальний індекс</th><th>Дискоїдальне зміщення</th><th>Відповідає нормам</th></tr></thead><tbody>' +
@@ -4525,7 +4754,7 @@
         ordFamilies(d) + (o.source === 'lab' && staff ? labBlock(d) : '') +
         (staff && o.source !== 'lab' ? '<p class="small">Клієнт: <b>' + esc(o.client_name || '') + '</b>' + (o.scientist_name ? ' · виконує: <b>' + esc(o.scientist_name) + '</b>' : ' · виконавця ще не призначено') + '</p>' : '') +
         (o.note ? '<p class="small">Побажання клієнта: «' + esc(o.note) + '»</p>' : '');
-      if (!staff) h += '<p class="small muted">' + esc({ ordered: o.kind === 'visit' ? 'Замовлення прийнято. Кафедра звʼяжеться з вами, щоб домовитися про виїзд.' : o.kind === 'post' ? 'Замовлення прийнято. Чекаємо на вашу посилку з бджолами.' : 'Замовлення прийнято. Незабаром його візьме в роботу науковець.',
+      if (!staff) h += '<p class="small muted">' + esc({ ordered: o.kind === 'visit' ? 'Замовлення прийнято. Кафедра звʼяжеться з вами, щоб домовитися про виїзд.' : o.kind === 'post' ? 'Замовлення прийнято. Чекаємо на ваші зразки бджіл. ' + SAMPLE_TIP_CLIENT : 'Замовлення прийнято. Незабаром його візьме в роботу науковець.',
         visit_planned: 'Виїзд на пасіку заплановано, дата вище.', received: 'Бджіл отримано. Незабаром почнеться дослідження.',
         unfit: 'На жаль, зразок не придатний для дослідження, причина вище. Можна надіслати бджіл ще раз або скасувати замовлення.',
         in_work: 'Науковець досліджує бджіл і готує висновок.',
@@ -4537,7 +4766,7 @@
         '<div class="field"><label for="ord-vwho">Хто їде</label><input id="ord-vwho" maxlength="200" value="' + esc((o.visit || {}).who || '') + '"></div>' +
         '<div class="field"><label for="ord-vnote">Примітка для клієнта (необовʼязково)</label><input id="ord-vnote" maxlength="1000"></div>' +
         '<button class="btn primary" id="ord-plan">' + (o.visit ? 'Перенести' : 'Запланувати') + '</button><p class="small muted">Клієнт побачить дату й примітку.</p></div>';
-      if (c.receive) h += '<details class="card"' + (o.status === 'visit_planned' || (o.kind === 'post' && o.status === 'ordered') ? ' open' : '') + '><summary><b>' + (o.kind === 'visit' ? 'Бджіл відібрано' : 'Посилку отримано') + '</b></summary>' +
+      if (c.receive) h += '<details class="card"' + (o.status === 'visit_planned' || (o.kind === 'post' && o.status === 'ordered') ? ' open' : '') + '><summary><b>' + (o.kind === 'visit' ? 'Бджіл відібрано' : 'Зразки отримано') + '</b></summary>' +
         '<div class="field"><label for="ord-rdate">Дата</label><input id="ord-rdate" type="date" value="' + esc(localDay()) + '"></div>' +
         '<div class="field"><label for="ord-rby">' + (o.kind === 'visit' ? 'Хто відібрав' : 'Хто прийняв') + '</label><input id="ord-rby" maxlength="200" value="' + esc(S.me.name || '') + '"></div>' +
         (fams.length > 1 ? '<div class="field"><label>По кожній сімʼї: вулик і скільки бджіл</label>' + fams.map(function (f) {
@@ -4570,8 +4799,12 @@
       }
       if (c.write) h += '<div class="card"><h3>Висновок, версія ' + o.ver + '</h3><div class="field"><label for="ord-text">Текст висновку</label><textarea id="ord-text" rows="8" maxlength="20000">' + esc(o.text || '') + '</textarea>' +
         '<div class="help">Що виміряно, з якими нормами порівняно і до якої раси проба найближча. Не пишіть, що висновок відповідає наказу № 234/2015: для цього потрібні 30 бджіл і виміри під мікроскопом.</div></div>' +
+        // Видача частинами (1.28.0): кілька зразків - можна надіслати готові, решту видати наступною версією.
+        (fams.length > 1 ? '<fieldset class="ord-ready"><legend><b>Які зразки видати зараз</b></legend><p class="small muted">Решту видасте пізніше наступною версією.</p>' + fams.map(function (f) {
+          var on = !o.ready || o.ready.indexOf(+f.sample_id) >= 0;
+          return '<label class="check"><input type="checkbox" data-ready="' + f.sample_id + '"' + (on ? ' checked' : '') + '> ' + esc(f.code) + (f.mark ? ' <span class="small muted">' + esc(f.mark) + '</span>' : f.colony ? ' <span class="small muted">сімʼя № ' + esc(f.colony) + '</span>' : '') + '</label>'; }).join('') + '</fieldset>' : '') +
         '<div class="btns"><button class="btn" id="ord-save">Зберегти чернетку</button><button class="btn primary" id="ord-submit">Надіслати на підтвердження</button></div></div>';
-      if (o.status === 'review' && staff && o.text != null) h += '<div class="card"><h3>Висновок на підтвердженні, версія ' + o.ver + '</h3><div class="ord-text">' + esc(o.text).replace(/\n/g, '<br>') + '</div></div>';
+      if (o.status === 'review' && staff && o.text != null) h += '<div class="card"><h3>Висновок на підтвердженні, версія ' + o.ver + '</h3>' + (o.ready ? '<p class="callout small">Частина: зразків ' + o.ready.length + ' з ' + fams.length + '. Решта буде в наступній версії.</p>' : '') + '<div class="ord-text">' + esc(o.text).replace(/\n/g, '<br>') + '</div></div>';
       if (d.own_work) h += '<div class="callout">Це ваша власна робота: її підтверджує інший керівник або адміністратор.</div>';
       var gaps = ordGaps(fams);
       if (c.review) h += '<div class="card"><h3>Рішення керівника</h3>' + (gaps.length ? '<div class="callout">Зверніть увагу: ' + esc(gaps.join('; ')) + '.</div>' : '')+ '<div class="field"><label for="ord-rnote">Пояснення, якщо повертаєте</label><textarea id="ord-rnote" maxlength="1000"></textarea></div>' +
@@ -4579,6 +4812,8 @@
         '<p class="small muted">Після підтвердження текст цієї версії вже не змінюється. Виправити можна лише новою версією.</p></div>';
       if (c.issue) h += '<div class="card"><h3>Видати клієнту</h3><p class="small">Висновок зʼявиться в кабінеті клієнта.</p><button class="btn primary" id="ord-issue">Видати</button></div>';
       h += (d.versions || []).map(function (v) { return orderDoc(v, d.disclaimer, o); }).join('');
+      var lastV = (d.versions || [])[0], partV = lastV && lastV.snapshot && lastV.snapshot.part;
+      if (c.revise && partV) h += '<div class="card"><h3>Видано частину: зразків ' + partV.n + ' з ' + partV.total + '</h3><p class="small">Коли решта буде готова, продовжіть: виміри збережено, нова версія охопить і ці зразки, і нові.</p><button class="btn primary" id="ord-next">Продовжити з рештою зразків</button></div>';
       if (c.revise) h += '<details class="card"><summary>Потрібно виправити підтверджений висновок</summary><div class="field"><label for="ord-why">Чому потрібна нова версія</label><textarea id="ord-why" maxlength="1000"></textarea></div>' +
         '<button class="btn" id="ord-revise">Почати нову версію</button><p class="small muted">Попередня версія лишиться як є. Нова знову пройде підтвердження.</p></details>';
       if (c.repeat) h += '<details class="card"><summary><b>Замовити повторне дослідження</b> <span class="small muted">тих самих сімей</span></summary>' +
@@ -4633,7 +4868,8 @@
         if (kept && kept !== (o.text || '')) { ta0.value = kept; ta0.insertAdjacentHTML('beforebegin', '<p class="callout small">Відновлено текст, який ви ще не зберегли на сайті. Натисніть «Зберегти чернетку».</p>'); }
         ta0.addEventListener('input', function () { try { localStorage.setItem(dKey, ta0.value); } catch (e) {} });
       }
-      if ((b = qs('#ord-submit'))) b.addEventListener('click', function () { if (confirm((gaps.length ? 'Ще не все за методикою: ' + gaps.join('; ') + '.\n\n' : '') + 'Надіслати висновок на підтвердження? Поки керівник дивиться, змінити текст не вийде.')) go('/submit', { text: qs('#ord-text').value }, 'Надіслано на підтвердження').then(dropDraft); });
+      if ((b = qs('#ord-submit'))) b.addEventListener('click', function () { if (confirm((gaps.length ? 'Ще не все за методикою: ' + gaps.join('; ') + '.\n\n' : '') + 'Надіслати висновок на підтвердження? Поки керівник дивиться, змінити текст не вийде.')) go('/submit', Object.assign({ text: qs('#ord-text').value }, qsa('[data-ready]').length ? { ready: qsa('[data-ready]').filter(function (x) { return x.checked; }).map(function (x) { return +x.getAttribute('data-ready'); }) } : {}), 'Надіслано на підтвердження').then(dropDraft); });
+      if ((b = qs('#ord-next'))) b.addEventListener('click', function () { go('/revise', { note: 'Наступна частина зразків' }, 'Розпочато наступну частину'); });
       if ((b = qs('#ord-ok'))) b.addEventListener('click', function () {
         // Виміри ближчі до іншої раси, ніж у порівнянні: без обґрунтування не підтверджуємо (сервер перевіряє те саме).
         var conf = fams.filter(function (f) { return f.table && f.table.best; });

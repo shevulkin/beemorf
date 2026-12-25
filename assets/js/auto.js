@@ -16,7 +16,7 @@
   var MODEL = null, loading = null;
   // Версія модуля (MAJOR.MINOR.PATCH). MAJOR — змінилися точки чи визначення раси (старі й нові виміри не порівнювати без перерахунку);
   // MINOR — додано можливість без зміни попередніх результатів; PATCH — дрібне виправлення. Історія — CHANGELOG.md.
-  var VERSION = '4.2.0';
+  var VERSION = '4.3.0';
   function versions() { return { auto: VERSION, model: MODEL && MODEL.semver || null, nn: NN && NN.semver || null, ref: REF && REF.semver || null }; }
   var CANW = 900, FIXWEAK = !(global.BMAuto && global.BMAuto.noFixWeak);
 
@@ -1594,29 +1594,29 @@
     unclear_wing: 'Схоже на крило, але жилки не читаються: відблиски, вода, розмитість або крило зігнуте. Світло знизу на просвіт, сухе скло.',
     stuck_together: 'Кілька крил злиплися в одну пляму (наприклад, переднє й заднє). Розкладіть крила окремо одне від одного.'
   };
-  function detectMany(imageData, opts) {
-    opts = opts || {};
+  // Для паралельної обробки (4.2.0): сайт може роздати ділянки по Web Worker-ах.
+  //   var plan = BMAuto.manyPlan(imageData)            // [{cx, cy, ang, len, wid, a}] — ділянки-кандидати
+  //   BMAuto.manyOne(imageData, plan[i]) -> Promise(r)  // у кожному воркері; r = результат крила або null; plan[i].wingLike оновлюється
+  //   BMAuto.manyFinish(plan, results)                 // results[i] = { r, wingLike } у тому самому порядку → те саме, що detectMany
+  function manyPlan(imageData, opts) { opts = opts || {}; return wingCands(toGray(imageData), opts.maxWings || 30).map(function (c) { return { cx: c.cx, cy: c.cy, ang: c.ang, len: c.len, wid: c.wid, a: c.a }; }); }
+  function manyOne(imageData, cd, opts) {
+    opts = opts || {}; var sub = {}; for (var k in opts) if (k !== 'onProgress' && k !== 'maxWings') sub[k] = opts[k];
     return ready().then(function () {
-      var t0 = Date.now(), g0 = toGray(imageData), cands = wingCands(g0, opts.maxWings || 30), out = [], i = 0;
-      var prog = typeof opts.onProgress === 'function' ? opts.onProgress : null;
-      var sub = {}; for (var k in opts) if (k !== 'onProgress' && k !== 'maxWings') sub[k] = opts[k];
-      var boxes = cands; // для звіту про кількість ділянок
-      function next() {
-        if (i >= cands.length) return finish();
-        var cd = cands[i++], idx = i;
-        if (prog) { try { prog('wing', (idx - 1) / cands.length, idx, cands.length); } catch (e) { /* колбек не має ламати розрахунок */ } }
-        // ділянка, що лежить усередині вже знайденого крила, — це частина того самого крила
-        if (out.some(function (w) { var c = w.landmarks.filter(Boolean), x = 0, y = 0; c.forEach(function (p) { x += p[0] / c.length; y += p[1] / c.length; }); return w.info.code === 'ok' && Math.hypot(cd.cx - x, cd.cy - y) < 0.35 * (w.info.wingLengthPx || 100); })) return next();
-        // ділянка коротша за 120 пікс.: точок там не знайти (імітація: від 150 пікс.), тож лише швидка перевірка мережею, чи це крило (4.2.0, пришвидшення)
-        if (cd.len < 120) return nnReady().then(function () {
-          var q = nnDetect(toGray(rotCrop(imageData, cd, cd.ang).id)); if (q && q.peakMean >= 0.6 && q.sdFix < 300) cd.wingLike = true; return next();
-        }, function () { return next(); });
-        return rotDetect(imageData, cd, sub).then(function (r) {
-          if (r) { var xs = r.landmarks.filter(Boolean); r.box = [Math.min.apply(null, xs.map(function (p) { return p[0]; })), Math.min.apply(null, xs.map(function (p) { return p[1]; })), Math.max.apply(null, xs.map(function (p) { return p[0]; })), Math.max.apply(null, xs.map(function (p) { return p[1]; }))].map(Math.round); out.push(r); }
-          return next();
-        });
-      }
-      function finish() {
+      if (cd.len < 120) return nnReady().then(function () {
+        var q = nnDetect(toGray(rotCrop(imageData, cd, cd.ang).id)); if (q && q.peakMean >= 0.6 && q.sdFix < 300) cd.wingLike = true; return null;
+      }, function () { return null; });
+      return rotDetect(imageData, cd, sub).then(function (r) {
+        if (r) { var xs = r.landmarks.filter(Boolean); r.box = [Math.min.apply(null, xs.map(function (p) { return p[0]; })), Math.min.apply(null, xs.map(function (p) { return p[1]; })), Math.max.apply(null, xs.map(function (p) { return p[0]; })), Math.max.apply(null, xs.map(function (p) { return p[1]; }))].map(Math.round); }
+        return r;
+      });
+    }).then(function (r) { return { r: r, wingLike: !!cd.wingLike }; });
+  }
+  function manyFinishApi(plan, results, t0) {
+    var out = []; plan.forEach(function (c, i) { var x = results[i] || {}; c.wingLike = !!x.wingLike; if (x.r) out.push(x.r); });
+    return manyFinish(plan, out, t0 || Date.now(), null);
+  }
+  function manyFinish(cands, out, t0, prog) {
+        var boxes = cands;
         // одне крило могло потрапити у дві області: лишаємо те, де більше точок і кращий код
         var cen = function (w) { var x = 0, y = 0, n = 0; w.landmarks.forEach(function (p) { if (p) { x += p[0]; y += p[1]; n++; } }); return [x / n, y / n]; };
         var span = function (w) { var L = w.landmarks; return L[16] && L[18] ? Math.hypot(L[18][0] - L[16][0], L[18][1] - L[16][1]) : 0; };
@@ -1673,6 +1673,29 @@
         })(); mi.wingLikeNotMeasured = cands.filter(function (c) { return c.wingLike; }).length; if (mi.wingLikeNotMeasured) { var tmp = {}; wingLikeReason(tmp, cands); mi.reasonCode = tmp.reasonCode; mi.reasonText = tmp.reasonText; }
         return { wings: keep, info: mi };
       }
+  function detectMany(imageData, opts) {
+    opts = opts || {};
+    return ready().then(function () {
+      var t0 = Date.now(), g0 = toGray(imageData), cands = wingCands(g0, opts.maxWings || 30), out = [], i = 0;
+      var prog = typeof opts.onProgress === 'function' ? opts.onProgress : null;
+      var sub = {}; for (var k in opts) if (k !== 'onProgress' && k !== 'maxWings') sub[k] = opts[k];
+      var boxes = cands; // для звіту про кількість ділянок
+      function next() {
+        if (i >= cands.length) return finish();
+        var cd = cands[i++], idx = i;
+        if (prog) { try { prog('wing', (idx - 1) / cands.length, idx, cands.length); } catch (e) { /* колбек не має ламати розрахунок */ } }
+        // ділянка, що лежить усередині вже знайденого крила, — це частина того самого крила
+        if (out.some(function (w) { var c = w.landmarks.filter(Boolean), x = 0, y = 0; c.forEach(function (p) { x += p[0] / c.length; y += p[1] / c.length; }); return w.info.code === 'ok' && Math.hypot(cd.cx - x, cd.cy - y) < 0.35 * (w.info.wingLengthPx || 100); })) return next();
+        // ділянка коротша за 120 пікс.: точок там не знайти (імітація: від 150 пікс.), тож лише швидка перевірка мережею, чи це крило (4.2.0, пришвидшення)
+        if (cd.len < 120) return nnReady().then(function () {
+          var q = nnDetect(toGray(rotCrop(imageData, cd, cd.ang).id)); if (q && q.peakMean >= 0.6 && q.sdFix < 300) cd.wingLike = true; return next();
+        }, function () { return next(); });
+        return rotDetect(imageData, cd, sub).then(function (r) {
+          if (r) { var xs = r.landmarks.filter(Boolean); r.box = [Math.min.apply(null, xs.map(function (p) { return p[0]; })), Math.min.apply(null, xs.map(function (p) { return p[1]; })), Math.max.apply(null, xs.map(function (p) { return p[0]; })), Math.max.apply(null, xs.map(function (p) { return p[1]; }))].map(Math.round); out.push(r); }
+          return next();
+        });
+      }
+      function finish() { return manyFinish(cands, out, t0, prog); }
       return next();
     });
   }
@@ -1775,7 +1798,7 @@
     var fx = a.axis === 'x' ? 1 / a.factor : 1, fy = a.axis === 'y' ? 1 / a.factor : 1;
     return L.map(function (p) { return p ? [(p[0] + 0.5) * fx - 0.5, (p[1] + 0.5) * fy - 0.5] : null; }); };
   api._diag = function (imageData) { return ready().then(nnReady).then(function () { var g0 = toGray(imageData); return diagMetrics(g0, nnDetect(g0)); }); };
-  api.refReady = refReady; api._sub = function (keep) { return subsetModel(keep); };
+  api.manyPlan = manyPlan; api.manyOne = manyOne; api.manyFinish = manyFinishApi; api.refReady = refReady; api._sub = function (keep) { return subsetModel(keep); };
   api._wingCands = function (id) { return ready().then(function () { return wingCands(toGray(id), 30); }); }; api._rotDetect = function (id, cd, o) { return ready().then(function () { return rotDetect(id, cd, o || {}); }); };
   api._rotCrop = function (id, cd, a) { return rotCrop(id, cd, a); };
   api.ready = ready; api.detect = detect; api.indices = indices; api.classify = classify; api.analyze = analyze; api.colony = colony; api.detectMany = detectMany;

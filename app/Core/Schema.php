@@ -10,7 +10,7 @@ declare(strict_types=1);
  */
 class Schema
 {
-    public const VERSION = 19;
+    public const VERSION = 20;
 
     public static function createAll(): void
     {
@@ -327,6 +327,10 @@ class Schema
             last_view_at DATETIME NULL,
             KEY (order_id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        // v20: кілька крил з одного фото скельця. frame = {"l": "К3", "n": 3, "box": [x0, y0, x1, y1]} у пікселях фото; NULL - одне крило на фото.
+        self::addColumn('wings', 'frame', "JSON NULL AFTER rel_path");
+        // v20: видача частинами - які зразки замовлення входять у поточну версію результату; NULL - усі.
+        self::addColumn('orders', 'ready', "JSON NULL AFTER text");
         DB::query("REPLACE INTO meta (k, v) VALUES ('schema_version', ?)", [(string)self::VERSION]);
     }
 

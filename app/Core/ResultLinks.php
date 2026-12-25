@@ -99,9 +99,11 @@ class ResultLinks
         }, (array)($snap['families'] ?? []));
         $who = fn($p) => isset($p['name']) ? ['name' => $p['name'], 'position' => $p['position'] ?? null] : null;
         $r = ['code' => $o['code'], 'ver' => (int)$v['ver'], 'text' => $v['text'], 'approved_at' => $v['approved_at'], 'issued_at' => $v['issued_at'],
-              'received_on' => $rec['date'] ?? null, 'lab_name' => $snap['lab_name'] ?? (string)Settings::get('lab_name'), 'norms_ver' => $snap['norms_ver'] ?? null,
+              'received_on' => $rec['date'] ?? null,
+              // Хто відбирав зразки (09, 6.5.1): лабораторія, якщо відібрали самі; замовник, якщо надіслали чи принесли.
+              'sampled_by_lab' => isset($rec['how']) ? $rec['how'] === 'self' : null, 'sampled_by' => $rec['sampled_by'] ?? null, 'lab_name' => $snap['lab_name'] ?? (string)Settings::get('lab_name'), 'norms_ver' => $snap['norms_ver'] ?? null,
               'approver' => $who($snap['approver'] ?? null), 'executor' => $who($snap['executor'] ?? null),
-              'families' => $fams, 'race_note' => $snap['race_note'] ?? null, 'disclaimer' => Orders::DISCLAIMER];
+              'families' => $fams, 'part' => $snap['part'] ?? null, 'race_note' => $snap['race_note'] ?? null, 'disclaimer' => Orders::DISCLAIMER];
         if ($full) $r += ['client_name' => $o['client_name'], 'client_origin' => $o['client_origin']];
         return $r;
     }

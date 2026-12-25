@@ -78,6 +78,7 @@ class Api
         ['GET',  '/orders/find',                'orderByCode'],
         ['POST', '/orders/lab',                 'orderLab'],
         ['GET',  '/orders/archive',             'orderArchive'],
+        ['GET',  '/orders/lab/clients',         'orderLabClients'],
         ['POST', '/orders/(\d+)/code',          'orderRecode'],
         ['GET',  '/orders/(\d+)/result',        'labResult'],
         ['POST', '/orders/(\d+)/link',          'orderLink'],
@@ -500,6 +501,7 @@ class Api
     private static function orderRepeat(int $id): void { Orders::repeat($id); }
     private static function orderLab(): void { Orders::labCreate(); }
     private static function orderArchive(): void { Orders::archive(); }
+    private static function orderLabClients(): void { Orders::labClients(); }
     private static function orderRecode(int $id): void { Orders::recode($id); }
     private static function orderLink(int $id): void { ResultLinks::create($id); }
     private static function orderLinkRevoke(int $id, int $lid): void { ResultLinks::revoke($id, $lid); }
@@ -707,9 +709,13 @@ class Api
         if ($bee < 1) $bee = (int)DB::val('SELECT COALESCE(MAX(bee_no), 0) + 1 FROM wings WHERE sample_id = ? AND side = ?', [$sampleId, $side]);
         $ppm = num_in($in, 'px_per_mm');
         if ($ppm !== null && ($ppm < 1 || $ppm > 100000)) throw new InvalidArgumentException('Масштаб поза межами.');
-        // Те саме фото (за вмістом, SHA-256) у пробі вдруге не додаємо: дубль спотворив би середні.
-        $dup = DB::row('SELECT bee_no, side FROM wings WHERE sample_id = ? AND sha256 = ? LIMIT 1', [$sampleId, $sha]);
-        if ($dup) throw new InvalidArgumentException('Це фото вже є в пробі (бджола ' . (int)$dup['bee_no'] . ', ' . ($dup['side'] === 'L' ? 'ліве' : 'праве') . ' крило).');
+        // Крило зі скельця: номер К і рамка на фото. Одне фото може дати кілька крил, кожне зі своїм номером.
+        $frame = self::frameIn($in['frame'] ?? null, $width, $height);
+        // Те саме фото (за вмістом, SHA-256) у пробі вдруге не додаємо: дубль спотворив би середні. Для скельця - те саме фото й той самий номер К.
+        $dup = $frame
+            ? DB::row("SELECT bee_no, side FROM wings WHERE sample_id = ? AND sha256 = ? AND (frame IS NULL OR JSON_UNQUOTE(JSON_EXTRACT(frame, '$.n')) = ?) LIMIT 1", [$sampleId, $sha, (string)$frame['n']])
+            : DB::row('SELECT bee_no, side FROM wings WHERE sample_id = ? AND sha256 = ? LIMIT 1', [$sampleId, $sha]);
+        if ($dup) throw new InvalidArgumentException(($frame ? 'Крило ' . $frame['l'] . ' з цього фото' : 'Це фото') . ' вже є в пробі (бджола ' . (int)$dup['bee_no'] . ', ' . ($dup['side'] === 'L' ? 'ліве' : 'праве') . ' крило).');
 
         // Назва файлу за методикою: <проба>-<рік>-<бджола>-<бік>.<розш>
         $year = $s['date'] ? substr($s['date'], 0, 4) : date('Y');
@@ -719,6 +725,7 @@ class Api
                 'mime' => $mime, 'width' => $width, 'height' => $height, 'sha256' => $sha,
                 'px_per_mm' => $ppm, 'archive_path' => self::archivePath($in['archive_path'] ?? ''),
                 'rel_path' => ($rp = trim(ltrim(str_replace('\\', '/', (string)($in['rel_path'] ?? '')), '/'))) === '' ? null : mb_substr($rp, 0, 500),
+                'frame' => $frame ? json_encode($frame, JSON_UNESCAPED_UNICODE) : null,
                 'created_at' => now()];
 
         $lm = isset($in['landmarks']) && $in['landmarks'] !== '' ? json_decode((string)$in['landmarks'], true) : null;
@@ -732,7 +739,7 @@ class Api
                      'lm_at' => gmdate('Y-m-d H:i:s'), 'algo_ver' => $src ? Wing::algoVersion() : null] + Wing::compute($lm, $ppm, $asp);
         }
         $t = $_FILES['thumb'] ?? null;
-        $thumb = cfg('wings_dir') . '/' . (int)$u['id'] . '/' . $sha . '-t.webp';
+        $thumb = self::thumbFile(['user_id' => $u['id'], 'sha256' => $sha, 'frame' => $row['frame']]);
         if ($t && ($t['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK && !is_file($thumb)) Images::thumbFromUpload($t['tmp_name'], $thumb);
         try {
             $id = DB::insert('wings', $row);
@@ -743,6 +750,18 @@ class Api
             throw $e;
         }
         json_response(['ok' => true, 'id' => $id]);
+    }
+
+    /** Рамка крила на фото скельця: номер 1-999 і прямокутник у межах фото. Повертає null, якщо рамки немає. */
+    private static function frameIn($v, int $w, int $h): ?array
+    {
+        if ($v === null || $v === '') return null;
+        $f = is_array($v) ? $v : json_decode((string)$v, true);
+        $n = (int)($f['n'] ?? 0); $b = $f['box'] ?? null;
+        if ($n < 1 || $n > 999 || !is_array($b) || count($b) !== 4) throw new InvalidArgumentException('Неправильна рамка крила.');
+        $b = array_map('floatval', array_values($b));
+        if ($b[0] < 0 || $b[1] < 0 || $b[2] > $w || $b[3] > $h || $b[2] - $b[0] < 10 || $b[3] - $b[1] < 10) throw new InvalidArgumentException('Рамка крила поза фото.');
+        return ['l' => 'К' . $n, 'n' => $n, 'box' => array_map(fn($x) => round($x, 1), $b)];
     }
 
     /** Крило в чужій пробі (додане Науковцем) він змінює лише поки триває дослідження. */
@@ -781,7 +800,8 @@ class Api
 
     private static function thumbFile(array $w): string
     {
-        return cfg('wings_dir') . '/' . (int)$w['user_id'] . '/' . $w['sha256'] . '-t.webp';
+        $f = !empty($w['frame']) ? json_decode((string)$w['frame'], true) : null;
+        return cfg('wings_dir') . '/' . (int)$w['user_id'] . '/' . $w['sha256'] . ($f && !empty($f['n']) ? '-f' . (int)$f['n'] : '') . '-t.webp';
     }
 
     private static function sendFile(string $file, string $mime, string $name): never
@@ -1276,14 +1296,14 @@ class Api
     private static function deleteFilesWhere(string $where, array $params, bool $byWing = false): void
     {
         $sql = $byWing
-            ? "SELECT w.id, w.user_id, w.sha256, w.file_name FROM wings w WHERE $where"
-            : "SELECT w.id, w.user_id, w.sha256, w.file_name FROM wings w JOIN samples s ON s.id = w.sample_id WHERE $where";
+            ? "SELECT w.id, w.user_id, w.sha256, w.file_name, w.frame FROM wings w WHERE $where"
+            : "SELECT w.id, w.user_id, w.sha256, w.file_name, w.frame FROM wings w JOIN samples s ON s.id = w.sample_id WHERE $where";
         foreach (DB::all($sql, $params) as $w) {
             $others = (int)DB::val('SELECT COUNT(*) FROM wings WHERE sha256 = ? AND user_id = ? AND id <> ?', [$w['sha256'], $w['user_id'], $w['id']]);
-            if ($others === 0) {
-                @unlink(self::wingFile($w));
-                @unlink(self::thumbFile($w));
-            }
+            if ($others === 0) @unlink(self::wingFile($w));
+            // Мініатюра крила скельця своя для кожного номера К.
+            $same = (int)DB::val('SELECT COUNT(*) FROM wings WHERE sha256 = ? AND user_id = ? AND id <> ? AND (frame <=> ?)', [$w['sha256'], $w['user_id'], $w['id'], $w['frame']]);
+            if ($same === 0) @unlink(self::thumbFile($w));
         }
     }
 }
