@@ -709,4 +709,5 @@ body.test-on .top { top: var(--tbh, 0px); }
 .meas-obj-l { padding-left: 1.4rem; }
 /* Робота без мережі (1.24.0) */
 .offbar { background: var(--warn-soft); padding: .5rem 1rem; font-size: .9rem; text-align: center; }
+.offbar .btn { margin: .25rem 0 0 .4rem; vertical-align: middle; }
 .meas input.queued, .meas select.queued { border-color: var(--warn, #e0a100); background: var(--warn-soft); }
