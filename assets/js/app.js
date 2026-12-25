@@ -3244,11 +3244,20 @@
         w.postMessage({ id: 1, url: murl, image: M.id, prep: lab ? 'labium' : '', scaleImage: a[1] ? a[1].id : null, tickMm: opts.tickMm });
       }).then(function (d) {
         var r = d.result || {};
-        // Порядок як при читанні: рядками згори вниз, у рядку зліва направо. Номер на фото = номер у списку.
+        /* Сталі номери Х1, Х2… дає модуль (objects.js 0.3: ряди згори вниз, у ряду зліва направо), разом із центром cx, cy.
+           Для об'єктів без номера (препарат) рахуємо так само. Координати - у пікселях фото, яке бачить модуль. */
         var P = (r.objects || []).filter(function (o) { return o.kind === 'proboscis'; });
-        var hs = P.map(function (o) { return o.box[3] - o.box[1]; }).sort(function (x, y) { return x - y; }), band = Math.max(20, (hs[hs.length >> 1] || 40) * 0.6);
-        P.sort(function (x, y) { var ra = Math.round((x.box[1] + x.box[3]) / 2 / band), rb = Math.round((y.box[1] + y.box[3]) / 2 / band); return ra - rb || x.box[0] - y.box[0]; });
-        return { r: r, P: P, canvas: M.canvas, k: M.k, lab: lab, scale: d.scale, tickMm: opts.tickMm };
+        P.forEach(function (o) {
+          if (o.cx == null) { o.cx = (o.box[0] + o.box[2]) / 2; o.cy = (o.box[1] + o.box[3]) / 2; }
+          if (o.boxLengthPx == null) o.boxLengthPx = Math.max(o.box[2] - o.box[0], o.box[3] - o.box[1]);
+        });
+        if (P.some(function (o) { return !o.label; })) {
+          var hs = P.map(function (o) { return o.box[3] - o.box[1]; }).sort(function (x, y) { return x - y; }), ht = hs[hs.length >> 1] || 40, rows = [];
+          P.slice().sort(function (x, y) { return x.cy - y.cy || x.cx - y.cx; }).forEach(function (o) { var rw = rows[rows.length - 1]; if (rw && o.cy - rw[0].cy < ht / 2) rw.push(o); else rows.push([o]); });
+          P = []; rows.forEach(function (rw) { rw.sort(function (x, y) { return x.cx - y.cx; }).forEach(function (o) { P.push(o); }); });
+          P.forEach(function (o, i) { o.n = i + 1; o.label = '\u0425' + (i + 1); });
+        } else P.sort(function (x, y) { return (x.n || 0) - (y.n || 0); });
+        return sha256(file).catch(function () { return ''; }).then(function (h) { return { r: r, P: P, canvas: M.canvas, k: M.k, lab: lab, scale: d.scale, tickMm: opts.tickMm, sha: h.slice(0, 16) }; });
       });
     });
   }
@@ -3258,12 +3267,17 @@
     var x = cv.getContext('2d'); x.drawImage(c0, 0, 0, cv.width, cv.height);
     var lw = Math.max(2, cv.width / 400);
     if (o.r.ruler && o.r.ruler.line) { x.strokeStyle = '#1e88e5'; x.lineWidth = lw; x.beginPath(); x.moveTo(o.r.ruler.line[0][0] * k, o.r.ruler.line[0][1] * k); x.lineTo(o.r.ruler.line[1][0] * k, o.r.ruler.line[1][1] * k); x.stroke(); }
-    o.P.forEach(function (p, i) {
+    o.P.forEach(function (p) {
       var ok = p.status === 'ok' && p.lengthMm != null, col = ok ? '#2e7d32' : '#e65100', b = p.box;
-      x.strokeStyle = col; x.lineWidth = lw; x.strokeRect(b[0] * k, b[1] * k, (b[2] - b[0]) * k, (b[3] - b[1]) * k);
+      x.strokeStyle = col; x.lineWidth = lw;
+      if (p.poly && p.poly.length === 4) { x.beginPath(); p.poly.forEach(function (q, j) { x[j ? 'lineTo' : 'moveTo'](q[0] * k, q[1] * k); }); x.closePath(); x.stroke(); }
+      else x.strokeRect(b[0] * k, b[1] * k, (b[2] - b[0]) * k, (b[3] - b[1]) * k);
       if (p.path && p.path.length > 1) { x.beginPath(); p.path.forEach(function (q, j) { x[j ? 'lineTo' : 'moveTo'](q[0] * k, q[1] * k); }); x.stroke(); }
-      var fs = Math.max(14, cv.width / 50); x.font = 'bold ' + fs + 'px sans-serif'; x.fillStyle = col;
-      x.fillText(String(i + 1), b[0] * k, Math.max(fs, b[1] * k - 4));
+      // Номер на білій підкладці біля верхнього лівого кута, щоб читався на будь-якому тлі.
+      var fs = Math.max(14, cv.width / 50), tx = b[0] * k, ty = Math.max(fs + 2, b[1] * k - 4), w = x.measureText ? 0 : 0;
+      x.font = 'bold ' + fs + 'px sans-serif'; w = x.measureText(p.label).width;
+      x.fillStyle = 'rgba(255,255,255,.85)'; x.fillRect(tx - 2, ty - fs, w + 4, fs + 4);
+      x.fillStyle = col; x.fillText(p.label, tx, ty);
     });
     return cv.toDataURL('image/jpeg', 0.85);
   }
@@ -3297,7 +3311,7 @@
     };
     var srcTxt = function (bee, k) {
       var s = ((B[bee] || {})._src || {})[k]; if (!s) return '';
-      return (s.m === 'auto' ? 'з фото' + (s.ver ? ' (' + s.ver + ', пробна)' : '') : 'вручну') + (s.by && M.names[s.by] ? ', ' + M.names[s.by] : '') + (s.at ? ', ' + kyivWhen(s.at) : '');
+      return (s.m === 'auto' ? 'з фото' + (s.ref && typeof s.ref[0] === 'string' ? ', хоботок ' + s.ref[0] : '') + (s.ver ? ' (' + s.ver + ', пробна)' : '') : 'вручну') + (s.by && M.names[s.by] ? ', ' + M.names[s.by] : '') + (s.at ? ', ' + kyivWhen(s.at) : '');
     };
     var wingTxt = function (bee) {
       var ws = W[bee] || []; if (!ws.length) return '<span class="muted">фото крила ще немає</span>';
@@ -3354,7 +3368,7 @@
         if (lab && !st.oscale && !window.confirm('Фото шкали не вибрано. Шукати масштаб за лінійкою на фото препарату?')) return;
         st.obj = { busy: true }; draw();
         objectsDetect(f, lab ? { prep: 'labium', scaleFile: st.oscale, tickMm: st.oscale ? tick : 1 } : {})
-          .then(function (o) { if (!o.r.error) o.img = objectsPreview(o); st.obj = o; }, function (e) { st.obj = { error: e.message }; }).then(draw);
+          .then(function (o) { if (!o.r.error) { objRelabel(o); o.img = objectsPreview(o); } st.obj = o; }, function (e) { st.obj = { error: e.message }; }).then(draw);
       });
       var oi = qs('#m-objin', host); if (oi) oi.addEventListener('click', objInsert);
       qsa('[data-mb]', host).forEach(function (el) { el.addEventListener('change', function () { save(el); }); });
@@ -3383,28 +3397,51 @@
           '<p class="small">' + (o.scale ? 'Масштаб за шкалою: ' + fmt(ppm, 1) + ' пікселів на мм.' : r.ruler ? 'Масштаб за лінійкою: ' + fmt(ppm, 1) + ' пікселів фото на мм.'
             : '<b>Шкали чи лінійки не знайдено</b>, тому довжину в міліметрах не рахуємо.') + '</p>';
         if (!o.P.length) h += '<p class="small">Хоботків на фото не знайдено. Потрібне кольорове фото, хоботки окремо один від одного.</p>';
-        else h += '<ol class="small meas-obj-l">' + o.P.map(function (p) {
-          return '<li>' + (p.status === 'ok' && p.lengthMm != null ? '<b>' + objLen(p) + (p.comparable ? '' : ' <span class="muted">(видима частина, не для норм)</span>')
-            : p.status === 'ok' ? 'знайдено, але без шкали довжину не виміряно' : esc(OBJ_WHY[p.status] || 'довжину не міряно')) + (p.count > 1 ? ' (щонайменше ' + p.count + ')' : '') + '</li>'; }).join('') + '</ol>';
+        else h += '<ul class="small meas-obj-l">' + o.P.map(function (p) {
+          return '<li><b class="obj-lb">' + esc(p.label) + '</b> ' + (p.bee ? '<span class="muted">(було внесено в бджолу ' + p.bee + ')</span> ' : '') + (p.status === 'ok' && p.lengthMm != null ? '<b>' + objLen(p) + (p.comparable ? '' : ' <span class="muted">(видима частина, не для норм)</span>')
+            : p.status === 'ok' ? 'знайдено, але без шкали довжину не виміряно' : esc(OBJ_WHY[p.status] || 'довжину не міряно')) + (p.count > 1 ? ' (щонайменше ' + p.count + ')' : '') + '</li>'; }).join('') + '</ul>';
         h += '<p class="small muted">Пробна версія: справжніх знімків під мікроскопом ще не перевіряли. Звірте значення, перш ніж вносити.</p>';
-        if (ok.length) h += '<button type="button" class="btn sm primary" id="m-objin">Внести ' + ok.length + ' ' + plural(ok.length, 'значення', 'значення', 'значень') + (ok.length === 1 ? ' в бджолу ' + st.bee : ' в бджіл ' + st.bee + '–' + (st.bee + ok.length - 1)) + '</button>';
+        if (ok.length) h += '<button type="button" class="btn sm primary" id="m-objin">Внести ' + ok.length + ' ' + plural(ok.length, 'значення', 'значення', 'значень') + (ok.some(function (p) { return p.bee; }) ? ' (повторні - у ті самі бджоли)' : ok.length === 1 ? ' в бджолу ' + st.bee : ' в бджіл, починаючи з ' + st.bee) + '</button>';
         else if (o.P.some(function (p) { return p.status === 'ok' && p.lengthMm != null; })) h += '<p class="small">У бджіл ці значення не вносяться: їх не можна порівнювати з нормами рас.</p>';
       }
       return h + '</div>';
     };
+    /* Повторний аналіз того самого фото (за SHA-256): номер і бджолу беремо з уже внесеного виміру, якщо центр
+       хоботка ближче за половину його довжини. Так номер Х3 і бджола лишаються ті самі, навіть якщо нова версія
+       модуля знайде іншу кількість хоботків. Нові хоботки отримують наступні вільні номери. */
+    var objRelabel = function (o) {
+      if (!o.sha) return;
+      var prior = [];
+      Object.keys(B).forEach(function (b) { var s = ((B[b] || {})._src || {}).proboscis, r = s && s.ref;
+        if (r && r[0] && typeof r[0] === 'string' && r[5] === o.sha) prior.push({ bee: +b, label: r[0], cx: +r[1], cy: +r[2] }); });
+      if (!prior.length) return;
+      var used = {}, taken = {};
+      o.P.forEach(function (p) {
+        var best = null, bd = (p.boxLengthPx / o.k) / 2;
+        prior.forEach(function (q) { if (used[q.bee]) return; var dd = Math.hypot(p.cx / o.k - q.cx, p.cy / o.k - q.cy); if (dd < bd) { bd = dd; best = q; } });
+        if (best) { used[best.bee] = 1; p.label = best.label; p.bee = best.bee; taken[best.label] = 1; }
+      });
+      var max = 0; Object.keys(taken).concat(o.P.map(function (p) { return p.label; })).forEach(function (l) { var n = parseInt(String(l).slice(1), 10); if (n > max) max = n; });
+      o.P.forEach(function (p) { if (!p.bee && taken[p.label]) { p.label = '\u0425' + (++max); } });
+    };
     var objInsert = function () {
       var ok = objOk(), o = st.obj; if (!ok.length) return;
-      var busy = ok.map(function (_, i) { return st.bee + i; }).filter(function (n) { var v = (B[n] || {}).proboscis; return v != null && v !== ''; });
+      // Бджола: та сама, що й минулого разу для цього хоботка; решта по черзі від поточної, оминаючи вже зайняті.
+      var taken = {}; ok.forEach(function (p) { if (p.bee) taken[p.bee] = 1; });
+      var nx = st.bee; ok.forEach(function (p) { if (p.bee) { p.to = p.bee; return; } while (taken[nx]) nx++; p.to = nx; taken[nx] = 1; nx++; });
+      var busy = ok.filter(function (p) { var v = (B[p.to] || {}).proboscis; return !p.bee && v != null && v !== ''; }).map(function (p) { return p.to; });
       if (busy.length && !window.confirm('У бджіл ' + busy.join(', ') + ' довжину хоботка вже внесено. Замінити її значеннями з фото?')) return;
       var ppm = o.scale ? o.scale.pxPerMm : o.r.ruler ? o.r.ruler.pxPerMm / o.k : 0;   // у пікселях оригіналу фото
-      var state = qs('#m-state', host), left = ok.length, start = st.bee;
-      ok.forEach(function (p, i) {
-        var bee = start + i, d = p.digits === 2 ? 100 : 10, v = Math.round(p.lengthMm * d) / d;
+      var state = qs('#m-state', host), left = ok.length, done = [];
+      ok.forEach(function (p) {
+        var bee = p.to, d = p.digits === 2 ? 100 : 10, v = Math.round(p.lengthMm * d) / d;
         if (bee > st.n) st.n = bee;
+        // Опис джерела: номер, центр і довжина рамки в пікселях оригіналу фото, похибка, відбиток фото. Самого фото на сервері немає.
+        var ref = [p.label, Math.round(p.cx / o.k), Math.round(p.cy / o.k), Math.round(p.boxLengthPx / o.k), p.errMm, o.sha || ''];
         BMApi.post('/orders/' + orderId + '/measure', { sample_id: sid, bee: bee, values: { proboscis: v },
-          src: { proboscis: { m: 'auto', ver: 'objects.js ' + (o.r.version || '') + ' ' + (o.r.prep || ''), mmpx: ppm ? +(1 / ppm).toFixed(6) : 0, ref: [p.errMm].concat(p.box.map(function (q) { return Math.round(q / o.k); })) } } })
-          .then(function (r) { B[bee] = r.data; }, function (e) { toast('Бджола ' + bee + ': ' + e.message, true); })
-          .then(function () { if (--left === 0) { st.bee = start + ok.length - 1; draw(); var s2 = qs('#m-state', host); if (s2) s2.textContent = 'Внесено з фото: ' + (ok.length === 1 ? 'бджола ' + start : 'бджоли ' + start + '–' + (start + ok.length - 1)) + '.'; } });
+          src: { proboscis: { m: 'auto', ver: 'objects.js ' + (o.r.version || '') + ' ' + (o.r.prep || ''), mmpx: ppm ? +(1 / ppm).toFixed(6) : 0, ref: ref } } })
+          .then(function (r) { B[bee] = r.data; p.bee = bee; done.push(p.label + ' → бджола ' + bee); }, function (e) { toast(p.label + ', бджола ' + bee + ': ' + e.message, true); })
+          .then(function () { if (--left === 0) { draw(); var s2 = qs('#m-state', host); if (s2) s2.textContent = 'Внесено з фото: ' + done.sort(function (x, y) { return parseInt(x.slice(1), 10) - parseInt(y.slice(1), 10); }).join(', ') + '.'; } });
       });
       if (state) state.textContent = 'Зберігаю…';
     };
