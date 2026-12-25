@@ -263,6 +263,14 @@ class Api
         } else {
             $apiaryId = (int)($in['apiary_id'] ?? 0);
             self::own('apiaries', $apiaryId, $u);
+            // Сімʼя, створена без інтернету: якщо на пасіці вже є сімʼя з таким номером (додали з іншого пристрою чи раніше),
+            // не створюємо другу мовчки. Людина вирішує: це та сама сімʼя чи інший номер.
+            if (SyncOps::active() && empty($in['allow_same_code'])) {
+                $norm = fn($v) => mb_strtolower(preg_replace('/[\s№#-]+/u', '', (string)$v));
+                foreach (DB::all('SELECT * FROM colonies WHERE apiary_id = ?', [$apiaryId]) as $c)
+                    if ($norm($c['code']) === $norm($data['code']))
+                        api_error("На пасіці вже є сімʼя № {$c['code']}.", 409, ['code' => 'conflict', 'conflict' => 'colony_code', 'existing' => $c]);
+            }
             $id = DB::insert('colonies', $data + ['apiary_id' => $apiaryId, 'user_id' => $u['id'], 'created_at' => now()]);
         }
         json_response(['ok' => true, 'item' => DB::row('SELECT * FROM colonies WHERE id = ?', [$id])]);
@@ -378,7 +386,11 @@ class Api
                 $id = DB::insert('samples', $data + ['colony_id' => $colonyId, 'user_id' => $u['id'], 'created_at' => now()]);
             }
         } catch (PDOException $e) {
-            if ($e->getCode() === '23000') throw new InvalidArgumentException('Проба з таким кодом у вас уже є.');
+            if ($e->getCode() === '23000') {
+                if (SyncOps::active()) api_error('Проба з кодом ' . $data['code'] . ' у вас уже є.', 409, ['code' => 'conflict', 'conflict' => 'sample_code',
+                    'existing' => DB::row('SELECT id, code, colony_id, date FROM samples WHERE user_id = ? AND code = ?', [$u['id'], $data['code']])]);
+                throw new InvalidArgumentException('Проба з таким кодом у вас уже є.');
+            }
             throw $e;
         }
         Morph::invalidate((int)$id);

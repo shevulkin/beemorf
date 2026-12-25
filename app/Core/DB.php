@@ -71,6 +71,7 @@ class DB
     public static function tx(callable $fn)
     {
         $pdo = self::pdo();
+        if ($pdo->inTransaction()) return $fn();   // уже в транзакції (зміна з ключем пристрою): одна спільна
         $pdo->beginTransaction();
         try { $r = $fn(); $pdo->commit(); return $r; }
         catch (Throwable $e) { $pdo->rollBack(); throw $e; }

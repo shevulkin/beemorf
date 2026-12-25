@@ -92,6 +92,7 @@ class App
             api_error('Сторінка застаріла. Оновіть її й повторіть.', 403, ['code' => 'csrf']);
         }
 
+        if ($method === 'POST') SyncOps::begin(substr($path, 4));
         try {
             Api::dispatch($method, substr($path, 4));
         } catch (InvalidArgumentException $e) {
