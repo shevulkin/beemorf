@@ -60,6 +60,7 @@ class Api
         ['POST', '/orders',                     'orderCreate'],
         ['GET',  '/orders/(\d+)',               'orderGet'],
         ['POST', '/orders/(\d+)/assign',        'orderAssign'],
+        ['POST', '/orders/(\d+)/release',       'orderRelease'],
         ['POST', '/orders/(\d+)/draft',         'orderDraft'],
         ['POST', '/orders/(\d+)/submit',        'orderSubmit'],
         ['POST', '/orders/(\d+)/review',        'orderReview'],
@@ -95,6 +96,9 @@ class Api
         ['GET',  '/admin/norms',                'adminNorms'],
         ['POST', '/admin/norms',                'adminNormsSave'],
         ['GET',  '/admin/users',                'adminUsers'],
+        ['GET',  '/admin/perms',                'adminPerms'],
+        ['POST', '/admin/perms',                'adminPermsSave'],
+        ['POST', '/admin/perms/reset',          'adminPermsReset'],
         ['POST', '/admin/users',                'adminUserAdd'],
         ['POST', '/admin/users/(\d+)',          'adminUserSave'],
         ['POST', '/admin/users/(\d+)/delete',   'adminUserDelete'],
@@ -132,7 +136,14 @@ class Api
     private static function me(): void
     {
         $u = Auth::user();
-        if ($u) { $u['role_name'] = Auth::roleName($u['role']); $u['role_name_en'] = Auth::roleName($u['role'], 'en'); }
+        if ($u) { $u['role_name'] = Auth::roleName($u['role']); $u['role_name_en'] = Auth::roleName($u['role'], 'en'); $u['perms'] = Perm::mine($u);
+            // «Мої права» в профілі: працівник бачить усю таблицю дій і до кого звертатися; клієнт - лише опис своєї ролі.
+            if (in_array($u['role'], Auth::STAFF, true)) {
+                $u['perm_list'] = array_map(fn($a) => ['key' => $a, 'name' => Perm::ACTIONS[$a][0]], array_keys(Perm::ACTIONS));
+                $u['perm_locked'] = Perm::LOCKED;
+                $u['admins'] = array_column(DB::all("SELECT name FROM users WHERE role = 'admin' AND blocked = 0 AND is_test = 0 AND name IS NOT NULL ORDER BY id LIMIT 3"), 'name');
+            }
+            $u['role_help'] = Auth::ROLE_HELP[$u['role']] ?? ''; }
         $real = Auth::real();
         $test = $u && Auth::testMode() ? ['role' => $u['role'], 'real_name' => $real['name'], 'roles' => array_map(fn($r) => ['role' => $r, 'name' => Auth::roleName($r)], Test::ROLES)] : null;
         $canTest = $real && $real['role'] === 'admin';
@@ -484,6 +495,7 @@ class Api
     private static function orderCreate(): void { Orders::create(); }
     private static function orderGet(int $id): void { Orders::get($id); }
     private static function orderAssign(int $id): void { Orders::assign($id); }
+    private static function orderRelease(int $id): void { Orders::release($id); }
     private static function orderDraft(int $id): void { Orders::draft($id); }
     private static function orderSubmit(int $id): void { Orders::submit($id); }
     private static function orderReview(int $id): void { Orders::review($id); }
@@ -1173,6 +1185,35 @@ class Api
         }
         if ($changed) self::audit('settings', null, implode(', ', $changed));
         json_response(['ok' => true, 'items' => Settings::forAdmin()]);
+    }
+
+    /** Матриця прав (1.30.0): ролі працівників × дії; журнал змін - з audit_log. */
+    private static function adminPerms(): void
+    {
+        self::admin();
+        $roles = []; foreach (Auth::STAFF as $r) $roles[] = ['role' => $r, 'name' => Auth::roleName($r)];
+        $log = DB::all("SELECT a.created_at, a.action, a.details, u.name FROM audit_log a LEFT JOIN users u ON u.id = a.user_id
+                        WHERE a.action IN ('perm.save','perm.reset') ORDER BY a.id DESC LIMIT 30");
+        json_response(['ok' => true, 'roles' => $roles, 'actions' => Perm::describe(), 'defaults' => Perm::DEFAULTS, 'locked' => Perm::LOCKED,
+                       'custom' => Settings::get('perm_matrix', '') !== '', 'log' => $log]);
+    }
+    private static function adminPermsSave(): void
+    {
+        $me = self::admin();
+        if (Auth::testMode()) api_error('У тестовому режимі права не змінюються.', 403);
+        $m = input()['matrix'] ?? null;
+        if (!is_array($m)) throw new InvalidArgumentException('Немає матриці.');
+        $diff = Perm::save($m, (int)$me['id']);
+        if ($diff !== '') self::audit('perm.save', 'perm_matrix', $diff);
+        json_response(['ok' => true, 'changed' => $diff !== '']);
+    }
+    private static function adminPermsReset(): void
+    {
+        $me = self::admin();
+        if (Auth::testMode()) api_error('У тестовому режимі права не змінюються.', 403);
+        Perm::reset((int)$me['id']);
+        self::audit('perm.reset', 'perm_matrix', 'повернуто початкові');
+        json_response(['ok' => true]);
     }
 
     private static function adminUsers(): void

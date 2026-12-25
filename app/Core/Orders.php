@@ -52,7 +52,8 @@ class Orders
     public static function enabled(): bool { return Settings::get('orders_enabled') === '1' || Auth::testMode(); }
 
     private static function canOrder(): bool { return Auth::is('amateur', 'pro'); }
-    private static function canExecute(string $role): bool { return in_array($role, ['scientist', 'expert'], true); }
+    // Хто може бути виконавцем - за матрицею прав (1.30.0, Perm): за замовчуванням усі працівники лабораторії.
+    private static function canExecute(string $role): bool { return Perm::roleCan($role, 'orders_execute'); }
 
     private static function log(int $orderId, int $userId, string $action, ?string $note = null): void
     {
@@ -61,12 +62,13 @@ class Orders
     }
 
     /** Змінити стан, лише якщо він ще той, який бачила людина (два вікна одночасно не зіпсують даних). */
-    private static function move(int $id, array $from, array $data): void
+    private static function move(int $id, array $from, array $data, string $extra = ''): void
     {
         $in = implode(',', array_fill(0, count($from), '?'));
         $sets = []; $p = [];
         foreach ($data + ['updated_at' => self::utc()] as $k => $v) { $sets[] = "`$k` = ?"; $p[] = $v; }
-        $n = DB::query('UPDATE orders SET ' . implode(', ', $sets) . " WHERE id = ? AND status IN ($in)", array_merge($p, [$id], $from))->rowCount();
+        $n = DB::query('UPDATE orders SET ' . implode(', ', $sets) . " WHERE id = ? AND status IN ($in)" . $extra, array_merge($p, [$id], $from))->rowCount();
+        if ($n !== 1 && $extra !== '' && DB::val('SELECT scientist_id FROM orders WHERE id = ?', [$id])) throw new InvalidArgumentException('Це замовлення щойно взяв інший виконавець. Оновіть сторінку.');
         if ($n !== 1) {
             $now = (string)DB::val('SELECT status FROM orders WHERE id = ?', [$id]);
             throw new InvalidArgumentException('Зараз цього зробити не можна: замовлення в стані «' . (self::STATUS[$now] ?? $now) . '». Якщо сторінка була відкрита давно, оновіть її.');
@@ -93,7 +95,7 @@ class Orders
     private static function visible(array $o, array $u): bool
     {
         if (!self::sameWorld($o)) return false;
-        return ($o['client_id'] !== null && (int)$o['client_id'] === (int)$u['id']) || (int)$o['scientist_id'] === (int)$u['id'] || Auth::isExpert()
+        return ($o['client_id'] !== null && (int)$o['client_id'] === (int)$u['id']) || (int)$o['scientist_id'] === (int)$u['id'] || Perm::can('orders_view')
             || (self::isLab($o) && self::isLabStaff());
     }
 
@@ -101,7 +103,7 @@ class Orders
     public static function grantsSample(int $sampleId, array $u): bool
     {
         $j = "orders o JOIN order_families f ON f.order_id = o.id WHERE f.sample_id = ? AND o.status <> 'cancelled'";
-        if (Auth::isExpert()) return (bool)DB::val("SELECT 1 FROM $j AND " . self::worldSql() . " LIMIT 1", [$sampleId]);
+        if (Perm::can('orders_view')) return (bool)DB::val("SELECT 1 FROM $j AND " . self::worldSql() . " LIMIT 1", [$sampleId]);
         if (self::isLabStaff() && DB::val("SELECT 1 FROM $j AND o.source = 'lab' AND " . self::worldSql() . " LIMIT 1", [$sampleId])) return true;
         return (bool)DB::val("SELECT 1 FROM $j AND o.scientist_id = ? LIMIT 1", [$sampleId, $u['id']]);
     }
@@ -110,11 +112,12 @@ class Orders
     {
         $u = Auth::require();
         $sql = "SELECT o.id, o.code, o.source, o.kind, o.status, o.ver, o.created_at, o.updated_at, o.client_id, o.scientist_id, s.code AS sample_code,
-                       COALESCE(c.name, o.client_name) AS client_name, sc.name AS scientist_name, (SELECT COUNT(*) FROM order_families f WHERE f.order_id = o.id) AS n_fam
+                       COALESCE(c.name, o.client_name) AS client_name, sc.name AS scientist_name, (SELECT COUNT(*) FROM order_families f WHERE f.order_id = o.id) AS n_fam,
+                       (SELECT COUNT(*) FROM order_families f WHERE f.order_id = o.id AND (SELECT COUNT(*) FROM wings w WHERE w.sample_id = f.sample_id AND w.landmarks IS NOT NULL AND w.excluded = 0) >= " . self::MIN_BEES . ") AS n_ready
                 FROM orders o LEFT JOIN samples s ON s.id = o.sample_id LEFT JOIN users c ON c.id = o.client_id
                 LEFT JOIN users sc ON sc.id = o.scientist_id";
         $ord = "ORDER BY FIELD(o.status,'ordered','received','review','returned','in_work','approved','issued','cancelled'), o.id DESC LIMIT 500";
-        if (Auth::isExpert()) $items = DB::all("$sql WHERE " . self::worldSql() . " $ord");
+        if (Perm::can('orders_view')) $items = DB::all("$sql WHERE " . self::worldSql() . " $ord");
         elseif (self::isLabStaff()) $items = DB::all("$sql WHERE " . self::worldSql() . " AND (o.source = 'lab' OR o.scientist_id = ?) $ord", [$u['id']]);
         else $items = DB::all("$sql WHERE " . self::worldSql() . " AND (o.client_id = ? OR o.scientist_id = ?) ORDER BY o.id DESC LIMIT 500", [$u['id'], $u['id']]);
         foreach ($items as &$i) {
@@ -122,7 +125,8 @@ class Orders
             if ($i['role'] === 'client') unset($i['client_name']);
         }
         unset($i);
-        json_response(['ok' => true, 'items' => $items, 'statuses' => self::STATUS, 'enabled' => self::enabled(), 'can_order' => self::canOrder(), 'can_lab' => self::isLabStaff()]);
+        json_response(['ok' => true, 'items' => $items, 'statuses' => self::STATUS, 'enabled' => self::enabled(), 'can_order' => self::canOrder(), 'can_lab' => self::isLabStaff(),
+                       'me' => (int)$u['id'], 'perms' => Perm::mine($u)]);
     }
 
     public static function get(int $id): void
@@ -133,7 +137,7 @@ class Orders
         $me = (int)$u['id'];
         $isClient = $o['client_id'] !== null && (int)$o['client_id'] === $me;
         $isSci = (int)$o['scientist_id'] === $me;
-        $staff = Auth::isExpert();
+        $staff = Perm::can('orders_view') || (self::isLab($o) && self::isLabStaff());
         $lab = self::isLab($o);
         $s = DB::row('SELECT id, code, purpose, date FROM samples WHERE id = ?', [$o['sample_id']]);
         $vers = DB::all('SELECT v.ver, v.text, v.snapshot, v.approved_at, v.issued_at, a.name AS author, r.name AS approver
@@ -168,21 +172,23 @@ class Orders
         }
         $can = [
             'delete'  => Auth::isAdmin() && $o['status'] === 'cancelled',
-            'cancel'  => ($isClient && in_array($o['status'], self::CLIENT_CANCEL, true)) || (Auth::isAdmin() && in_array($o['status'], self::ADMIN_CANCEL, true)),
-            'assign'  => $staff && in_array($o['status'], self::assignFrom($o), true),
-            'plan'    => $staff && $o['kind'] === 'visit' && in_array($o['status'], ['ordered', 'visit_planned'], true),
-            'receive' => $staff && !$lab && in_array($o['status'], self::receiveFrom($o), true),
+            'cancel'  => ($isClient && in_array($o['status'], self::CLIENT_CANCEL, true)) || (Perm::can('orders_cancel') && in_array($o['status'], self::ADMIN_CANCEL, true)),
+            'assign'  => Perm::can('orders_assign') && in_array($o['status'], self::assignFrom($o), true),
+            'take'    => !$o['scientist_id'] && !$isClient && Perm::can('orders_take') && self::canExecute((string)$u['role']) && in_array($o['status'], self::assignFrom($o), true),
+            'plan'    => Perm::can('orders_receive') && $o['kind'] === 'visit' && in_array($o['status'], ['ordered', 'visit_planned'], true),
+            'receive' => Perm::can('orders_receive') && !$lab && in_array($o['status'], self::receiveFrom($o), true),
             'write'   => $isSci && in_array($o['status'], ['in_work', 'returned'], true),
-            'review'  => $staff && $o['status'] === 'review' && !$isSci && !$isClient,
-            'issue'   => $staff && $o['status'] === 'approved',
-            'revise'  => ($staff || $isSci) && in_array($o['status'], ['approved', 'issued'], true),
+            'review'  => Perm::can('orders_review') && $o['status'] === 'review' && !$isSci && !$isClient,
+            'issue'   => Perm::can('orders_issue') && $o['status'] === 'approved',
+            'revise'  => (Perm::can('orders_review') || $isSci) && in_array($o['status'], ['approved', 'issued'], true),
         ];
         $resp = ['ok' => true, 'order' => $out, 'versions' => $vers, 'log' => $log, 'can' => $can,
                  'statuses' => self::STATUS, 'disclaimer' => self::DISCLAIMER,
                  'own_work' => $staff && $isSci && $o['status'] === 'review'];
         if ($can['assign']) {
-            $resp['scientists'] = DB::all("SELECT id, name, role FROM users WHERE role IN ('scientist','expert') AND blocked = 0 AND id <> ? AND is_test = " . (Auth::testMode() ? 1 : 0) . " ORDER BY role DESC, name", [(int)$o['client_id']]);
-            foreach ($resp['scientists'] as &$x) { $x['role_name'] = Auth::roleName($x['role']); unset($x['role']); }
+            $resp['scientists'] = array_values(array_filter(DB::all("SELECT id, name, role FROM users WHERE role IN ('scientist','expert','admin') AND blocked = 0 AND id <> ? AND is_test = " . (Auth::testMode() ? 1 : 0) . " ORDER BY name", [(int)$o['client_id']]),
+                fn($x) => self::canExecute((string)$x['role'])));
+            foreach ($resp['scientists'] as &$x) { $x['role_name'] = Auth::roleName($x['role']); $x['me'] = (int)$x['id'] === $me; unset($x['role']); }
             unset($x);
         }
         if ($o['status'] === 'review' || $can['write']) $resp['summary'] = self::snapshot((int)$o['sample_id']);
@@ -207,12 +213,12 @@ class Orders
         unset($f);
         $resp['families'] = $fams;
         $resp['lab_name'] = (string)Settings::get('lab_name');
-        $resp['can']['families'] = ($staff || $isSci) && in_array($o['status'], ['ordered', 'visit_planned', 'received', 'unfit', 'in_work', 'returned'], true);
-        $resp['can']['repeat'] = ($isClient || $staff) && self::enabled() && (bool)array_filter($vers, fn($v) => $v['issued_at'] !== null);
+        $resp['can']['families'] = (Perm::can('orders_receive') || $isSci) && in_array($o['status'], ['ordered', 'visit_planned', 'received', 'unfit', 'in_work', 'returned'], true);
+        $resp['can']['repeat'] = ($isClient || Perm::can('orders_receive')) && self::enabled() && (bool)array_filter($vers, fn($v) => $v['issued_at'] !== null);
         if ($lab) {
             $resp['can']['families'] = false;
             $resp['can']['repeat'] = false;
-            $resp['can']['links'] = $staff && $o['status'] === 'issued';
+            $resp['can']['links'] = Perm::can('orders_issue') && $o['status'] === 'issued';
             if ($staff || self::isLabStaff()) $resp['links'] = ResultLinks::list($id);
         }
         if ($resp['can']['families'] && !$lab) $resp['colonies'] = DB::all('SELECT c.id, c.code, a.name AS apiary FROM colonies c JOIN apiaries a ON a.id = c.apiary_id WHERE c.user_id = ? ORDER BY a.name, c.code', [$o['client_id']]);
@@ -353,7 +359,7 @@ class Orders
     public static function labCreate(): void
     {
         $u = Auth::require();
-        if (!self::isLabStaff()) api_error('Замовлення лабораторії приймають працівники кафедри.', 403);
+        if (!self::isLabStaff() || !Perm::can('orders_receive')) api_error('Замовлення лабораторії приймають працівники з правом «Приймати замовлення й зразки».', 403);
         $in = input();
         $t = fn($v, int $n) => trim(mb_substr((string)$v, 0, $n));
         $name = $t($in['client_name'] ?? '', 190);
@@ -601,7 +607,7 @@ class Orders
     {
         $u = Auth::require();
         $o = self::load($id);
-        if (!Auth::isExpert() && (int)$o['scientist_id'] !== (int)$u['id']) api_error('Сімʼї додає команда дослідження.', 403);
+        if (!Perm::can('orders_receive') && (int)$o['scientist_id'] !== (int)$u['id']) api_error('Сімʼї додає команда дослідження.', 403);
         if (!in_array($o['status'], ['ordered', 'visit_planned', 'received', 'unfit', 'in_work', 'returned'], true)) throw new InvalidArgumentException('Після подання на підтвердження сімʼї не змінюють.');
         $cid = (int)(input()['colony_id'] ?? 0);
         $c = DB::row('SELECT id, code FROM colonies WHERE id = ? AND user_id = ?', [$cid, $o['client_id']]) ?? throw new InvalidArgumentException('Оберіть сімʼю клієнта.');
@@ -621,7 +627,7 @@ class Orders
     {
         $u = Auth::require();
         $o = self::load($id);
-        if (!Auth::isExpert() && (int)$o['scientist_id'] !== (int)$u['id']) api_error('Сімʼї змінює команда дослідження.', 403);
+        if (!Perm::can('orders_receive') && (int)$o['scientist_id'] !== (int)$u['id']) api_error('Сімʼї змінює команда дослідження.', 403);
         if (!in_array($o['status'], ['ordered', 'visit_planned', 'received', 'unfit', 'in_work', 'returned'], true)) throw new InvalidArgumentException('Після подання на підтвердження сімʼї не змінюють.');
         $f = self::family($o, $sid);
         if ($sid === (int)$o['sample_id']) throw new InvalidArgumentException('Основну пробу замовлення прибрати не можна.');
@@ -642,7 +648,7 @@ class Orders
         $u = Auth::require();
         $o = self::load($id);
         $isClient = (int)$o['client_id'] === (int)$u['id'];
-        if (!$isClient && !Auth::isExpert()) api_error('Повторне дослідження замовляє власник або команда.', 403);
+        if (!$isClient && !Perm::can('orders_receive')) api_error('Повторне дослідження замовляє власник або команда.', 403);
         if (!self::enabled()) api_error('Замовлення висновку поки вимкнено.', 403);
         if (!DB::val('SELECT 1 FROM order_versions WHERE order_id = ? AND issued_at IS NOT NULL', [$id])) throw new InvalidArgumentException('Повторне дослідження - після видачі висновку.');
         $in = input();
@@ -752,7 +758,7 @@ class Orders
     {
         $u = Auth::require();
         $o = self::load($id);
-        if (!Auth::isExpert() && (int)$o['scientist_id'] !== (int)$u['id']) api_error('Посилання змінює команда дослідження.', 403);
+        if (!Perm::can('orders_receive') && (int)$o['scientist_id'] !== (int)$u['id']) api_error('Посилання змінює команда дослідження.', 403);
         $url = trim(mb_substr((string)(input()['url'] ?? ''), 0, 500));
         if ($url !== '' && (!preg_match('~^https://[^\s<>"]+$~i', $url) || !filter_var($url, FILTER_VALIDATE_URL))) throw new InvalidArgumentException('Потрібна адреса, що починається з https://');
         DB::update('orders', ['photo_folder' => $url ?: null], 'id = ?', [$id]);
@@ -918,7 +924,7 @@ class Orders
     public static function plan(int $id): void
     {
         $u = Auth::require();
-        if (!Auth::isExpert()) api_error('Виїзд планує Керівник або адміністратор.', 403);
+        if (!Perm::can('orders_receive')) api_error('Немає права приймати замовлення.', 403);
         $o = self::load($id);
         if ($o['kind'] !== 'visit') throw new InvalidArgumentException('Це замовлення без виїзду.');
         $in = input();
@@ -937,7 +943,7 @@ class Orders
     public static function receive(int $id): void
     {
         $u = Auth::require();
-        if (!Auth::isExpert()) api_error('Приймання позначає Керівник або адміністратор.', 403);
+        if (!Perm::can('orders_receive')) api_error('Немає права приймати замовлення.', 403);
         $o = self::load($id);
         $from = self::receiveFrom($o);
         if (!$from) throw new InvalidArgumentException('У цьому замовленні бджіл не надсилають: лише фото.');
@@ -974,16 +980,19 @@ class Orders
     public static function assign(int $id): void
     {
         $u = Auth::require();
-        if (!Auth::isExpert()) api_error('Призначає Керівник або адміністратор.', 403);
         $o = self::load($id);
         $sid = (int)(input()['scientist_id'] ?? 0);
+        // Призначити іншого - право orders_assign; взяти собі вільне замовлення - право orders_take.
+        $self = $sid === (int)$u['id'] && !$o['scientist_id'] && Perm::can('orders_take');
+        if (!Perm::can('orders_assign') && !$self) api_error('Немає права призначати виконавця.', 403);
         $sc = DB::row('SELECT id, name, role FROM users WHERE id = ? AND blocked = 0 AND is_test = ?', [$sid, Auth::testMode() ? 1 : 0]);
-        if (!$sc || !self::canExecute($sc['role'])) throw new InvalidArgumentException('Оберіть Науковця або Керівника.');
+        if (!$sc || !self::canExecute($sc['role'])) throw new InvalidArgumentException('Оберіть працівника лабораторії: Науковця, Керівника або адміністратора.');
         if ((int)$sc['id'] === (int)$o['client_id']) throw new InvalidArgumentException('Клієнт не може виконувати власне замовлення.');
-        DB::tx(function () use ($id, $o, $sc, $u) {
+        DB::tx(function () use ($id, $o, $sc, $u, $self) {
+            // Узяти собі можна лише вільне: умова scientist_id IS NULL у самому UPDATE, тож двоє одночасно не візьмуть.
             self::move($id, self::assignFrom($o), ['scientist_id' => $sc['id'],
-                        'status' => in_array($o['status'], ['ordered', 'received'], true) ? 'in_work' : $o['status']]);
-            self::log($id, (int)$u['id'], 'assigned', $sc['name']);
+                        'status' => in_array($o['status'], ['ordered', 'received'], true) ? 'in_work' : $o['status']], $self ? ' AND scientist_id IS NULL' : '');
+            self::log($id, (int)$u['id'], 'assigned', $sc['name'] . ((int)$sc['id'] === (int)$u['id'] ? ' (взяв собі)' : ''));
         });
         json_response(['ok' => true]);
     }
@@ -993,6 +1002,20 @@ class Orders
         $o = self::load($id);
         if ((int)$o['scientist_id'] !== (int)$u['id']) api_error('Це замовлення призначено іншій людині.', 403);
         return $o;
+    }
+
+    /** Виконавець відмовляється від дослідження, поки не надіслав його на підтвердження: замовлення знову вільне. */
+    public static function release(int $id): void
+    {
+        $u = Auth::require();
+        $o = self::mine($id, $u);
+        if ($o['status'] !== 'in_work') throw new InvalidArgumentException('Відмовитися можна, поки дослідження в роботі. Далі передає Керівник або адміністратор.');
+        $back = DB::val("SELECT 1 FROM order_log WHERE order_id = ? AND action IN ('received','sampled') LIMIT 1", [$id]) || self::isLab($o) ? 'received' : 'ordered';
+        DB::tx(function () use ($id, $u, $back) {
+            self::move($id, ['in_work'], ['scientist_id' => null, 'status' => $back], ' AND scientist_id = ' . (int)$u['id']);
+            self::log($id, (int)$u['id'], 'released', 'виконавець відмовився');
+        });
+        json_response(['ok' => true]);
     }
 
     public static function draft(int $id): void
@@ -1026,7 +1049,7 @@ class Orders
     public static function review(int $id): void
     {
         $u = Auth::require();
-        if (!Auth::isExpert()) api_error('Підтверджує Керівник або адміністратор.', 403);
+        if (!Perm::can('orders_review')) api_error('Немає права підтверджувати результат.', 403);
         $o = self::load($id);
         if ((int)$o['scientist_id'] === (int)$u['id']) api_error('Власну роботу підтверджує інша людина.', 403);
         if ((int)$o['client_id'] === (int)$u['id']) api_error('Власне замовлення підтверджує інша людина.', 403);
@@ -1060,7 +1083,7 @@ class Orders
     public static function issue(int $id): void
     {
         $u = Auth::require();
-        if (!Auth::isExpert()) api_error('Видає Керівник або адміністратор.', 403);
+        if (!Perm::can('orders_issue')) api_error('Немає права видавати результат.', 403);
         $o = self::load($id);
         DB::tx(function () use ($id, $o, $u) {
             self::move($id, ['approved'], ['status' => 'issued']);
@@ -1075,7 +1098,7 @@ class Orders
     {
         $u = Auth::require();
         $o = self::load($id);
-        if (!Auth::isExpert() && (int)$o['scientist_id'] !== (int)$u['id']) api_error('Немає прав на це замовлення.', 403);
+        if (!Perm::can('orders_review') && (int)$o['scientist_id'] !== (int)$u['id']) api_error('Немає прав на це замовлення.', 403);
         $note = trim(mb_substr((string)(input()['note'] ?? ''), 0, 1000));
         if (mb_strlen($note) < 5) throw new InvalidArgumentException('Напишіть, чому потрібна нова версія.');
         DB::tx(function () use ($id, $o, $u, $note) {
@@ -1090,8 +1113,8 @@ class Orders
         $u = Auth::require();
         $o = self::load($id);
         $isClient = (int)$o['client_id'] === (int)$u['id'];
-        if ($isClient && !Auth::isAdmin()) $from = self::CLIENT_CANCEL;
-        elseif (Auth::isAdmin()) $from = self::ADMIN_CANCEL;
+        if ($isClient && !Perm::can('orders_cancel')) $from = self::CLIENT_CANCEL;
+        elseif (Perm::can('orders_cancel')) $from = self::ADMIN_CANCEL;
         else api_error('Немає прав на це замовлення.', 403);
         $note = trim(mb_substr((string)(input()['note'] ?? ''), 0, 1000)) ?: null;
         DB::tx(function () use ($id, $from, $u, $note) {

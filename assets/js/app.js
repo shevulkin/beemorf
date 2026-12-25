@@ -3551,15 +3551,66 @@
     f.addEventListener('submit', function (e) { e.preventDefault(); var q = qs('#ord-q').value.trim(); if (!q) return;
       BMApi.get('/orders/find?code=' + encodeURIComponent(q)).then(function (r) { location.hash = r.sample_id ? '#/sample/' + r.sample_id : '#/order/' + r.id; }).catch(fail); });
   }
+  /* Дошка замовлень для працівників лабораторії (1.30.0): усе на одному екрані. Угорі етапи з кількістю, відкрито один;
+     «Мої / Усі»; одне замовлення - низький рядок з однією кнопкою наступної дії. Етап міняється сам від дії.
+     Видані й скасовані - в архіві. Клієнт бачить простий список своїх замовлень. */
+  var BOARD = [['new', 'Нові', 'Нові'], ['work', 'У роботі', 'Робота'], ['review', 'На підтвердженні', 'Перевірка'], ['issue', 'До видачі', 'Видача']];
+  function boardStage(o) {
+    return { ordered: 'new', visit_planned: 'new', received: 'new', unfit: 'new', in_work: 'work', returned: 'work', review: 'review', approved: 'issue' }[o.status] || null;
+  }
+  function initials(n) { return String(n || '').trim().split(/\s+/).slice(0, 2).map(function (w) { return w.charAt(0).toUpperCase(); }).join(''); }
+  function boardAct(o, d) {
+    var P = d.perms || [], mine = +o.scientist_id === d.me, st = boardStage(o);
+    if (st === 'new' && !o.scientist_id && P.indexOf('orders_take') >= 0 && P.indexOf('orders_execute') >= 0 && o.status !== 'ordered' && o.status !== 'visit_planned') return ['take', 'Взяти'];
+    if (st === 'new' && (o.status === 'ordered' || o.status === 'visit_planned') && P.indexOf('orders_receive') >= 0) return ['open', o.kind === 'photo' ? 'Розібрати' : 'Прийняти'];
+    if (st === 'new' && P.indexOf('orders_assign') >= 0) return ['open', 'Призначити'];
+    if (st === 'work' && mine) return ['open', o.status === 'returned' ? 'Виправити' : 'Продовжити'];
+    if (st === 'review' && !mine && P.indexOf('orders_review') >= 0) return ['open', 'Підтвердити'];
+    if (st === 'issue' && P.indexOf('orders_issue') >= 0) return ['open', 'Видати'];
+    return ['open', 'Відкрити'];
+  }
   function orders() {
-    set('<h1>Замовлення</h1>' + (isStaff() ? '<div class="btns"><a class="btn primary" href="#/orders/new">+ Нове замовлення</a><a class="btn" href="#/orders/archive">Архів виданих</a></div>' : '') +
-      orderFind() + '<div id="ol"><p class="muted">Завантаження…</p></div>');
+    set('<div class="ob-head"><h1>Замовлення</h1>' + (isStaff() ? '<form class="ob-find" id="ord-find" role="search"><input id="ord-q" type="search" placeholder="Код з пакетика або номер" aria-label="Знайти зразок або замовлення" autocomplete="off"><button class="btn sm">Знайти</button></form>' +
+      '<a class="btn primary sm" href="#/orders/new">+ Нове</a><a class="btn sm" href="#/orders/archive">Архів</a>' : '') + '</div>' +
+      (isStaff() ? '' : orderFind()) + '<div id="ol"><p class="muted">Завантаження…</p></div>');
     bindOrderFind();
     BMApi.get('/orders').then(function (d) {
-      var mineW = d.items.filter(function (o) { return o.role === 'scientist'; }), rest = d.items.filter(function (o) { return o.role !== 'scientist'; });
-      qs('#ol').innerHTML = (role() === 'scientist' || mineW.length ? '<h2>Призначено мені</h2>' + (mineW.length ? orderList(mineW, d.statuses) : '<div class="empty">Поки нічого не призначено.</div>') : '') +
-        (isExpert() ? '<h2>Усі замовлення</h2>' + (rest.length ? orderList(rest, d.statuses) : '<div class="empty">Замовлень ще немає.</div>') +
-          (d.enabled ? '' : '<p class="small muted">Клієнти поки не бачать кнопки замовлення: її вмикає адміністратор («Налаштування» → «Замовлення висновку»).</p>') : '');
+      var ol = qs('#ol');
+      if (!isStaff()) { ol.innerHTML = d.items.length ? orderList(d.items, d.statuses) : '<div class="empty">Замовлень ще немає.</div>'; return; }
+      var B = { tab: lsGet('bm-ob-tab') || '', who: lsGet('bm-ob-who') || 'all', n: 15 };
+      var on = d.items.filter(function (o) { return boardStage(o); });
+      var mineOf = function (o) { return +o.scientist_id === d.me || (!o.scientist_id && boardStage(o) === 'new'); };
+      var draw = function () {
+        var pool = B.who === 'mine' ? on.filter(mineOf) : on, cnt = {};
+        BOARD.forEach(function (t) { cnt[t[0]] = pool.filter(function (o) { return boardStage(o) === t[0]; }).length; });
+        if (!B.tab) { B.tab = (BOARD.filter(function (t) { return cnt[t[0]]; })[0] || BOARD[0])[0]; }
+        var rows = pool.filter(function (o) { return boardStage(o) === B.tab; }).sort(function (a, b) { return a.created_at === b.created_at ? a.id - b.id : a.created_at < b.created_at ? -1 : 1; });
+        var h = '<div class="ob-bar"><div class="ob-tabs" role="tablist">' + BOARD.map(function (t) {
+          return '<button type="button" role="tab" class="ob-tab' + (t[0] === B.tab ? ' on' : '') + '" aria-selected="' + (t[0] === B.tab) + '" data-obt="' + t[0] + '"><span class="ob-lg">' + t[1] + '</span><span class="ob-sh" aria-hidden="true">' + t[2] + '</span> <b>' + cnt[t[0]] + '</b></button>'; }).join('') + '</div>' +
+          '<div class="seg ob-who" role="group" aria-label="Чиї замовлення"><button type="button" data-obw="mine" class="' + (B.who === 'mine' ? 'on' : '') + '" aria-pressed="' + (B.who === 'mine') + '">Мої</button><button type="button" data-obw="all" class="' + (B.who === 'all' ? 'on' : '') + '" aria-pressed="' + (B.who === 'all') + '">Усі</button></div></div>';
+        if (!rows.length) h += '<div class="empty">' + (B.who === 'mine' ? 'Тут для вас нічого немає.' : 'Порожньо.') + '</div>';
+        else h += '<ul class="ob-list">' + rows.slice(0, B.n).map(function (o) {
+          var a = boardAct(o, d), old = (Date.now() - new Date(String(o.updated_at).replace(' ', 'T') + 'Z').getTime()) / 864e5;
+          return '<li class="ob-row"><a class="ob-main" href="#/order/' + o.id + '"><span class="ob-l1"><b>' + esc(o.code || ('№ ' + o.id)) + '</b> ' + esc(o.client_name || '') + '</span>' +
+            '<span class="ob-l2 small">' + (o.n_fam ? '<span title="готові зразки: виміряно 30 крил і більше">готово ' + (+o.n_ready || 0) + ' з ' + o.n_fam + '</span>' : '') +
+            (o.scientist_name ? ' · <span class="ob-ex" title="' + esc(o.scientist_name) + '">' + esc(initials(o.scientist_name)) + '</span> ' + esc(o.scientist_name.split(/\s+/)[0]) : ' · <span class="muted">без виконавця</span>') +
+            (o.status === 'returned' ? ' · <span class="bad-t">повернуто</span>' : o.status === 'unfit' ? ' · <span class="bad-t">непридатні</span>' : '') +
+            (old > 7 ? ' · <span class="warn-t">' + Math.floor(old) + ' дн. без руху</span>' : '') + '</span></a>' +
+            '<button type="button" class="btn sm' + (a[0] === 'take' || a[1] !== 'Відкрити' ? ' primary' : '') + '" data-oba="' + a[0] + '" data-id="' + o.id + '">' + a[1] + '</button></li>'; }).join('') + '</ul>' +
+          (rows.length > B.n ? '<button type="button" class="btn sm ob-more" id="ob-more">Показати ще ' + Math.min(15, rows.length - B.n) + ' з ' + (rows.length - B.n) + '</button>' : '');
+        if (!d.enabled) h += '<p class="small muted">Клієнти поки не бачать кнопки замовлення: її вмикає адміністратор.</p>';
+        ol.innerHTML = h;
+        qsa('[data-obt]', ol).forEach(function (b) { b.addEventListener('click', function () { B.tab = b.getAttribute('data-obt'); B.n = 15; lsSet('bm-ob-tab', B.tab); draw(); }); });
+        qsa('[data-obw]', ol).forEach(function (b) { b.addEventListener('click', function () { B.who = b.getAttribute('data-obw'); B.n = 15; lsSet('bm-ob-who', B.who); draw(); }); });
+        var m = qs('#ob-more', ol); if (m) m.addEventListener('click', function () { B.n += 15; draw(); });
+        qsa('[data-oba]', ol).forEach(function (b) { b.addEventListener('click', function () {
+          var id = +b.getAttribute('data-id');
+          if (b.getAttribute('data-oba') !== 'take') { location.hash = '#/order/' + id; return; }
+          b.disabled = true;
+          BMApi.post('/orders/' + id + '/assign', { scientist_id: d.me }).then(function () { toast('Ви виконавець'); location.hash = '#/order/' + id; }).catch(function (e) { fail(e); orders(); });
+        }); });
+      };
+      draw();
     }).catch(fail);
   }
   var ORD_KIND = { photo: 'лише фото', visit: 'виїзд на пасіку', post: 'поштою' };
@@ -3617,7 +3668,7 @@
   /* Скільки бджіл відібрати (Євген, 25.12.2026). Клієнтові - обʼєм, працівникові - кількість. Текст лише тут. */
   var SAMPLE_TIP_CLIENT = 'Насипте не менше половини чарки бджіл (25 мл) з одного вулика й висипте в окремий пакетик.';
   var SAMPLE_TIP_STAFF = 'Від кожного вулика потрібно не менше 30 бджіл, краще 50: частина крил може бути пошкоджена.';
-  var ORD_ACT = { recode: 'Номер змінено', link: 'Посилання на результат', unlink: 'Посилання відкликано', ordered: 'Замовлено', visit_planned: 'Заплановано виїзд', visit_moved: 'Виїзд перенесено', folder: 'Папка з фото', received: 'Зразок отримано', unfit: 'Зразок непридатний', assigned: 'Призначено виконавця', submitted: 'Надіслано на підтвердження', returned: 'Повернуто на виправлення',
+  var ORD_ACT = { released: 'Виконавець відмовився', recode: 'Номер змінено', link: 'Посилання на результат', unlink: 'Посилання відкликано', ordered: 'Замовлено', visit_planned: 'Заплановано виїзд', visit_moved: 'Виїзд перенесено', folder: 'Папка з фото', received: 'Зразок отримано', unfit: 'Зразок непридатний', assigned: 'Призначено виконавця', submitted: 'Надіслано на підтвердження', returned: 'Повернуто на виправлення',
     approved: 'Підтверджено', issued: 'Видано клієнту', revised: 'Розпочато нову версію', cancelled: 'Скасовано' };
   function orderSteps(st, kind) {
     var steps = ['Замовлено'].concat(kind === 'visit' ? ['Виїзд', 'Бджіл відібрано'] : kind === 'post' ? ['Зразки отримано'] : [], ['Дослідження', 'На підтвердженні', 'Підтверджено', S.me && isStaff() ? 'Видано' : 'Видано вам']);
@@ -4849,9 +4900,12 @@
         '<div class="field"><label>Чи придатні для дослідження</label><label class="check"><input type="radio" name="ord-fit" value="yes" checked> так</label><label class="check"><input type="radio" name="ord-fit" value="no"> ні: зіпсовані, замало чи інша причина</label></div>' +
         '<div class="field"><label for="ord-rnote">Примітка</label><textarea id="ord-rnote" maxlength="1000"></textarea><div class="help">Якщо непридатні, напишіть чому: клієнт побачить це пояснення.</div></div>' +
         '<button class="btn primary" id="ord-recv">Зберегти</button></details>';
+      if (c.take && !c.assign) h += '<div class="card"><h3>Без виконавця</h3><p class="small">Можна взяти це дослідження собі.</p><button class="btn primary" id="ord-take">Взяти собі</button></div>';
+      if (c.write && o.status === 'in_work') h += '<details class="small ord-rel"><summary>Не можу виконати</summary><p>Замовлення знову стане вільним, виміри лишаться.</p><button class="btn sm" id="ord-release">Відмовитися від дослідження</button></details>';
       if (c.assign) h += '<div class="card"><h3>' + (o.scientist_id ? 'Змінити виконавця' : 'Призначити виконавця') + '</h3><div class="field"><label for="ord-sci">Хто виконує</label><select id="ord-sci">' +
         '<option value="">Оберіть…</option>' + (d.scientists || []).map(function (x) { return '<option value="' + x.id + '"' + (x.id == o.scientist_id ? ' selected' : '') + '>' + esc(x.name || ('№ ' + x.id)) + ' (' + esc(x.role_name) + ')</option>'; }).join('') +
-        '</select><div class="help">Хто виконує, той не підтверджує: підтвердить інший керівник або адміністратор.</div></div><button class="btn primary" id="ord-assign">Призначити</button></div>';
+        '</select><div class="help">Хто виконує, той не підтверджує: підтвердить інший керівник або адміністратор.</div></div><div class="btns"><button class="btn primary" id="ord-assign">Призначити</button>' +
+        ((d.scientists || []).some(function (x) { return x.me && x.id != o.scientist_id; }) ? '<button class="btn" id="ord-self">Призначити себе</button>' : '') + '</div></div>';
       if (staff && o.status !== 'cancelled') h += '<details class="card ord-folder"' + (o.photo_folder ? '' : ' open') + '><summary><b>Папка з фото</b> ' +
         (o.photo_folder ? '<a href="' + esc(o.photo_folder) + '" target="_blank" rel="noopener noreferrer">відкрити</a>' : '<span class="small muted">не вказано</span>') + '</summary>' +
         '<p class="small">Оригінали фото сайт не зберігає. Покладіть їх у хмару в папку з назвою <b>' + esc(o.code || '') + '</b> і вставте сюди посилання. Видно лише команді, клієнт не бачить.</p>' +
@@ -4930,6 +4984,9 @@
         if (fams.length > 1) body.families = fams.map(function (f) { return { sample_id: f.sample_id, hive: qs('[data-rhive="' + f.sample_id + '"]').value, n_bees: qs('[data-rn="' + f.sample_id + '"]').value }; });
         else { body.hive = qs('#ord-rhive').value; body.n_bees = qs('#ord-rn').value; }
         go('/receive', body, fit === 'yes' ? 'Зразок прийнято' : 'Позначено непридатним'); });
+      if ((b = qs('#ord-take'))) b.addEventListener('click', function () { go('/assign', { scientist_id: S.me.id }, 'Ви виконавець'); });
+      if ((b = qs('#ord-release'))) b.addEventListener('click', function () { if (confirm('Відмовитися від цього дослідження? Його зможе взяти інший.')) go('/release', {}, 'Ви більше не виконавець'); });
+      if ((b = qs('#ord-self'))) b.addEventListener('click', function () { var m = (d.scientists || []).filter(function (x) { return x.me; })[0]; if (m) go('/assign', { scientist_id: +m.id }, 'Ви виконавець'); });
       if ((b = qs('#ord-assign'))) b.addEventListener('click', function () { var v = qs('#ord-sci').value; if (!v) { toast('Оберіть виконавця', true); return; } go('/assign', { scientist_id: +v }, 'Призначено'); });
       if ((b = qs('#ord-save'))) b.addEventListener('click', function () { go('/draft', { text: qs('#ord-text').value }, 'Чернетку збережено').then(dropDraft); });
       // Текст висновку зберігається на пристрої під час введення: якщо звʼязок зник чи сторінка закрилася, він не пропаде.
@@ -4974,7 +5031,14 @@
 
   function profile() {
     var u = S.me;
-    set('<h1>Профіль</h1><div class="card"><p><b>' + esc(u.name || u.email) + '</b><br><span class="muted">' + esc(u.email) + '</span><br>Роль: ' + esc(u.role_name) + '</p></div>' +
+    // Мої права (1.30.0): з тієї самої матриці, що перевіряє сервер; лише перегляд.
+    var myPerms = u.perm_list ? '<details class="card my-perms"><summary><b>Мої права</b> <span class="small muted">' + esc(u.role_name) + '</span></summary><ul class="perm-l">' +
+      u.perm_list.map(function (a) { var y = (u.perms || []).indexOf(a.key) >= 0; return '<li class="' + (y ? 'y' : 'n') + '"><span aria-hidden="true">' + (y ? '✓' : '–') + '</span> ' + esc(a.name) + '<span class="sr-only">' + (y ? ': можна' : ': не можна') + '</span></li>'; }).join('') +
+      (u.role !== 'admin' ? (u.perm_locked || []).map(function (t) { return '<li class="n"><span aria-hidden="true">–</span> ' + esc(t) + '<span class="sr-only">: не можна</span></li>'; }).join('') : (u.perm_locked || []).map(function (t) { return '<li class="y"><span aria-hidden="true">✓</span> ' + esc(t) + '</li>'; }).join('')) +
+      '</ul><p class="small muted">Свій результат не підтверджує ніхто: це робить інша людина.</p>' +
+      (u.role !== 'admin' ? '<p class="small">Потрібно більше прав? Зверніться до адміністратора' + (u.admins && u.admins.length ? ': ' + esc(u.admins.join(', ')) : '') + '.</p>' : '<p class="small"><a href="#/admin/users">Змінити права ролей</a></p>') + '</details>'
+      : (u.role_help ? '<details class="card my-perms"><summary><b>Що мені доступно</b></summary><p class="small">' + esc(u.role_help) + '</p></details>' : '');
+    set('<h1>Профіль</h1><div class="card"><p><b>' + esc(u.name || u.email) + '</b><br><span class="muted">' + esc(u.email) + '</span><br>Роль: ' + esc(u.role_name) + '</p></div>' + myPerms +
       '<form class="card form" id="pf">' + field('name', 'Імʼя для звітів', u.name) +
       (isStaff() ? field('position', 'Посада для документів', u.position, { placeholder: 'наприклад, завідувач кафедри бджільництва', help: 'Пишеться у висновку біля вашого імені, коли ви його підтверджуєте.' }) : '') +
       '<div class="field"><label>Режим інтерфейсу</label>' +
@@ -5254,6 +5318,28 @@
     if (u.access === 'rejected') return ['Відхилено', 'bad'];
     return ['Чекає на доступ', 'warn'];
   }
+  /* Матриця прав (1.30.0): рядки - дії, стовпці - ролі працівників. Сервер перевіряє за нею ж; зміни пишуться в журнал. */
+  function permMatrix(box) {
+    BMApi.get('/admin/perms').then(function (d) {
+      var M = {}; d.actions.forEach(function (a) { M[a.key] = a.roles.slice(); });
+      var cell = function (a, r) { var on = M[a.key].indexOf(r.role) >= 0;
+        return '<td class="pm-c" data-rn="' + esc(r.name) + '"><label class="pm-l"><input type="checkbox" data-pa="' + a.key + '" data-pr="' + r.role + '"' + (on ? ' checked' : '') + ' aria-label="' + esc(r.name + ': ' + a.name) + '"></label></td>'; };
+      box.innerHTML = '<p class="small">Галочка - роль має це право. Користувач і Селекціонер прав лабораторії не мають.</p>' +
+        '<div class="tbl-wrap"><table class="tbl pm"><thead><tr><th>Дія</th>' + d.roles.map(function (r) { return '<th class="pm-c">' + esc(r.name) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+        d.actions.map(function (a) { return '<tr><td><b>' + esc(a.name) + '</b><br><span class="small muted">' + esc(a.help) + '</span></td>' + d.roles.map(function (r) { return cell(a, r); }).join('') + '</tr>'; }).join('') +
+        d.locked.map(function (t) { return '<tr class="pm-lock"><td><b>' + esc(t) + '</b><br><span class="small muted">Завжди лише адміністратор, щоб не втратити доступ.</span></td>' + d.roles.map(function (r) { return '<td class="pm-c" data-rn="' + esc(r.name) + '">' + (r.role === 'admin' ? '✓' : '–') + '</td>'; }).join('') + '</tr>'; }).join('') +
+        '</tbody></table></div><p class="small muted">Окреме правило, не галочка: свій результат не підтверджує ніхто.</p>' +
+        '<div class="btns"><button type="button" class="btn primary" id="pm-save" disabled>Зберегти права</button>' + (d.custom ? '<button type="button" class="btn" id="pm-reset">Повернути початкові</button>' : '') + '</div>' +
+        (d.log.length ? '<details class="small"><summary>Журнал змін (' + d.log.length + ')</summary><ul>' + d.log.map(function (l) { return '<li>' + esc(kyivWhen(l.created_at)) + ', ' + esc(l.name || '') + ': ' + esc(l.details || '') + '</li>'; }).join('') + '</ul></details>' : '');
+      var sv = qs('#pm-save', box);
+      qsa('[data-pa]', box).forEach(function (x) { x.addEventListener('change', function () {
+        var a = x.getAttribute('data-pa'), r = x.getAttribute('data-pr'), L = M[a];
+        if (x.checked) { if (L.indexOf(r) < 0) L.push(r); } else M[a] = L.filter(function (q) { return q !== r; });
+        sv.disabled = false; }); });
+      sv.addEventListener('click', function () { sv.disabled = true; BMApi.post('/admin/perms', { matrix: M }).then(function (r) { toast(r.changed ? 'Права збережено' : 'Нічого не змінено'); permMatrix(box); }).catch(function (e) { fail(e); sv.disabled = false; }); });
+      var rs = qs('#pm-reset', box); if (rs) rs.addEventListener('click', function () { if (confirm('Повернути початкові права для всіх ролей?')) BMApi.post('/admin/perms/reset', {}).then(function () { toast('Повернуто початкові'); permMatrix(box); }).catch(fail); });
+    }).catch(fail);
+  }
   function adminUsers(host) {
     BMApi.get('/admin/users').then(function (d) {
       var roles = d.roles, help = d.role_help || {};
@@ -5277,12 +5363,14 @@
       };
       host.innerHTML = accCard(d) +
         '<div class="btns"><button class="btn" id="p-add">+ Додати людину</button></div><div id="p-form"></div>' +
+        '<details class="card perm-box" id="perm-box"><summary><b>Права ролей</b> <span class="small muted">хто що може в лабораторії</span></summary><div class="perm-host"><p class="muted">Завантаження…</p></div></details>' +
         '<div class="people-f"><input type="search" id="p-q" placeholder="Пошук: імʼя або пошта" value="' + esc(PF.q) + '" aria-label="Пошук людей">' +
         '<select id="p-role" aria-label="Роль"><option value="">Усі ролі</option>' + roleOpts(PF.role) + '</select>' +
         '<select id="p-st" aria-label="Стан"><option value="">Усі стани</option>' + [['pending', 'Чекають'], ['approved', 'Мають доступ'], ['blocked', 'Заблоковані']].map(function (o) {
           return '<option value="' + o[0] + '"' + (PF.st === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></div>' +
         '<div id="p-list">' + main.map(card).join('') + '</div><p class="muted small hidden" id="p-none">Нікого не знайдено.</p>' +
         (rej.length ? '<details class="people-rej"><summary>Відхилені (' + rej.length + ')</summary><p class="small muted">Їхні запити відхилено, доступу немає. Можна відкрити доступ або прибрати зі списку того, хто не має даних.</p>' + rej.map(card).join('') + '</details>' : '');
+      var pb = qs('#perm-box', host); if (pb) pb.addEventListener('toggle', function () { if (pb.open) permMatrix(qs('.perm-host', pb)); });
       var filter = function () {
         var n = 0; PF.q = qs('#p-q').value.trim().toLowerCase(); PF.role = qs('#p-role').value; PF.st = qs('#p-st').value;
         qsa('#p-list .person', host).forEach(function (el) {

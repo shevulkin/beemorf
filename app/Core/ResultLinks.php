@@ -19,7 +19,7 @@ class ResultLinks
     private static function order(int $id): array
     {
         Auth::require();
-        if (!Auth::isExpert()) api_error('Посилання на результат створює й відкликає Керівник або адміністратор.', 403);
+        if (!Perm::can('orders_issue')) api_error('Посилання на результат створює й відкликає той, хто має право видавати результат.', 403);
         $o = DB::row('SELECT * FROM orders WHERE id = ?', [$id]) ?? api_error('Замовлення не знайдено.', 404);
         if ((int)$o['is_test'] !== (Auth::testMode() ? 1 : 0)) api_error('Замовлення не знайдено.', 404);
         return $o;
