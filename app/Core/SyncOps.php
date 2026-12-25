@@ -10,7 +10,7 @@ declare(strict_types=1);
 final class SyncOps
 {
     /** Адреси, які черга пристрою може надсилати (створення й виміри). */
-    private const PATHS = '#^/(apiaries|colonies|samples)(/\d+)?$|^/samples/\d+/(wings|traits|morph|passport)$|^/wings/\d+(/check)?$|^/orders/\d+/measure$#';
+    private const PATHS = '#^/(apiaries|colonies|samples)(/\d+)?$|^/samples/\d+/(wings|traits|morph|passport)$|^/wings/\d+(/check)?$|^/orders/\d+/measure$|^/orders/lab$#';
 
     public static function key(): ?string
     {

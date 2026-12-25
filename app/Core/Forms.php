@@ -114,8 +114,11 @@ class Forms
     public static function sampleSheets(int $sampleId): array
     {
         $s = DB::row('SELECT * FROM samples WHERE id = ?', [$sampleId]);
-        $c = DB::row('SELECT * FROM colonies WHERE id = ?', [$s['colony_id']]);
-        $a = DB::row('SELECT * FROM apiaries WHERE id = ?', [$c['apiary_id']]);
+        // Зразок лабораторії не має пасіки й сімʼї: тоді беремо напис з пакета й «звідки» з замовлення.
+        $c = $s['colony_id'] ? (DB::row('SELECT * FROM colonies WHERE id = ?', [$s['colony_id']]) ?: []) : [];
+        $a = $c ? (DB::row('SELECT * FROM apiaries WHERE id = ?', [$c['apiary_id']]) ?: []) : [];
+        if (!$c && !empty($s['order_id'])) $a = ['name' => $s['site'] ?? null, 'locality' => ($s['site_address'] ?? null) ?: DB::val('SELECT client_origin FROM orders WHERE id = ?', [$s['order_id']])];
+        if (!$c) $c = ['code' => $s['client_mark'] ?? null];
         $passport = json_decode((string)$s['passport'], true) ?: [];
         $concl = json_decode((string)$s['conclusion'], true) ?: [];
         $wings = DB::all('SELECT * FROM wings WHERE sample_id = ? ORDER BY bee_no, side', [$sampleId]);
@@ -132,12 +135,12 @@ class Forms
             'sample' => $s['code'], 'purpose' => $s['purpose'], 'date' => $s['date'], 'caste' => $s['caste'],
             'n_bees' => $s['n_bees'], 'source_frame' => $s['source_frame'], 'fixation' => $s['fixation'],
             'notes' => $s['notes'], 'collector' => $s['collector'],
-            'country' => $a['country'], 'region' => $a['region'], 'locality' => $a['locality'], 'apiary' => $a['name'],
-            'latitude' => $a['latitude'] !== null ? (float)$a['latitude'] : null,
-            'longitude' => $a['longitude'] !== null ? (float)$a['longitude'] : null,
-            'altitude_m' => $a['altitude_m'], 'migratory' => $a['migratory'],
-            'colony' => $c['code'], 'breed_type' => $c['breed_type'], 'breed_type_doc' => $c['breed_type_doc'],
-            'breed_declared' => $c['breed_declared'], 'queen_origin' => $c['queen_origin'],
+            'country' => $a['country'] ?? null, 'region' => $a['region'] ?? null, 'locality' => $a['locality'] ?? null, 'apiary' => $a['name'] ?? null,
+            'latitude' => isset($a['latitude']) ? (float)$a['latitude'] : null,
+            'longitude' => isset($a['longitude']) ? (float)$a['longitude'] : null,
+            'altitude_m' => $a['altitude_m'] ?? null, 'migratory' => $a['migratory'] ?? null,
+            'colony' => $c['code'] ?? null, 'breed_type' => $c['breed_type'] ?? null, 'breed_type_doc' => $c['breed_type_doc'] ?? null,
+            'breed_declared' => $c['breed_declared'] ?? null, 'queen_origin' => $c['queen_origin'] ?? null,
         ])];
 
         // Аркуш 2: рядок на бджолу. Ознаки правого крила (як вимагає методика) беремо з wings.
@@ -177,8 +180,8 @@ class Forms
             if (!$w['landmarks'] || $w['excluded']) continue;
             $res['wings_data'][] = $row('wings_data', [
                 'file' => $w['file_name'], 'sample' => $s['code'],
-                'latitude' => $a['latitude'] !== null ? (float)$a['latitude'] : null,
-                'longitude' => $a['longitude'] !== null ? (float)$a['longitude'] : null,
+                'latitude' => ($a['latitude'] ?? null) !== null ? (float)$a['latitude'] : null,
+                'longitude' => ($a['longitude'] ?? null) !== null ? (float)$a['longitude'] : null,
                 'date' => $s['date'] ?: null,
                 'resolution' => $w['px_per_mm'] ? (int)round($w['px_per_mm'] * 1000) : null,
                 'notes' => $w['notes'],

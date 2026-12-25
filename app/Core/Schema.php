@@ -10,7 +10,7 @@ declare(strict_types=1);
  */
 class Schema
 {
-    public const VERSION = 18;
+    public const VERSION = 19;
 
     public static function createAll(): void
     {
@@ -290,6 +290,43 @@ class Schema
             created_at DATETIME NOT NULL,
             UNIQUE KEY uq_sync_op (user_id, op_key), KEY (created_at)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        // v19: замовлення лабораторії. Клієнт лише текстом (без облікового запису), зразок без пасіки й сімʼї.
+        // Лише нові стовпці й послаблення NOT NULL: наявні записи не змінюються (is_test переноситься з власника).
+        self::addColumn('orders', 'source', "ENUM('cabinet','lab') NOT NULL DEFAULT 'cabinet' AFTER code");
+        self::addColumn('orders', 'client_name', "VARCHAR(190) NULL AFTER client_id");
+        self::addColumn('orders', 'client_contact', "VARCHAR(190) NULL AFTER client_name");
+        self::addColumn('orders', 'client_origin', "VARCHAR(190) NULL AFTER client_contact");
+        if (!self::hasColumn('orders', 'is_test')) {
+            DB::query("ALTER TABLE orders ADD COLUMN is_test TINYINT(1) NOT NULL DEFAULT 0 AFTER source");
+            DB::query("UPDATE orders o JOIN users u ON u.id = o.client_id SET o.is_test = u.is_test");
+        }
+        if (self::notNull('orders', 'client_id')) DB::query("ALTER TABLE orders MODIFY client_id INT UNSIGNED NULL");
+        if (self::notNull('samples', 'user_id')) DB::query("ALTER TABLE samples MODIFY user_id INT UNSIGNED NULL");
+        if (self::notNull('samples', 'colony_id')) DB::query("ALTER TABLE samples MODIFY colony_id INT UNSIGNED NULL");
+        self::addColumn('samples', 'order_id', "INT UNSIGNED NULL AFTER colony_id");
+        self::addColumn('samples', 'client_mark', "VARCHAR(120) NULL AFTER code");
+        self::addColumn('samples', 'queen_ref', "VARCHAR(60) NULL AFTER client_mark");
+        self::addColumn('samples', 'queen_year', "SMALLINT NULL AFTER queen_ref");
+        // Номер матки точно як у супровідному документі (queen_ref) і окремо для порівняння: без пробілів і крапок, великими літерами.
+        self::addColumn('samples', 'queen_norm', "VARCHAR(60) NULL AFTER queen_year");
+        // Місце відбору зразка лабораторії (одне замовлення може мати кілька пасік з різними адресами) - лише текст.
+        self::addColumn('samples', 'site', "VARCHAR(120) NULL AFTER queen_year");
+        self::addColumn('samples', 'site_address', "VARCHAR(255) NULL AFTER site");
+        if (!DB::val("SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'samples' AND INDEX_NAME = 'k_sample_order'"))
+            DB::query("ALTER TABLE samples ADD KEY k_sample_order (order_id)");
+        // Приватне посилання на виданий результат: у базі лише хеш коду, сам код бачить тільки той, хто видає.
+        DB::query("CREATE TABLE IF NOT EXISTS result_links (
+            id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            order_id INT UNSIGNED NOT NULL,
+            token_hash CHAR(64) NOT NULL UNIQUE,
+            created_by INT UNSIGNED NOT NULL,
+            created_at DATETIME NOT NULL,
+            revoked_at DATETIME NULL,
+            revoked_by INT UNSIGNED NULL,
+            views INT UNSIGNED NOT NULL DEFAULT 0,
+            last_view_at DATETIME NULL,
+            KEY (order_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
         DB::query("REPLACE INTO meta (k, v) VALUES ('schema_version', ?)", [(string)self::VERSION]);
     }
 
@@ -335,6 +372,16 @@ class Schema
             created_at DATETIME NOT NULL,
             KEY (order_id)
         ) $t");
+    }
+
+    public static function hasColumn(string $table, string $col): bool
+    {
+        return (bool)DB::val('SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?', [$table, $col]);
+    }
+
+    public static function notNull(string $table, string $col): bool
+    {
+        return DB::val('SELECT IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?', [$table, $col]) === 'NO';
     }
 
     public static function addColumn(string $table, string $col, string $def): void

@@ -178,6 +178,7 @@
 
   root.BMApi = {
     base: BASE,
+    newKey: newKey,
     url: function (path) { return BASE + 'api' + path; },
     /* Без мережі повертаємо збережену відповідь з позначкою _cached (час збереження), якщо вона є. */
     get: function (p) {
@@ -194,7 +195,7 @@
     },
     /* opts.queue: без мережі зміна стає в чергу на пристрої, відповідь {ok, queued: true}. opts.label - як назвати її у звіті. */
     post: function (p, b, opts) {
-      var q = opts && opts.queue && uid, key = q ? newKey() : null;
+      var q = opts && opts.queue && uid, key = (opts && opts.key) || (q ? newKey() : null);   // свій ключ: повтор тієї самої дії не створює дубль
       // Шлях з тимчасовим номером (запис ще не надіслано): одразу в чергу, за нею.
       if (q && /\/-\d+(\/|$)/.test(p) || q && REFS.some(function (k) { return b && +b[k] < 0; })) return enqueue({ kind: 'json', path: p, body: b || {}, label: opts.label || '', key: key });
       return request('POST', p, b, key).catch(function (e) {

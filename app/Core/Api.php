@@ -76,6 +76,13 @@ class Api
         ['POST', '/orders/(\d+)/family/(\d+)/remove', 'orderFamilyRemove'],
         ['POST', '/orders/(\d+)/repeat',        'orderRepeat'],
         ['GET',  '/orders/find',                'orderByCode'],
+        ['POST', '/orders/lab',                 'orderLab'],
+        ['GET',  '/orders/archive',             'orderArchive'],
+        ['POST', '/orders/(\d+)/code',          'orderRecode'],
+        ['GET',  '/orders/(\d+)/result',        'labResult'],
+        ['POST', '/orders/(\d+)/link',          'orderLink'],
+        ['POST', '/orders/(\d+)/link/(\d+)/revoke', 'orderLinkRevoke'],
+        ['GET',  '/r/([A-Za-z0-9_-]{1,80})',    'resultOpen'],
         ['POST', '/test/enter',                 'testEnter'],
         ['POST', '/test/exit',                  'testExit'],
         ['POST', '/admin/test/clear',           'testClear'],
@@ -101,7 +108,7 @@ class Api
         ['GET',  '/admin/raw\.csv',             'adminRawCsv'],
     ];
 
-    private const OPEN = ['me', 'logout', 'meSave', 'accessRequest', 'testExit'];
+    private const OPEN = ['me', 'logout', 'meSave', 'accessRequest', 'testExit', 'resultOpen'];   // resultOpen: результат за приватним посиланням, клієнт без входу
 
     public static function dispatch(string $method, string $path): void
     {
@@ -111,6 +118,7 @@ class Api
                 array_shift($mm);
                 // Закритий тест: без схвалення відкриті лише вхід/вихід, свій профіль і запит на доступ.
                 if (!in_array($fn, self::OPEN, true)) Auth::requireAccess();
+                if ($fn === 'resultOpen') { self::resultOpen($mm[0]); return; }   // код посилання - рядок, не число
                 self::$fn(...array_map('intval', $mm));
                 return;
             }
@@ -420,8 +428,9 @@ class Api
         $s['morph_manual'] = $manual ?: (object)[];
         $cache = $s['summary_cache'] ?? null; unset($s['summary_cache']);
         $sheets = Forms::sampleSheets($id);
-        $colony = DB::row('SELECT * FROM colonies WHERE id = ?', [$s['colony_id']]);
-        $apiary = DB::row('SELECT * FROM apiaries WHERE id = ?', [$colony['apiary_id']]);
+        $colony = $s['colony_id'] ? DB::row('SELECT * FROM colonies WHERE id = ?', [$s['colony_id']]) : null;
+        $apiary = $colony ? DB::row('SELECT * FROM apiaries WHERE id = ?', [$colony['apiary_id']]) : null;
+        if (!$colony && $s['order_id']) $s['lab_order'] = DB::row('SELECT id, code FROM orders WHERE id = ?', [$s['order_id']]);
         json_response(['ok' => true, 'sample' => $s, 'colony' => $colony, 'apiary' => $apiary,
                        'wings' => $wings, 'traits' => $traits, 'dna' => $dna,
                        'summary' => $sheets['conclusion'][0], 'morph' => Morph::cached($id, $cache, $sheets, $manual),
@@ -489,6 +498,13 @@ class Api
     private static function orderFamilyAdd(int $id): void { Orders::familyAdd($id); }
     private static function orderFamilyRemove(int $id, int $sid): void { Orders::familyRemove($id, $sid); }
     private static function orderRepeat(int $id): void { Orders::repeat($id); }
+    private static function orderLab(): void { Orders::labCreate(); }
+    private static function orderArchive(): void { Orders::archive(); }
+    private static function orderRecode(int $id): void { Orders::recode($id); }
+    private static function orderLink(int $id): void { ResultLinks::create($id); }
+    private static function orderLinkRevoke(int $id, int $lid): void { ResultLinks::revoke($id, $lid); }
+    private static function labResult(int $id): void { ResultLinks::staffDoc($id); }
+    private static function resultOpen(string $t): void { ResultLinks::open($t); }
     private static function orderByCode(): void { Orders::byCode(substr((string)($_GET['code'] ?? ''), 0, 40)); }
 
     // Тестовий режим «Спробувати як…» (Test.php).
@@ -505,11 +521,13 @@ class Api
         $in = implode(',', $ids);
         $n = (int)DB::val("SELECT COUNT(*) FROM samples WHERE user_id IN ($in)");
         DB::tx(function () use ($in) {
-            $o = "SELECT id FROM orders WHERE client_id IN ($in)";
+            $o = "SELECT id FROM orders WHERE client_id IN ($in) OR (client_id IS NULL AND is_test = 1)";
+            // Зразки тестових замовлень лабораторії (без власника) - разом із замовленнями.
+            DB::query("DELETE FROM samples WHERE user_id IS NULL AND order_id IN ($o)");
             DB::query("DELETE FROM order_log WHERE order_id IN ($o)");
             DB::query("DELETE FROM order_families WHERE order_id IN ($o)");
             DB::query("DELETE FROM order_versions WHERE order_id IN ($o)");
-            DB::query("DELETE FROM orders WHERE client_id IN ($in)");
+            DB::query("DELETE FROM orders WHERE client_id IN ($in) OR (client_id IS NULL AND is_test = 1)");
         });
         self::deleteFilesWhere("s.user_id IN ($in)", []);
         DB::query("DELETE FROM apiaries WHERE user_id IN ($in)");
@@ -996,8 +1014,11 @@ class Api
             'samples' => $c("SELECT COUNT(*) FROM samples WHERE $real"),
             'samples_submitted' => $c("SELECT COUNT(*) FROM samples WHERE status = 'submitted' AND $real"),
             'samples_approved' => $c("SELECT COUNT(*) FROM samples WHERE status = 'approved' AND $real"),
-            'wings' => $c("SELECT COUNT(*) FROM wings WHERE $real"),
-            'wings_marked' => $c("SELECT COUNT(*) FROM wings WHERE landmarks IS NOT NULL AND $real"),
+            // Крила зразків лабораторії (без власника) рахуємо окремо: дані пасічників і лабораторії не змішуються.
+            'wings' => $c("SELECT COUNT(*) FROM wings WHERE $real AND sample_id NOT IN (SELECT id FROM samples WHERE user_id IS NULL)"),
+            'wings_marked' => $c("SELECT COUNT(*) FROM wings WHERE landmarks IS NOT NULL AND $real AND sample_id NOT IN (SELECT id FROM samples WHERE user_id IS NULL)"),
+            'lab_orders' => $c("SELECT COUNT(*) FROM orders WHERE source = 'lab' AND is_test = 0"),
+            'lab_samples' => $c("SELECT COUNT(*) FROM samples s JOIN orders o ON o.id = s.order_id WHERE s.user_id IS NULL AND o.is_test = 0"),
             'test_rows' => $c('SELECT COUNT(*) FROM samples WHERE user_id IN (SELECT id FROM users WHERE is_test = 1)') + $c('SELECT COUNT(*) FROM orders WHERE client_id IN (SELECT id FROM users WHERE is_test = 1)'),
             'storage_mb' => round($bytes / 1048576, 1),
         ], 'system' => [
@@ -1244,7 +1265,7 @@ class Api
     {
         $s = DB::row('SELECT * FROM samples WHERE id = ?', [$sampleId]);
         if (!$s) api_error('Пробу не знайдено.', 404);
-        if ((int)$s['user_id'] === (int)$u['id']) return $s;
+        if ($s['user_id'] !== null && (int)$s['user_id'] === (int)$u['id']) return $s;
         if (Auth::isExpert() && $s['status'] !== 'draft' && Auth::sameWorld((int)$s['user_id'])) return $s;
         // Проба із замовлення висновку: її бачать призначений Науковець, Керівник і адмін (лише перегляд).
         if (Orders::grantsSample($sampleId, $u)) return $s;

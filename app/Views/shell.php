@@ -32,6 +32,7 @@
 <noscript><p class="pad">Для розрахунку BeeMorf потрібен увімкнений JavaScript.</p></noscript>
 <script src="<?= e(asset_v('js/wing.js')) ?>"></script>
 <script src="<?= e(asset_v('js/api.js')) ?>"></script>
+<script src="<?= e(asset_v('js/qr.js')) ?>"></script>
 <script src="<?= e(asset_v('js/editor.js')) ?>"></script>
 <script src="<?= e(asset_v('js/xlsx.js')) ?>"></script>
 <?php if (is_file(BEEMORF_ROOT . '/assets/js/auto.js')): /* автоточки: модуль BMAuto, див. app.js «автоточки» */ ?>

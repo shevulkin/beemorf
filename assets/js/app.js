@@ -97,6 +97,11 @@
     [/^\/blank$/, blankForm],
     [/^\/review$/, needUser(review)],
     [/^\/orders$/, needUser(orders)],
+    [/^\/orders\/new$/, needUser(labNew)],
+    [/^\/orders\/archive$/, needUser(archivePage)],
+    [/^\/labels\/(\d+)$/, needUser(labelsPage)],
+    [/^\/orders\/(\d+)\/doc$/, needUser(labDocPage)],
+    [/^\/r\/([A-Za-z0-9_-]{43})$/, resultPage],
     [/^\/order\/(\d+)$/, needUser(orderPage)],
     [/^\/form\/(\w+)$/, needUser(formBlank)],
     [/^\/docs(?:\/(\w+))?$/, needUser(docs)],
@@ -216,7 +221,7 @@
     nav(path);
     // Закритий тест: без схвалення відкриті головна, довідка, критерії, вхід і вихід. Дані однаково захищає сервер.
     var sect = path.replace(/^\//, '').split('/')[0];
-    if (S.closed && !S.access && ['', 'login', 'logout', 'help', 'criteria'].indexOf(sect) < 0 && !(sect === 'quick' && S.guestSingle)) { accessGate(); $view.focus({ preventScroll: true }); return; }
+    if (S.closed && !S.access && ['', 'login', 'logout', 'help', 'criteria', 'r'].indexOf(sect) < 0 && !(sect === 'quick' && S.guestSingle)) { accessGate(); $view.focus({ preventScroll: true }); return; }
     for (var i = 0; i < routes.length; i++) {
       var m = path.match(routes[i][0]);
       if (m) { routes[i][1].apply(null, m.slice(1)); $view.focus({ preventScroll: true }); return; }
@@ -3340,7 +3345,7 @@
   var ORD_CLS = { ordered: 'warn', in_work: 'p', review: 'warn', returned: 'bad', approved: 'ok', issued: 'ok', cancelled: '' };
   function orderList(items, st) {
     return '<ul class="list">' + items.map(function (o) {
-      return '<li><a href="#/order/' + o.id + '"><div class="grow"><div class="title">' + esc(o.code || ('№ ' + o.id)) + ' <span class="small muted">' + esc(ORD_KIND[o.kind] || '') + (+o.n_fam > 1 ? ' · сімей: ' + o.n_fam : ' · проба ' + esc(o.sample_code || 'видалено')) + '</span></div>' +
+      return '<li><a href="#/order/' + o.id + '"><div class="grow"><div class="title">' + esc(o.code || ('№ ' + o.id)) + ' <span class="small muted">' + (o.source === 'lab' ? 'лабораторія · зразків: ' + o.n_fam : esc(ORD_KIND[o.kind] || '') + (+o.n_fam > 1 ? ' · сімей: ' + o.n_fam : ' · проба ' + esc(o.sample_code || 'видалено'))) + '</span></div>' +
         '<div class="small"><span class="badge ' + (ORD_CLS[o.status] || '') + '">' + esc(st[o.status] || o.status) + '</span>' +
         (o.client_name ? ' · клієнт ' + esc(o.client_name) : '') + (o.scientist_name && o.role !== 'client' ? ' · виконує ' + esc(o.scientist_name) : '') +
         ' · ' + esc(fmtDay(o.updated_at)) + '</div></div><span class="chev"></span></a></li>';
@@ -3348,16 +3353,17 @@
   }
   /* Знайти дослідження за номером. Номер доступу не дає: сайт відкриє лише те, що людина й так бачить. */
   function orderFind() {
-    return '<form class="card ord-find" id="ord-find"><label for="ord-q"><b>Дослідження за номером</b></label><div class="row-inline"><input id="ord-q" placeholder="BM-2026-0001" autocomplete="off" maxlength="40">' +
+    return '<form class="card ord-find" id="ord-find"><label for="ord-q"><b>' + (isStaff() ? 'Знайти зразок або замовлення' : 'Дослідження за номером') + '</b></label><div class="row-inline"><input id="ord-q" placeholder="' + (isStaff() ? 'код з пакетика, напр. 12-7' : 'BM-2026-0001') + '" autocomplete="off" maxlength="40" enterkeyhint="search">' +
       '<button class="btn sm">Знайти</button></div></form>';
   }
   function bindOrderFind() {
     var f = qs('#ord-find'); if (!f) return;
     f.addEventListener('submit', function (e) { e.preventDefault(); var q = qs('#ord-q').value.trim(); if (!q) return;
-      BMApi.get('/orders/find?code=' + encodeURIComponent(q)).then(function (r) { location.hash = '#/order/' + r.id; }).catch(fail); });
+      BMApi.get('/orders/find?code=' + encodeURIComponent(q)).then(function (r) { location.hash = r.sample_id ? '#/sample/' + r.sample_id : '#/order/' + r.id; }).catch(fail); });
   }
   function orders() {
-    set('<h1>Замовлення висновку</h1>' + orderFind() + '<div id="ol"><p class="muted">Завантаження…</p></div>');
+    set('<h1>Замовлення</h1>' + (isStaff() ? '<div class="btns"><a class="btn primary" href="#/orders/new">+ Прийняти посилку</a><a class="btn" href="#/orders/archive">Архів виданих</a></div>' : '') +
+      orderFind() + '<div id="ol"><p class="muted">Завантаження…</p></div>');
     bindOrderFind();
     BMApi.get('/orders').then(function (d) {
       var mineW = d.items.filter(function (o) { return o.role === 'scientist'; }), rest = d.items.filter(function (o) { return o.role !== 'scientist'; });
@@ -3417,10 +3423,10 @@
         .catch(function (e) { btn.disabled = false; fail(e); });
     });
   }
-  var ORD_ACT = { ordered: 'Замовлено', visit_planned: 'Заплановано виїзд', visit_moved: 'Виїзд перенесено', folder: 'Папка з фото', received: 'Зразок отримано', unfit: 'Зразок непридатний', assigned: 'Призначено виконавця', submitted: 'Надіслано на підтвердження', returned: 'Повернуто на виправлення',
+  var ORD_ACT = { recode: 'Номер змінено', link: 'Посилання на результат', unlink: 'Посилання відкликано', ordered: 'Замовлено', visit_planned: 'Заплановано виїзд', visit_moved: 'Виїзд перенесено', folder: 'Папка з фото', received: 'Зразок отримано', unfit: 'Зразок непридатний', assigned: 'Призначено виконавця', submitted: 'Надіслано на підтвердження', returned: 'Повернуто на виправлення',
     approved: 'Підтверджено', issued: 'Видано клієнту', revised: 'Розпочато нову версію', cancelled: 'Скасовано' };
   function orderSteps(st, kind) {
-    var steps = ['Замовлено'].concat(kind === 'visit' ? ['Виїзд', 'Бджіл відібрано'] : kind === 'post' ? ['Посилку отримано'] : [], ['Дослідження', 'На підтвердженні', 'Підтверджено', 'Видано вам']);
+    var steps = ['Замовлено'].concat(kind === 'visit' ? ['Виїзд', 'Бджіл відібрано'] : kind === 'post' ? ['Посилку отримано'] : [], ['Дослідження', 'На підтвердженні', 'Підтверджено', S.me && isStaff() ? 'Видано' : 'Видано вам']);
     var pre = kind === 'visit' ? 2 : kind === 'post' ? 1 : 0;
     var cur = { ordered: 0, visit_planned: 1, unfit: pre, received: pre + 1, in_work: pre + 1, returned: pre + 1, review: pre + 2, approved: pre + 3, issued: pre + 4 }[st];
     if (cur == null) return '';
@@ -3451,8 +3457,49 @@
      Рамки крил (kind 'wing') не показуємо: крила підтверджує auto.js на сторінці фото крил. */
   var OBJ_WHY = { touching: 'кілька хоботків торкаються, довжину не міряно', cut: 'обрізаний краєм фото', bent: 'зігнутий, довжину не міряно',
     tip_hidden: 'кінчик закритий іншим хоботком', background: 'строкатий фон, довжину не міряно', range: 'довжина поза звичними межами, перевірте фото', unclear_end: 'не видно, де кінець ложечки чи основа підборіддя' };
-  var OBJ_ERR = { scale_size_mismatch: 'фото шкали й препарату різного розміру: знімайте при тому самому збільшенні й розмірі кадру', tick_required: 'вкажіть ціну поділки шкали',
-    no_ticks: 'на фото шкали не знайдено поділок', tilted: 'шкала на фото нахилена або неоднакова, сфотографуйте її рівно' };
+  var OBJ_ERR = { tick_required: 'Укажіть ціну однієї поділки шкали й натисніть «Застосувати»', no_ticks: 'На фото не знайдено поділок шкали. Позначте дві риски вручну',
+    no_scale: 'Шкалу не знайдено. Позначте дві риски вручну', mm_required: 'Укажіть ціну поділки в міліметрах' };
+  /* Ціна поділки окуляра (objects.js 0.5.0): залежить від збільшення, тож памʼятаємо її окремо для кожного «мікроскоп, збільшення». */
+  function tickMem() { try { return JSON.parse(localStorage.getItem('bm-ticks') || '{}') || {}; } catch (e) { return {}; } }
+  function tickScope() { try { return localStorage.getItem('bm-tick-scope') || ''; } catch (e) { return ''; } }
+  function tickFor() { var m = tickMem(), sc = tickScope(); return sc && m[sc] ? m[sc] : undefined; }
+  function objScaleHtml(o) {
+    var r = o.r, sc = r.scale, h = '';
+    if (r.fallback === 'whole') h += '<p class="small warn-t">На фото цілі хоботки, а не препарат нижньої губи. Показано довжину видимої частини, з нормами її не порівнюємо.</p>';
+    if (r.scaleWarning) h += '<p class="small warn-t">Окремий знімок шкали не підійшов (інший розмір кадру або не видно поділок), його не враховано. Масштаб шукали на цьому фото.</p>';
+    var ppm = sc && sc.pxPerMm ? (sc.manual ? sc.pxPerMm : sc.pxPerMm / (o.k || 1)) : o.scale ? o.scale.pxPerMm : r.ruler && r.ruler.pxPerMm ? r.ruler.pxPerMm / (o.k || 1) : 0;
+    if (sc && sc.needTick) {
+      h += '<div class="obj-sc"><p><b>Знайдено шкалу' + (sc.divisions ? ', поділок: ' + sc.divisions : '') + '.</b> Скільки міліметрів в одній поділці?</p>' +
+        '<div class="row-inline"><div class="field"><label for="osc-mm">Одна поділка, мм</label><input id="osc-mm" inputmode="decimal" placeholder="напр. 0,1" value="' + esc(sc.tickMm ? String(sc.tickMm).replace('.', ',') : '') + '"></div>' +
+        '<div class="field"><label for="osc-scope">Мікроскоп і збільшення</label><input id="osc-scope" placeholder="напр. МБС-10, 4×" maxlength="60" value="' + esc(tickScope()) + '"></div></div>' +
+        '<p class="small muted">Ціна поділки залежить від збільшення, її визначають один раз за обʼєкт-мікрометром. Сайт запамʼятає її лише для цього мікроскопа й збільшення.</p>' +
+        '<div class="btns"><button type="button" class="btn primary sm" data-osc="apply">Застосувати</button><button type="button" class="btn sm" data-osc="pts">Позначити дві риски вручну</button></div></div>';
+    } else if (!ppm) {
+      h += '<div class="obj-sc"><p><b>Шкалу на фото не знайдено.</b> Хоботки показано, але без масштабу довжини немає. Позначте дві риски на шкалі чи лінійці й укажіть відстань між ними.</p>' +
+        '<div class="btns"><button type="button" class="btn primary sm" data-osc="pts">Позначити дві риски</button></div></div>';
+    } else {
+      var kind = sc && sc.manual ? 'задано вручну' : sc && sc.kind === 'ruler' ? 'лінійка на фото, поділка 1 мм' : sc ? 'шкала на фото, поділка ' + fmt(sc.tickMm, 3) + ' мм' : o.scale ? 'окремий знімок шкали' : 'лінійка на фото';
+      h += '<p class="small">Масштаб: ' + kind + ', ' + fmt(ppm, 1) + ' пікселів на мм.' + (sc && sc.conf != null && sc.conf < 0.7 ? ' <span class="warn-t">Перевірте синю лінію шкали на фото.</span>' : '') +
+        ' <button type="button" class="btn sm" data-osc="pts">Виправити масштаб</button>' + (sc && sc.kind && sc.kind !== 'ruler' && !sc.manual ? ' <button type="button" class="btn sm" data-osc="tick">Інша ціна поділки</button>' : '') + '</p>';
+    }
+    return h;
+  }
+  function bindObjScale(host, o, redo) {
+    qsa('[data-osc]', host).forEach(function (b) { b.addEventListener('click', function () {
+      var a = b.getAttribute('data-osc');
+      if (a === 'pts') { objEditor(o, null, 'scale', redo); return; }
+      if (a === 'tick') { o.r.scale.needTick = true; redo(o); return; }
+      var v = parseFloat(String(qs('#osc-mm', host).value).replace(',', '.')), scope = qs('#osc-scope', host).value.trim();
+      if (!(v > 0 && v < 20)) { toast('Укажіть ціну однієї поділки в мм, наприклад 0,1.', true); return; }
+      needObjects().then(function (BO) {
+        var r2 = BO.setTick(o.r, v);
+        if (!r2 || r2.error) { toast((OBJ_ERR[r2 && r2.error] || 'Не вдалося застосувати ціну поділки') + '.', true); return; }
+        o.r = r2; objSync(o);
+        if (scope) try { var m = tickMem(); m[scope] = v; localStorage.setItem('bm-ticks', JSON.stringify(m)); localStorage.setItem('bm-tick-scope', scope); } catch (e) {}
+        redo(o);
+      }).catch(function (e) { toast(e.message, true); });
+    }); });
+  }
   function objLen(p) { var d = p.digits === 2 ? 2 : 1; return fmt(p.lengthMm, d) + ' мм</b> ± ' + fmt(Math.max(d === 2 ? 0.01 : 0.1, p.errMm), d) + ' мм'; }
   function imgData(file, maxSide) {   // ImageData фото; maxSide = 0 - без зменшення (препарат і шкала мають бути одного розміру)
     var url = URL.createObjectURL(file);
@@ -3642,7 +3689,7 @@
   }
   /* Окремий розділ «Хоботок» (1.25.0, пробна версія): фото препарату зі шкалою або огляд, одразу результат без дослідження.
      Той самий модуль objects.js, що й у вимірах дослідження: номери Х1, Х2…, рівень якості, експорт CSV. Фото не надсилається. */
-  var PB = { om: 'labium', tick: '0,1', scale: null, obj: null, file: '' };
+  var PB = { om: 'labium', scale: null, obj: null, file: '', last: null };
   function pbQual(p) {
     var hand = p.manual ? ' Точки виправлено вручну.' : '';
     if (p.status === 'range' && p.lengthMm != null) return { lv: 'quick', text: 'Довжина поза звичними межами, перевірте точки й масштаб.' + hand };
@@ -3651,60 +3698,56 @@
     var w = OBJ_WHY[p.status]; return { lv: 'none', text: w ? w.charAt(0).toUpperCase() + w.slice(1) + '.' : 'Довжину не виміряно.' };
   }
   function proboscisPage() {
+    var run = function () {
+      var f = PB.last; if (!f) return;
+      PB.obj = { busy: true }; draw();
+      var lab = PB.om === 'labium';
+      objectsDetect(f, lab ? { prep: 'labium', scaleFile: PB.scale, tickMm: tickFor() } : {})
+        .then(function (o) { if (!o.r.error) o.img = objectsPreview(o); PB.obj = o; }, function (e) { PB.obj = { error: e.message }; }).then(draw);
+    };
     var draw = function () {
-      var o = PB.obj, lab = PB.om === 'labium';
+      var o = PB.obj;
       var h = '<h1>Хоботок <span class="badge warn">пробна версія</span></h1>' +
-        '<div class="card meas"><div class="seg"><button type="button" data-pm="labium" class="' + (lab ? 'on' : '') + '">Препарат під мікроскопом</button><button type="button" data-pm="whole" class="' + (lab ? '' : 'on') + '">Цілий хоботок, огляд</button></div>' +
-        (lab ? '<details class="small" open><summary><b>Як підготувати й зняти</b></summary><ol>' +
-            '<li>Довжина хоботка: від верхівки основи підборіддя до кінця ложечки (методичні рекомендації 2009; наказ № 234/2015, п. 2.10).</li>' +
-            '<li>Відпрепаруйте нижню губу, розпряміть її на предметному склі, без бульбашок і перегинів.</li>' +
-            '<li>Сфотографуйте обʼєкт-мікрометр (шкалу), потім препарат при тому самому збільшенні й розмірі кадру, не змінюючи масштабування.</li>' +
-            '<li>Соті частки мм сайт показує лише тоді, коли похибка не більша за 0,05 мм; інакше десяті.</li></ol></details>' +
-            '<div class="row-inline"><div class="field"><label for="pb-tick">Ціна поділки шкали, мм</label><input id="pb-tick" inputmode="decimal" value="' + esc(PB.tick) + '"></div></div>' +
-            '<div class="btns"><label class="btn"><input type="file" id="pb-scale" accept="image/*" hidden>' + (PB.scale ? 'Шкала: ' + esc(PB.scale.name) : '1. Фото шкали') + '</label>' +
-            '<label class="btn primary"><input type="file" id="pb-file" accept="image/*" hidden>2. Фото препарату</label></div>'
-          : '<p class="small">Огляд: хоботки на світлому тлі, окремо один від одного, поруч лінійка з міліметровими рисками. Так видно лише видиму частину хоботка, тому значення <b>не для норм</b>: для висновку потрібен препарат під мікроскопом зі шкалою.</p>' +
-            '<div class="btns"><label class="btn primary"><input type="file" id="pb-file" accept="image/*" hidden>Вибрати фото</label></div>') +
+        '<div class="card meas"><p>Одне фото: хоботок і шкала поруч. Сайт сам знайде хоботки й масштаб.</p>' +
+        '<div class="btns"><label class="btn primary"><input type="file" id="pb-file" accept="image/*" hidden>' + (PB.last ? 'Інше фото' : 'Додати фото') + '</label></div>' +
+        '<details class="small"><summary><b>Як підготувати й зняти</b></summary><ol>' +
+          '<li>Довжина хоботка: від основи підборіддя до кінця ложечки (наказ № 234/2015, п. 2.10).</li>' +
+          '<li>Розпряміть препарат нижньої губи на склі, без бульбашок і перегинів.</li>' +
+          '<li>На фото мають бути і хоботок, і шкала: лінійка поруч, обʼєкт-мікрометр або шкала окуляра.</li></ol></details>' +
+        '<details class="small"><summary><b>Інші способи</b></summary><p>Якщо шкалу не видно на фото препарату, можна додати окремий знімок шкали при тому самому збільшенні й розмірі кадру.</p>' +
+          '<div class="btns"><label class="btn sm"><input type="file" id="pb-scale" accept="image/*" hidden>' + (PB.scale ? 'Шкала: ' + esc(PB.scale.name) : 'Окремий знімок шкали') + '</label>' +
+          (PB.scale ? '<button type="button" class="btn sm" id="pb-scale-x">Прибрати</button>' : '') + '</div></details>' +
         '<p class="small muted">Фото на сервер не надсилається, обробка йде на цьому пристрої, також без інтернету.</p></div>';
-      if (o && o.busy) h += '<div class="card"><p>Шукаю хоботки…</p></div>';
-      else if (o && o.error) h += '<div class="card"><p class="bad-t">Не вдалося обробити фото: ' + esc(o.error) + '</p></div>';
+      if (o && o.busy) h += '<div class="card"><p>Шукаю хоботки й шкалу…</p></div>';
+      else if (o && o.error) h += '<div class="card"><p class="bad-t">Не вдалося обробити фото: ' + esc(o.error) + '.</p><p class="small">Спробуйте інше фото: різке, з рівним світлом, хоботки окремо один від одного.</p></div>';
       else if (o && o.r && o.r.error) h += '<div class="card"><p class="bad-t">' + esc(OBJ_ERR[o.r.error] || o.r.error) + '.</p></div>';
       else if (o && o.r) {
-        var r = o.r, hs = r.scale && r.scale.manual, ppm = hs ? r.scale.pxPerMm : o.scale ? o.scale.pxPerMm : r.ruler ? r.ruler.pxPerMm / o.k : 0, cnt = { reliable: 0, quick: 0, none: 0 };
+        var cnt = { reliable: 0, quick: 0, none: 0 }, whole = PB.om !== 'labium' || o.r.fallback === 'whole';
         o.P.forEach(function (p) { cnt[pbQual(p).lv]++; });
-        h += '<div class="card"><h3>' + esc(PB.file) + '</h3><p><img class="meas-obj-img" src="' + o.img + '" alt="Знайдені хоботки з номерами"></p>' +
-          '<p class="small">' + (hs ? 'Масштаб задано вручну за лінійкою: ' + fmt(ppm, 1) + ' пікселів на мм.' : o.scale ? 'Масштаб за шкалою: ' + fmt(ppm, 1) + ' пікселів на мм.' : r.ruler ? 'Масштаб за лінійкою: ' + fmt(ppm, 1) + ' пікселів фото на мм.' : '<b>Шкали чи лінійки не знайдено</b>, тому довжину в міліметрах не рахуємо.') +
-            ' <button type="button" class="btn sm" id="pb-scale-ed">' + (hs || ppm ? 'Виправити масштаб' : 'Задати масштаб за лінійкою') + '</button></p>' +
+        h += '<div class="card" id="pb-res"><h3>' + esc(PB.file) + '</h3><p><img class="meas-obj-img" src="' + o.img + '" alt="Знайдені хоботки з номерами"></p>' + objScaleHtml(o) +
+          (o.r.fallback === 'whole' ? '' : '<p class="small">На фото ' + (whole ? 'цілі хоботки.' : 'препарат нижньої губи.') + (PB.om !== 'labium' ? ' <button type="button" class="linkbtn" id="pb-kind">Це препарат</button>' : ' <button type="button" class="linkbtn" id="pb-kind">Це цілі хоботки</button>') + '</p>') +
           (o.P.length ? '<p class="small">' + ['reliable', 'quick', 'none'].map(function (k) { return qBadge({ lv: k }) + ' ' + cnt[k]; }).join(' &nbsp; ') + '</p>' +
             '<div class="tbl-wrap"><table class="tbl"><tr><th>№</th><th>Довжина</th><th>Якість</th><th>Чому</th><th></th></tr>' + o.P.map(function (p, i) { var q = pbQual(p);
               return '<tr><td><b class="obj-lb">' + esc(p.label) + '</b></td><td>' + (p.lengthMm != null && (p.status === 'ok' || p.status === 'range') ? '<b>' + objLen(p) : '–') + (p.manual ? '<br><span class="badge">вручну</span>' : '') + '</td><td>' + qBadge(q) + '</td><td class="small">' + esc(q.text) + '</td>' +
                 '<td><button type="button" class="btn sm" data-pe="' + i + '">✎ Точки</button></td></tr>'; }).join('') + '</table></div>' +
-            '<div class="btns"><button type="button" class="btn sm" id="pb-add">+ Додати хоботок, якого не знайдено</button></div>' +
-            '<p class="small muted">Номери: рядами згори вниз, у ряду зліва направо; на тому самому фото номери ті самі за кожного аналізу. У висновок про расу йдуть лише «Надійно» виміряні хоботки, коли їх внесено в дослідження (Замовлення → дослідження → Хоботок).</p>' +
-            '<div class="btns"><button class="btn sm" id="pb-csv">Вивантажити CSV</button></div>'
-            : '<p class="small">Хоботків на фото не знайдено. Потрібне кольорове фото, хоботки окремо один від одного.</p>') + '</div>';
+            '<div class="btns"><button type="button" class="btn sm" id="pb-add">+ Додати хоботок, якого не знайдено</button><button class="btn sm" id="pb-csv">Вивантажити CSV</button></div>' +
+            '<p class="small muted">Номери: рядами згори вниз, у ряду зліва направо. У висновок про расу йдуть лише «Надійно» виміряні хоботки препарату.</p>'
+            : '<p class="small">Хоботків на фото не знайдено. Спробуйте кольорове фото, хоботки окремо один від одного, або додайте хоботок вручну.</p><div class="btns"><button type="button" class="btn sm" id="pb-add">+ Позначити хоботок вручну</button></div>') + '</div>';
       }
       set(h);
-      qsa('[data-pm]').forEach(function (b) { b.addEventListener('click', function () { PB.om = b.getAttribute('data-pm'); PB.obj = null; draw(); }); });
-      var t = qs('#pb-tick'); if (t) t.addEventListener('change', function () { PB.tick = t.value.trim(); });
-      var sc = qs('#pb-scale'); if (sc) sc.addEventListener('change', function () { if (this.files && this.files[0]) { PB.scale = this.files[0]; if (t) PB.tick = t.value.trim(); draw(); } });
-      var fi = qs('#pb-file'); if (fi) fi.addEventListener('change', function () {
-        var f = this.files && this.files[0]; this.value = ''; if (!f) return;
-        var lab = PB.om === 'labium', tick = parseFloat(String(PB.tick || '0,1').replace(',', '.'));
-        if (lab && !PB.scale && !window.confirm('Фото шкали не вибрано. Шукати масштаб за лінійкою на фото препарату?')) return;
-        PB.file = f.name; PB.obj = { busy: true }; draw();
-        objectsDetect(f, lab ? { prep: 'labium', scaleFile: PB.scale, tickMm: PB.scale ? tick : 1 } : {})
-          .then(function (o) { if (!o.r.error) o.img = objectsPreview(o); PB.obj = o; }, function (e) { PB.obj = { error: e.message }; }).then(draw);
-      });
       var redo = function (o) { o.img = objectsPreview(o); draw(); };
+      var fi = qs('#pb-file'); if (fi) fi.addEventListener('change', function () { var f = this.files && this.files[0]; this.value = ''; if (!f) return; PB.file = f.name; PB.last = f; PB.om = 'labium'; run(); });
+      var sc = qs('#pb-scale'); if (sc) sc.addEventListener('change', function () { if (this.files && this.files[0]) { PB.scale = this.files[0]; if (PB.last) run(); else draw(); } });
+      var sx = qs('#pb-scale-x'); if (sx) sx.addEventListener('click', function () { PB.scale = null; if (PB.last) run(); else draw(); });
+      var kd = qs('#pb-kind'); if (kd) kd.addEventListener('click', function () { PB.om = PB.om === 'labium' ? 'whole' : 'labium'; run(); });
+      if (PB.obj && PB.obj.r && !PB.obj.r.error) bindObjScale(qs('#pb-res'), PB.obj, redo);
       qsa('[data-pe]').forEach(function (b) { b.addEventListener('click', function () { objEditor(PB.obj, PB.obj.P[+b.getAttribute('data-pe')], 'pts', redo); }); });
       var pa = qs('#pb-add'); if (pa) pa.addEventListener('click', function () { objEditor(PB.obj, null, 'pts', redo); });
-      var pse = qs('#pb-scale-ed'); if (pse) pse.addEventListener('click', function () { objEditor(PB.obj, null, 'scale', redo); });
       var cs = qs('#pb-csv'); if (cs) cs.addEventListener('click', function () {
         var q = function (v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; }, o = PB.obj;
         var pt = function (a) { return a ? a.map(function (z) { return Math.round(z[0] / o.k) + ' ' + Math.round(z[1] / o.k); }).join('; ') : ''; };
         var rows = [['файл', 'номер', 'режим', 'довжина_мм', 'похибка_мм', 'знаків', 'якість', 'quality', 'чому', 'точки_вручну', 'автоматично_мм', 'точки_пікс', 'масштаб_вручну', 'cx_пікс', 'cy_пікс', 'версія_модуля'].map(q).join(',')].concat(o.P.map(function (p) { var qq = pbQual(p);
-          return [PB.file, p.label, PB.om === 'labium' ? 'препарат' : 'огляд', p.status === 'ok' || p.status === 'range' ? p.lengthMm : '', p.errMm, p.digits, QLV[qq.lv][0], qq.lv, qq.text, p.manual ? 'так' : 'ні', p.auto ? p.auto.lengthMm : '', pt(p.points),
+          return [PB.file, p.label, PB.om === 'labium' && o.r.fallback !== 'whole' ? 'препарат' : 'огляд', p.status === 'ok' || p.status === 'range' ? p.lengthMm : '', p.errMm, p.digits, QLV[qq.lv][0], qq.lv, qq.text, p.manual ? 'так' : 'ні', p.auto ? p.auto.lengthMm : '', pt(p.points),
             o.r.scale && o.r.scale.manual ? 'так' : 'ні', Math.round(p.cx / o.k), Math.round(p.cy / o.k), o.r.version || ''].map(q).join(','); }));
         download(PB.file.replace(/\.\w+$/, '') + '-khobotky.csv', 'text/csv', '\ufeff' + rows.join('\n') + '\n');
       });
@@ -3789,22 +3832,18 @@
       qsa('[data-mv]', host).forEach(function (b) { b.addEventListener('click', function () { st.view = b.getAttribute('data-mv'); draw(); }); });
       qsa('[data-mstep]', host).forEach(function (b) { b.addEventListener('click', function () { st.bee = Math.max(1, st.bee + +b.getAttribute('data-mstep')); if (st.bee > st.n) st.n = st.bee; draw(); var f = qs('[data-mb]', host); if (f && window.innerWidth >= 700) f.focus(); }); });
       var mm = qs('#m-more', host); if (mm) mm.addEventListener('click', function () { st.n++; st.bee = st.n; draw(); });
-      qsa('[data-om]', host).forEach(function (b) { b.addEventListener('click', function () { st.om = b.getAttribute('data-om'); st.obj = null; draw(); }); });
-      var ot = qs('#m-objtick', host); if (ot) ot.addEventListener('change', function () { st.otick = ot.value.trim(); });
-      var os = qs('#m-objs', host); if (os) os.addEventListener('change', function () { if (this.files && this.files[0]) { st.oscale = this.files[0]; if (ot) st.otick = ot.value.trim(); draw(); } });
+      var os = qs('#m-objs', host); if (os) os.addEventListener('change', function () { if (this.files && this.files[0]) { st.oscale = this.files[0]; draw(); } });
       var of = qs('#m-objf', host); if (of) of.addEventListener('change', function () {
         var f = this.files && this.files[0]; this.value = ''; if (!f) return;
-        var lab = st.om === 'labium', tick = parseFloat(String(st.otick || (ot && ot.value) || '0,1').replace(',', '.'));
-        if (lab && !st.oscale && !window.confirm('Фото шкали не вибрано. Шукати масштаб за лінійкою на фото препарату?')) return;
         st.obj = { busy: true }; draw();
-        objectsDetect(f, lab ? { prep: 'labium', scaleFile: st.oscale, tickMm: st.oscale ? tick : 1 } : {})
+        objectsDetect(f, { prep: 'labium', scaleFile: st.oscale, tickMm: tickFor() })
           .then(function (o) { if (!o.r.error) { objRelabel(o); o.img = objectsPreview(o); } st.obj = o; }, function (e) { st.obj = { error: e.message }; }).then(draw);
       });
       var oi = qs('#m-objin', host); if (oi) oi.addEventListener('click', objInsert);
       var mredo = function (o) { o.img = objectsPreview(o); draw(); };
       qsa('[data-me]', host).forEach(function (b) { b.addEventListener('click', function () { objEditor(st.obj, st.obj.P[+b.getAttribute('data-me')], 'pts', mredo); }); });
       var ma = qs('#m-objadd', host); if (ma) ma.addEventListener('click', function () { objEditor(st.obj, null, 'pts', mredo); });
-      var ms = qs('#m-objsc', host); if (ms) ms.addEventListener('click', function () { objEditor(st.obj, null, 'scale', mredo); });
+      var mres = qs('#m-objres', host); if (mres && st.obj && st.obj.r) bindObjScale(mres, st.obj, mredo);
       qsa('[data-mb]', host).forEach(function (el) { el.addEventListener('change', function () { save(el); }); });
     };
     // У ознаку «довжина хоботка» (з неї рахується висновок) вносимо лише виміри, які можна порівнювати з нормами (comparable).
@@ -3813,29 +3852,23 @@
     var objBox = function () {
       var o = st.obj, lab = st.om === 'labium';
       var h = '<div class="meas-obj"><h4>Хоботки з фото <span class="badge warn">пробна версія</span></h4>' +
-        '<div class="seg"><button type="button" data-om="labium" class="' + (lab ? 'on' : '') + '">Препарат під мікроскопом</button><button type="button" data-om="whole" class="' + (lab ? '' : 'on') + '">Цілий хоботок, огляд</button></div>' +
-        (lab ? '<p class="small">Довжина хоботка: від верхівки основи підборіддя до кінця ложечки (методичні рекомендації 2009; наказ 234/2015, п. 2.10). Нижню губу відпрепаруйте й розправте. ' +
-            'Сфотографуйте шкалу (обʼєкт-мікрометр) і препарат при тому самому збільшенні й розмірі кадру. Соті мм сайт показує, лише коли похибка не більша за 0,05 мм.</p>' +
-            '<div class="row-inline"><div class="field"><label for="m-objtick">Ціна поділки шкали, мм</label><input id="m-objtick" inputmode="decimal" value="' + esc(String(st.otick || '0,1')) + '"></div></div>' +
-            '<div class="btns"><label class="btn sm"><input type="file" id="m-objs" accept="image/*" hidden>' + (st.oscale ? 'Шкала: ' + esc(st.oscale.name) : '1. Фото шкали') + '</label>' +
-            '<label class="btn sm"><input type="file" id="m-objf" accept="image/*" hidden>2. Фото препарату</label></div>'
-          : '<p class="small">Огляд: хоботки на світлому фоні, поруч лінійка з міліметровими рисками. Так видно лише видиму частину хоботка, тому значення <b>не для норм</b> і в бджіл не вносяться.</p>' +
-            '<label class="btn sm"><input type="file" id="m-objf" accept="image/*" hidden>Вибрати фото</label>') +
+        '<p class="small">Одне фото: хоботок і шкала поруч (лінійка, обʼєкт-мікрометр або шкала окуляра). Довжина: від основи підборіддя до кінця ложечки (наказ № 234/2015, п. 2.10).</p>' +
+        '<label class="btn sm primary"><input type="file" id="m-objf" accept="image/*" hidden>Додати фото</label>' +
+        '<details class="small"><summary>Інші способи</summary><p>Окремий знімок шкали при тому самому збільшенні й розмірі кадру, якщо на фото препарату її не видно.</p>' +
+          '<label class="btn sm"><input type="file" id="m-objs" accept="image/*" hidden>' + (st.oscale ? 'Шкала: ' + esc(st.oscale.name) : 'Окремий знімок шкали') + '</label></details>' +
         '<p class="small muted">Фото на сервер не надсилаються, обробка йде на цьому пристрої.</p>';
       if (o && o.busy) h += '<p class="small">Шукаю хоботки…</p>';
-      else if (o && o.error) h += '<p class="small bad-t">Не вдалося обробити фото: ' + esc(o.error) + '</p>';
+      else if (o && o.error) h += '<p class="small bad-t">Не вдалося обробити фото: ' + esc(o.error) + '. Спробуйте інше фото: різке, з рівним світлом.</p>';
       else if (o && o.r && o.r.error) h += '<p class="small bad-t">' + esc(OBJ_ERR[o.r.error] || o.r.error) + '.</p>';
       else if (o && o.r) {
-        var r = o.r, ok = objOk(), ppm = o.scale ? o.scale.pxPerMm : r.ruler ? r.ruler.pxPerMm / o.k : 0;
-        h += '<p><img class="meas-obj-img" src="' + o.img + '" alt="Знайдені хоботки з номерами"></p>' +
-          '<p class="small">' + (o.scale ? 'Масштаб за шкалою: ' + fmt(ppm, 1) + ' пікселів на мм.' : r.ruler ? 'Масштаб за лінійкою: ' + fmt(ppm, 1) + ' пікселів фото на мм.'
-            : '<b>Шкали чи лінійки не знайдено</b>, тому довжину в міліметрах не рахуємо.') + '</p>';
+        var ok = objOk();
+        h += '<div id="m-objres"><p><img class="meas-obj-img" src="' + o.img + '" alt="Знайдені хоботки з номерами"></p>' + objScaleHtml(o) + '</div>';
         if (!o.P.length) h += '<p class="small">Хоботків на фото не знайдено. Потрібне кольорове фото, хоботки окремо один від одного.</p>';
         else h += '<ul class="small meas-obj-l">' + o.P.map(function (p) {
           return '<li><b class="obj-lb">' + esc(p.label) + '</b> ' + (p.bee ? '<span class="muted">(було внесено в бджолу ' + p.bee + ')</span> ' : '') + (p.status === 'ok' && p.lengthMm != null ? '<b>' + objLen(p) + (p.comparable ? '' : ' <span class="muted">(видима частина, не для норм)</span>')
             : p.status === 'ok' ? 'знайдено, але без шкали довжину не виміряно' : esc(OBJ_WHY[p.status] || 'довжину не міряно')) + (p.count > 1 ? ' (щонайменше ' + p.count + ')' : '') +
             (p.manual ? ' <span class="badge">вручну</span>' : '') + ' <button type="button" class="btn sm" data-me="' + o.P.indexOf(p) + '">✎ Точки</button></li>'; }).join('') + '</ul>' +
-          '<div class="btns"><button type="button" class="btn sm" id="m-objadd">+ Хоботок, якого не знайдено</button><button type="button" class="btn sm" id="m-objsc">Масштаб за лінійкою</button></div>';
+          '<div class="btns"><button type="button" class="btn sm" id="m-objadd">+ Хоботок, якого не знайдено</button></div>';
         h += '<p class="small muted">Пробна версія: справжніх знімків під мікроскопом ще не перевіряли. Звірте значення, перш ніж вносити.</p>';
         if (ok.length) h += '<button type="button" class="btn sm primary" id="m-objin">Внести ' + ok.length + ' ' + plural(ok.length, 'значення', 'значення', 'значень') + (ok.some(function (p) { return p.bee; }) ? ' (повторні - у ті самі бджоли)' : ok.length === 1 ? ' в бджолу ' + st.bee : ' в бджіл, починаючи з ' + st.bee) + '</button>';
         else if (o.P.some(function (p) { return p.status === 'ok' && p.lengthMm != null; })) h += '<p class="small">У бджіл ці значення не вносяться: їх не можна порівнювати з нормами рас.</p>';
@@ -3914,6 +3947,8 @@
     return '<div class="ord-table">' +
       (editRace ? '<div class="field"><label for="ord-race">Порівняти з расою</label><select id="ord-race">' + t.races.map(function (r) { return '<option value="' + esc(r.id) + '"' + (r.id === t.race ? ' selected' : '') + '>' + esc(r.name) + '</option>'; }).join('') + '</select></div>'
         : '<p class="small">Порівняння з нормами раси <b>' + esc(t.race_name || '') + '</b>.</p>') +
+      (t.best ? '<p class="warn-t small" role="alert">Виміри краще відповідають расі <b>' + esc(t.best.name) + '</b> (у нормі ' + t.best.k + ' з ' + t.best.n + ' ознак), ніж обраній <b>' + esc(t.race_name || '') + '</b>' +
+        (t.race_fit ? ' (' + t.race_fit.k + ' з ' + t.race_fit.n + ')' : '') + '. Змініть расу порівняння або обґрунтуйте вибір під час підтвердження.</p>' : '') +
       '<p class="small muted">Джерело норм: ' + esc(t.source || '') + '. Бджіл у дослідженні: ' + t.n_bees + ' (потрібно щонайменше ' + t.min_bees + ').</p>' +
       '<div class="tbl-wrap"><table class="tbl ord-tbl ord-res"><thead><tr><th>Ознака</th><th>Значення</th><th>n</th><th>Норма</th><th>Відповідає</th>' + (prev ? '<th>Було (' + esc(prevCode || '') + ')</th>' : '') + '</tr></thead><tbody>' +
       t.rows.map(function (r) { return '<tr><td class="t-l">' + (r.must ? '• ' : '') + esc(r.label) + '</td><td data-l="Значення">' + esc(r.value || '—') + '</td><td class="num" data-l="n">' + (r.n || '—') + '</td><td data-l="Норма">' + esc(r.norm || '—') + '</td><td data-l="Відповідає">' + mark(r) + '</td>' + pv(r) + '</tr>'; }).join('') +
@@ -4027,15 +4062,17 @@
       var list = D.forms.filter(function (f) { return (!f.kinds || f.kinds.indexOf(o.kind) >= 0) && (f.who !== 'team' || staff); });
       var items = [];
       list.forEach(function (f) {
-        if (f.per === 'family') fams.forEach(function (fm, i) { items.push({ f: f, i: i, sub: fams.length > 1 ? 'сімʼя № ' + (fm.colony || '') : '' }); });
+        if (f.per === 'family') fams.forEach(function (fm, i) { items.push({ f: f, i: i, sub: fams.length > 1 ? (/^\d/.test(fm.colony || '') ? 'сімʼя № ' : '') + (fm.colony || fm.code || '') : '' }); });
         else items.push({ f: f, i: null, sub: '' });
       });
-      host.innerHTML = '<div class="card"><h3>Документи дослідження</h3><p class="small muted">Форми за методичними рекомендаціями 09 і наказом № 234/2015; ті, яких там немає, позначено як нашу пропозицію. Шаблони ' + esc(D.version) + '.</p>' +
+      // Багато зразків - довгий перелік: згортаємо, щоб не займав пів сторінки.
+      var many = items.length > 8;
+      host.innerHTML = (many ? '<details class="card"><summary><b>Документи дослідження</b> <span class="small muted">' + items.length + '</span></summary>' : '<div class="card"><h3>Документи дослідження</h3>') + '<p class="small muted">Форми за методичними рекомендаціями 09 і наказом № 234/2015; ті, яких там немає, позначено як нашу пропозицію. Шаблони ' + esc(D.version) + '.</p>' +
         '<ul class="doc-list">' + items.map(function (it, k) {
           var canFill = it.f.who !== 'issued' || issued;
           return '<li><span>' + esc(it.f.title) + (it.sub ? ' <span class="small muted">' + esc(it.sub) + '</span>' : '') + (it.f.proposal ? ' <span class="badge">пропозиція</span>' : '') + '</span>' +
             '<span class="doc-acts">' + (canFill ? '<button type="button" class="btn sm" data-doc="' + k + '">Заповнений</button>' : '<span class="small muted">після видачі</span>') +
-            '<button type="button" class="btn sm" data-doc="' + k + '" data-blank="1">Бланк</button></span></li>'; }).join('') + '</ul></div><div id="doc-view"></div>';
+            '<button type="button" class="btn sm" data-doc="' + k + '" data-blank="1">Бланк</button></span></li>'; }).join('') + '</ul>' + (many ? '</details>' : '</div>') + '<div id="doc-view"></div>';
       qsa('[data-doc]', host).forEach(function (b) { b.addEventListener('click', function () {
         var it = items[+b.getAttribute('data-doc')], blank = !!b.getAttribute('data-blank');
         var useSn = issued && (it.f.who === 'issued' || !staff) ? issued.snapshot : null;
@@ -4062,13 +4099,28 @@
   function ordGaps(fams) {
     var out = [], many = fams.length > 1;
     fams.forEach(function (f) { var t = f.table; if (!t) return;
-      var pre = many ? 'сімʼя № ' + (f.colony || '') + ': ' : '';
+      var pre = many ? (/^\d/.test(f.colony || '') ? 'сімʼя № ' : '') + (f.colony || f.code || '') + ': ' : '';
       if (t.n_bees < t.min_bees) out.push(pre + 'бджіл ' + t.n_bees + ' з ' + t.min_bees);
       if ((t.must_missing || []).length) out.push(pre + 'не виміряно ' + t.must_missing.map(lcFirst).join(', ')); });
     return out;
   }
   function ordFamilies(d) {
     var fams = d.families || [], c = d.can;
+    if (d.order.source === 'lab') {
+      // Зразки лабораторії групуємо за пасікою (місцем відбору), номер матки видно поруч.
+      var g = {}, keys = [];
+      fams.forEach(function (f) { var k = f.apiary || ''; if (!g[k]) { g[k] = []; keys.push(k); } g[k].push(f); });
+      return '<div class="card lab-card"><h3>' + (fams.length === 1 ? 'Зразок' : 'Зразки: ' + fams.length) + '</h3>' +
+        '<p class="small">Напишіть великий код маркером на пакетику або скельці (перманентним, щоб не змився спиртом). Потім введіть його в пошук на сторінці «Замовлення», і відкриється цей зразок.</p>' +
+        '<p class="small"><a href="#/labels/' + d.order.id + '">Або надрукуйте етикетки з тим самим кодом</a></p>' + keys.map(function (k) {
+        return (k ? '<p class="lab-gh"><b>' + esc(k) + '</b>' + (g[k][0].site_address ? ' <span class="small muted">' + esc(g[k][0].site_address) + '</span>' : '') + '</p>' : '') +
+          '<ul class="ord-fams">' + g[k].map(function (f) { var r = f.received || {};
+            return '<li><a class="mk-code" href="#/sample/' + f.sample_id + '" title="Код для маркера">' + d.order.id + '-' + f.sort + '</a> ' + esc(f.mark || '') +
+              (f.queen_ref ? ' <span class="small">· матка ' + esc(f.queen_ref) + '</span>' : '') +
+              (f.queen_seen && Object.keys(f.queen_seen).length ? ' <span class="small warn-t">· ця матка вже була в ' + Object.keys(f.queen_seen).map(function (oid) { return '<a href="#/order/' + oid + '">' + esc(f.queen_seen[oid]) + '</a>'; }).join(', ') + '</span>' : '') +
+              '<br><span class="small muted">' + esc(f.code) + '</span><span class="small muted"> · ' + (r.fit === 'no' ? '<span class="bad-t">непридатний' + (r.reason ? ': ' + esc(r.reason) : '') + '</span>' : 'бджіл ' + (r.n_bees || 0)) + '</span></li>'; }).join('') + '</ul>';
+      }).join('') + '</div>';
+    }
     if (fams.length < 2 && !c.families) return '';
     var used = fams.map(function (f) { return f.colony_id; });
     var free = (d.colonies || []).filter(function (x) { return used.indexOf(+x.id) < 0; });
@@ -4081,19 +4133,397 @@
           return '<option value="' + x.id + '">№ ' + esc(x.code) + ' · ' + esc(x.apiary) + '</option>'; }).join('') + '</select><button type="button" class="btn sm" id="fam-add">Додати</button></div>'
         : '<p class="small muted">Інших сімей у кабінеті клієнта немає. Якщо на пасіці дослідили ще сімʼю, клієнт додає її в Кабінеті, тоді вона зʼявиться тут.</p>') : '') + '</div>';
   }
+  /* ───────────── Лабораторія (1.27.0): посилка від клієнта без облікового запису ─────────────
+     Клієнт лише текстом, зразки без пасіки й сімʼї: напис з пакета, бджіл, придатний; матка й причина за «⋯».
+     Кілька пасік з різними адресами - групами в межах одного замовлення. Один зразок - звичайний випадок. */
+  var LAB = null;
+  function labBlankRow() { return { mark: '', n_bees: '', fit: 'yes', reason: '', queen_ref: '', queen_year: '', open: false }; }
+  function labNew() {
+    if (!isStaff()) { set('<div class="empty">Посилки приймають працівники кафедри.</div>'); return; }
+    if (!LAB) LAB = { key: BMApi.newKey(), client_name: '', client_contact: '', date: localDay(), purpose: 'O', by: S.me.name || '', parcel: '', code: '', ownCode: false,
+                      sites: [{ name: '', address: '', rows: [labBlankRow()] }] };
+    var L = LAB, multi = L.sites.length > 1, total = 0, fit = 0, bees = 0;
+    L.sites.forEach(function (st) { st.rows.forEach(function (r) { total++; if (r.fit === 'yes') fit++; bees += +r.n_bees || 0; }); });
+    // Той самий номер матки двічі в посилці - попередження (не заборона: буває повторний відбір).
+    var norm = function (q) { return String(q || '').toUpperCase().replace(/[^0-9A-ZА-ЯІЇЄҐ]/g, ''); }, dupQ = {};
+    L.sites.forEach(function (s) { s.rows.forEach(function (r) { var k = norm(r.queen_ref); if (k) dupQ[k] = (dupQ[k] || 0) + 1; }); });
+    var dupN = Object.keys(dupQ).filter(function (k) { return dupQ[k] > 1; }).length;
+    var n = 0;
+    var row = function (r, si, ri) { n++; var nn = String(n).padStart(total > 99 ? 3 : 2, '0');
+      return '<tr' + (r.open ? ' class="x"' : '') + '><td class="n">' + nn + '</td>' +
+        '<td><input data-lf="mark" data-s="' + si + '" data-r="' + ri + '" value="' + esc(r.mark) + '" maxlength="120" placeholder="наприклад, вулик 15" aria-label="Напис з пакета, зразок ' + nn + '"></td>' +
+        '<td class="q"><input data-lf="queen_ref" data-s="' + si + '" data-r="' + ri + '" value="' + esc(r.queen_ref) + '" maxlength="60" placeholder="матка, як у документі" aria-label="Номер матки, зразок ' + nn + '"' + (dupQ[norm(r.queen_ref)] > 1 ? ' class="warn-in"' : '') + '></td>' +
+        '<td class="b"><input data-lf="n_bees" data-s="' + si + '" data-r="' + ri + '" value="' + esc(r.n_bees) + '" type="number" min="0" max="5000" inputmode="numeric" placeholder="бджіл" aria-label="Бджіл, зразок ' + nn + '"></td>' +
+        '<td class="f"><label class="fit"><input type="checkbox" data-lf="fit" data-s="' + si + '" data-r="' + ri + '"' + (r.fit === 'yes' ? ' checked' : '') + '> ' + (r.fit === 'yes' ? 'так' : '<span class="bad-t">ні</span>') + '</label></td>' +
+        '<td class="more"><button type="button" data-lmore="' + si + ',' + ri + '" aria-expanded="' + r.open + '" aria-label="' + (r.open ? 'Сховати' : 'Примітка або причина') + '">' + (r.open ? '⌃' : '⋯') + '</button></td></tr>' +
+        (r.open ? '<tr class="sub x"><td></td><td colspan="5"><div class="sub-in one">' +
+          '<input data-lf="reason" data-s="' + si + '" data-r="' + ri + '" value="' + esc(r.reason) + '" maxlength="300" placeholder="' + (r.fit === 'yes' ? 'Примітка' : 'Чому непридатний (обовʼязково)') + '" aria-label="Причина"></div></td></tr>' : ''); };
+    var site = function (st, si) {
+      return (multi ? '<div class="lab-site"><div class="lab-site-h"><b>Пасіка ' + (si + 1) + '</b>' +
+          '<button type="button" class="btn sm" data-ldel="' + si + '">Прибрати</button></div>' +
+          '<div class="g2s"><input data-ls="name" data-s="' + si + '" value="' + esc(st.name) + '" maxlength="120" placeholder="Коротка назва, для етикетки" aria-label="Назва пасіки ' + (si + 1) + '">' +
+          '<input data-ls="address" data-s="' + si + '" value="' + esc(st.address) + '" maxlength="255" placeholder="Адреса: село, громада, область" aria-label="Адреса пасіки ' + (si + 1) + '"></div>' : '') +
+        '<table class="st"><thead><tr><th>№</th><th>Напис з пакета</th><th>Матка</th><th>Бджіл</th><th>Придатний</th><th></th></tr></thead><tbody>' + st.rows.map(function (r, ri) { return row(r, si, ri); }).join('') + '</tbody></table>' +
+        '<div class="tools"><button type="button" class="lnk" data-ladd="' + si + '">+ Зразок</button></div>' + (multi ? '</div>' : '');
+    };
+    set('<p class="small"><a href="#/orders">← Замовлення</a></p>' +
+      '<div class="lab-head"><h1>Нова посилка</h1><span class="small muted">' + (L.ownCode ? '' : 'номер дасться сам · <button type="button" class="lnk" id="lab-own">свій номер</button>') + '</span></div>' +
+      '<div class="card lab-card"><h3>Клієнт</h3>' +
+      '<div class="g3"><div class="field"><label for="lab-cn">Імʼя або організація</label><input id="lab-cn" data-lt="client_name" value="' + esc(L.client_name) + '" maxlength="190" autocomplete="off"></div>' +
+      '<div class="field"><label for="lab-cc">Телефон або пошта</label><input id="lab-cc" data-lt="client_contact" value="' + esc(L.client_contact) + '" maxlength="190" autocomplete="off"></div>' +
+      '<div class="field"><label for="lab-d">Отримано</label><input id="lab-d" type="date" data-lt="date" value="' + esc(L.date) + '"></div></div>' +
+      '<div class="g3">' + (multi ? '' : '<div class="field"><label for="lab-ad">Звідки бджоли</label><input id="lab-ad" data-ls="address" data-s="0" value="' + esc(L.sites[0].address) + '" maxlength="255" placeholder="село, громада, область"></div>') +
+      '<div class="field"><label for="lab-p">Мета</label><select id="lab-p" data-lt="purpose"><option value="O"' + (L.purpose === 'O' ? ' selected' : '') + '>Ознайомче, від 30 бджіл</option><option value="P"' + (L.purpose === 'P' ? ' selected' : '') + '>Племінне, 50 бджіл</option></select></div>' +
+      '<div class="field"><label for="lab-sd">Дата відбору <span class="muted">(якщо відома)</span></label><input id="lab-sd" type="date" data-lt="sampled" value="' + esc(L.sampled || '') + '"></div>' +
+      (L.ownCode ? '<div class="field"><label for="lab-code">Свій номер</label><input id="lab-code" data-lt="code" value="' + esc(L.code) + '" maxlength="40" placeholder="BM-2026-0001" autocomplete="off"></div>' : '') + '</div></div>' +
+      '<div class="card lab-card"><h3>Зразки</h3>' +
+      '<div class="tools"><button type="button" class="lnk" id="lab-paste">Вставити з Excel</button>' + (total > 1 ? '<button type="button" class="lnk" id="lab-all50">Усім по ' + (L.purpose === 'P' ? 50 : 30) + ' бджіл</button>' : '') + '</div>' +
+      '<div id="lab-pastebox"></div>' +
+      (dupN ? '<p class="small warn-t">Той самий номер матки вписано кілька разів (' + dupN + '). Перевірте, чи це не помилка.</p>' : '') +
+      L.sites.map(site).join('') +
+      '<div class="tools"><button type="button" class="lnk" id="lab-site">+ Ще одна пасіка</button></div></div>' +
+      '<div class="lab-foot"><button class="btn primary" id="lab-save">Прийняти ' + (total === 1 ? 'зразок' : total + ' ' + plural(total, 'зразок', 'зразки', 'зразків')) + '</button>' +
+      '<span class="small muted">' + (total > 1 ? 'придатних ' + fit + ' · ' : '') + 'бджіл ' + bees + '</span></div>' +
+      '<p class="small muted">Пасік і сімей кафедра не заводить, клієнтові реєструватися не треба. Повторне натискання дубля не створить.</p>');
+    var keep = function () { qsa('[data-lt]').forEach(function (e) { L[e.getAttribute('data-lt')] = e.value; }); };
+    qsa('[data-lt]').forEach(function (e) { e.addEventListener('input', keep); e.addEventListener('change', keep); });
+    qsa('[data-ls]').forEach(function (e) { e.addEventListener('input', function () { L.sites[+e.getAttribute('data-s')][e.getAttribute('data-ls')] = e.value; }); });
+    qsa('[data-lf]').forEach(function (e) {
+      var r = L.sites[+e.getAttribute('data-s')].rows[+e.getAttribute('data-r')], f = e.getAttribute('data-lf');
+      if (f === 'fit') e.addEventListener('change', function () { keep(); r.fit = e.checked ? 'yes' : 'no'; if (r.fit === 'no') r.open = true; labNew(); });
+      else e.addEventListener('input', function () { r[f] = e.value; if (f === 'n_bees') { var b = 0; L.sites.forEach(function (s) { s.rows.forEach(function (x) { b += +x.n_bees || 0; }); }); var sp = qs('.lab-foot .small'); if (sp) sp.textContent = sp.textContent.replace(/бджіл \d+/, 'бджіл ' + b); } });
+    });
+    qsa('[data-lmore]').forEach(function (b) { b.addEventListener('click', function () { keep(); var p = b.getAttribute('data-lmore').split(','), r = L.sites[+p[0]].rows[+p[1]]; r.open = !r.open; labNew(); }); });
+    qsa('[data-ladd]').forEach(function (b) { b.addEventListener('click', function () { keep(); L.sites[+b.getAttribute('data-ladd')].rows.push(labBlankRow()); labNew(); var all = qsa('[data-lf=mark]'); if (all.length) all[all.length - 1].focus(); }); });
+    qsa('[data-ldel]').forEach(function (b) { b.addEventListener('click', function () { keep(); var si = +b.getAttribute('data-ldel'); if (L.sites[si].rows.some(function (r) { return r.mark || r.n_bees; }) && !confirm('Прибрати пасіку разом з її зразками?')) return; L.sites.splice(si, 1); labNew(); }); });
+    qs('#lab-site').addEventListener('click', function () { keep(); L.sites.push({ name: '', address: '', rows: [labBlankRow()] }); labNew(); });
+    var own = qs('#lab-own'); if (own) own.addEventListener('click', function () { keep(); L.ownCode = true; labNew(); var c = qs('#lab-code'); if (c) c.focus(); });
+    var a50 = qs('#lab-all50'); if (a50) a50.addEventListener('click', function () { keep(); L.sites.forEach(function (s) { s.rows.forEach(function (r) { if (!r.n_bees) r.n_bees = L.purpose === 'P' ? 50 : 30; }); }); labNew(); });
+    qs('#lab-paste').addEventListener('click', function () {
+      var box = qs('#lab-pastebox');
+      box.innerHTML = '<div class="field"><label for="lab-pt">Скопіюйте з Excel стовпці: напис, бджіл, номер матки, за бажанням пасіка (назва або адреса)</label><textarea id="lab-pt" rows="5"></textarea></div>' +
+        '<div class="btns"><button type="button" class="btn sm primary" id="lab-pgo">Додати рядки</button><button type="button" class="btn sm" id="lab-px">Скасувати</button></div>';
+      qs('#lab-pt').focus();
+      qs('#lab-px').addEventListener('click', function () { box.innerHTML = ''; });
+      qs('#lab-pgo').addEventListener('click', function () {
+        keep();
+        var lines = qs('#lab-pt').value.split(/\r?\n/).map(function (l) { return l.split('\t').map(function (c) { return c.trim(); }); }).filter(function (c) { return c.join('') !== ''; });
+        if (lines.length && !/\d/.test(lines[0][1] || '') && /напис|вулик|mark/i.test(lines[0].join(' '))) lines.shift();   // рядок заголовків
+        if (!lines.length) return toast('Нічого не вставлено.', true);
+        // Порожні рядки, що лишились від початкового «1 зразок», замінюємо; пасіки з третього стовпця розкладаємо по групах.
+        L.sites.forEach(function (s) { s.rows = s.rows.filter(function (r) { return r.mark || r.n_bees || r.queen_ref; }); });
+        lines.forEach(function (c) {
+          var sn = c[3] || '', st = sn ? L.sites.filter(function (s) { return s.name === sn || s.address === sn; })[0] : L.sites[0];
+          if (!st) { st = L.sites[0].rows.length || L.sites[0].name || L.sites[0].address ? null : L.sites[0]; if (st) st.name = sn; else { st = { name: sn, address: '', rows: [] }; L.sites.push(st); } }
+          st.rows.push({ mark: c[0] || '', n_bees: (c[1] || '').replace(/\D/g, ''), fit: 'yes', reason: '', queen_ref: c[2] || '', queen_year: '', open: false });
+        });
+        L.sites = L.sites.filter(function (s) { return s.rows.length; });
+        if (!L.sites.length) L.sites = [{ name: '', address: '', rows: [labBlankRow()] }];
+        labNew(); toast('Додано рядків: ' + lines.length);
+      });
+    });
+    qs('#lab-save').addEventListener('click', function () {
+      keep();
+      var samples = [];
+      L.sites.forEach(function (s) { s.rows.forEach(function (r) { samples.push({ mark: r.mark, n_bees: r.n_bees, fit: r.fit, reason: r.reason, queen_ref: r.queen_ref,
+        site: L.sites.length > 1 ? s.name : '', site_address: s.address }); }); });
+      if ((L.client_name || '').trim().length < 2) { toast('Вкажіть клієнта.', true); return qs('#lab-cn').focus(); }
+      var bad = samples.filter(function (x) { return x.fit === 'no' && !x.reason.trim(); });
+      if (bad.length) return toast('Напишіть, чому зразок непридатний.', true);
+      var btn = qs('#lab-save'); btn.disabled = true;
+      BMApi.post('/orders/lab', { client_name: L.client_name, client_contact: L.client_contact, client_origin: L.sites.length === 1 ? L.sites[0].address : '',
+        date: L.date, sampled: L.sampled || '', purpose: L.purpose, by: L.by, code: L.ownCode ? L.code : '', samples: samples }, { key: L.key, queue: true, label: 'посилка: ' + L.client_name })
+        .then(function (r) {
+          LAB = null;
+          if (r.queued) { toast('Немає звʼязку: посилку збережено на пристрої, надішлемо самі.'); location.hash = '#/outbox'; return; }
+          toast('Прийнято: ' + r.code); location.hash = '#/order/' + r.id;
+        })
+        .catch(function (e) { btn.disabled = false; fail(e); });
+    });
+  }
+  function plural(n, a, b, c) { var m = n % 10, h = n % 100; return m === 1 && h !== 11 ? a : m >= 2 && m <= 4 && (h < 12 || h > 14) ? b : c; }
+
+  /* Архів виданих результатів: пошук за номером, клієнтом, телефоном і датою. */
+  function archivePage() {
+    var q = S.arch || { q: '', from: '', to: '' };
+    set('<p class="small"><a href="#/orders">← Замовлення</a></p><h1>Архів виданих результатів</h1>' +
+      '<form class="card arch-f" id="arch-f"><div class="g3"><div class="field"><label for="ar-q">Номер, клієнт або телефон</label><input id="ar-q" value="' + esc(q.q) + '" autocomplete="off"></div>' +
+      '<div class="field"><label for="ar-from">Від</label><input id="ar-from" type="date" value="' + esc(q.from) + '"></div>' +
+      '<div class="field"><label for="ar-to">До</label><input id="ar-to" type="date" value="' + esc(q.to) + '"></div></div>' +
+      '<button class="btn primary">Знайти</button></form><div id="arch-l"><p class="muted">Завантаження…</p></div>');
+    var load = function () {
+      BMApi.get('/orders/archive?q=' + encodeURIComponent(q.q) + '&from=' + q.from + '&to=' + q.to).then(function (d) {
+        qs('#arch-l').innerHTML = d.items.length ? '<div class="tbl-wrap"><table class="tbl"><tr><th>Номер</th><th>Клієнт</th><th>Зразків</th><th>Видано</th><th>Звідки</th></tr>' +
+          d.items.map(function (o) { return '<tr><td><a href="#/order/' + o.id + '"><b>' + esc(o.code) + '</b></a></td><td>' + esc(o.client_name || '') + '</td><td>' + o.n_fam + '</td><td>' + esc(fmtDay(o.issued_at)) + '</td><td>' +
+            (o.source === 'lab' ? 'лабораторія' : 'з кабінету пасічника') + '</td></tr>'; }).join('') + '</table></div>' : '<div class="empty">Нічого не знайдено.</div>';
+      }).catch(fail);
+    };
+    qs('#arch-f').addEventListener('submit', function (e) { e.preventDefault(); q = S.arch = { q: qs('#ar-q').value.trim(), from: qs('#ar-from').value, to: qs('#ar-to').value }; load(); });
+    load();
+  }
+
+  /* Етикетки на пакети: код зразка великим, напис з пакета й коротка назва пасіки (без адреси й контактів). */
+  function labelsPage(id) {
+    set('<p class="muted">Завантаження…</p>');
+    BMApi.get('/orders/' + id).then(function (d) {
+      var fams = d.families || [];
+      document.body.classList.add('lbl-print');
+      set('<p class="small no-print"><a href="#/order/' + id + '">← ' + esc(d.order.code) + '</a></p><h1 class="no-print">Етикетки ' + esc(d.order.code) + '</h1>' +
+        '<p class="no-print">Щоб не переплутати зразки: наклейте на пакетик або скельце. Друкувати не обовʼязково: той самий код можна написати маркером.</p>' +
+        '<div class="btns no-print"><button class="btn primary" id="lbl-go">Друкувати</button></div>' +
+        '<p class="small muted no-print">Розмір 2,5 × 2,5 см, як у методичці 09 (6.4): код проби, пасіка, сімʼя, дата відбору. QR відкриває зразок лише працівникові після входу, даних клієнта в коді немає.</p>' +
+        '<div class="lbl-grid">' + fams.map(function (f) {
+          var u = location.origin + location.pathname + '#/sample/' + f.sample_id;
+          return '<div class="lbl"><div class="lbl-q">' + BMQR.svg(u, null, 'QR зразка ' + f.code) + '<span class="lbl-why">Для лабораторії: відкрити зразок</span></div><div class="lbl-t"><b class="lbl-mk">' + d.order.id + '-' + f.sort + '</b><span class="lbl-c">' + esc(f.code) + '</span>' +
+            '<span>' + esc(f.apiary || '') + '</span><span>' + esc(f.colony || '') + '</span><span>' + esc(f.sampled_on ? fmtDay(f.sampled_on) : 'відбір: ____') + '</span>' +
+            (f.received && f.received.fit === 'no' ? '<span>непридатний</span>' : '') + '</div></div>'; }).join('') + '</div>');
+      qs('#lbl-go').addEventListener('click', function () { window.print(); });
+      var off = function () { document.body.classList.remove('lbl-print'); window.removeEventListener('hashchange', off); };
+      window.addEventListener('hashchange', off);
+    }).catch(fail);
+  }
+
+  /* Документ результату за методикою 09: розділ 9 (обробка й висновок), таблиця 4.3 (вид дослідження), додаток Д.1 (графи форми
+     «Результати лабораторних досліджень» наказу № 234/2015). Одна форма для сторінки клієнта і PDF. Лише узагальнення по зразку:
+     середнє, стандартне відхилення, CV, n, норма; виміри окремих бджіл і координати лишаються в лабораторії. */
+  function resultDoc(R, opt) {
+    opt = opt || {};
+    var F = R.families || [], pur = (F[0] || {}).purpose === 'P' ? 'P' : 'O';
+    var num = function (v) { return v == null || v === '' ? '' : String(v).replace('.', ','); };
+    var pick = function (f, re) { var r = ((f.table || {}).rows || []).filter(function (x) { return re.test(x.label || ''); })[0]; return r && r.value != null ? r : null; };
+    var verdict = function (f) {
+      if (f.fit === 'no') return 'непридатний' + (f.reason ? ': ' + f.reason : '');
+      var t = f.table || {}, rows = (t.rows || []).filter(function (x) { return x.must; });
+      // Чесно: «відповідає» лише коли всі обовʼязкові ознаки виміряно й вони в нормі; без вимірів - «не досліджено».
+      if (!rows.filter(function (x) { return x.value != null; }).length) return 'не досліджено';
+      var bad = rows.filter(function (x) { return x.ok === false; }), none = rows.filter(function (x) { return x.ok == null; });
+      var race = t.race_name ? ' · ' + t.race_name : '';
+      if (bad.length) return 'ні: ' + bad.map(function (x) { return x.label.toLowerCase(); }).join(', ') + race;
+      if (none.length) return 'неповні дані: не визначено ' + none.map(function (x) { return x.label.toLowerCase(); }).join(', ') + race;
+      return 'так' + race;
+    };
+    var traits = {}; F.forEach(function (f) { ((f.table || {}).rows || []).forEach(function (x) { if (x.value != null) traits[x.label] = 1; }); if (f.mean_wing) traits['Форма крила за 19 точками'] = 1; });
+    var day = function (v) { return v ? fmtDay(v) : 'не вказано'; };
+    var addr = opt.full ? (F.map(function (f) { return f.site_address; }).filter(Boolean)[0] || R.client_origin || '') : '';
+    var h = '<article class="card res-doc">' +
+      '<header class="rd-head"><div>' + (R.lab_name ? '<p class="rd-lab">' + esc(R.lab_name) + '</p>' : '') +
+      '<h1>' + (pur === 'P' ? 'Результати лабораторних досліджень показників екстерʼєру бджіл' : 'Орієнтовна оцінка расової належності бджіл') + '</h1>' +
+      '<p class="rd-no">№ ' + esc(R.code) + (R.ver > 1 ? ', версія ' + R.ver : '') + '</p></div>' +
+      (opt.qr ? '<figure class="rd-qr">' + BMQR.svg(opt.qr, 112, 'QR-код для перевірки результату') + '<figcaption>Скануйте, щоб перевірити<br>справжність результату</figcaption></figure>' : '') + '</header>' +
+      (pur === 'O' ? '<p class="rd-kind">Ознайомче дослідження (O). Не є підставою для племінного обліку.</p>' : '<p class="rd-kind">Племінне дослідження (P).</p>') +
+      '<table class="rd-f"><tbody>' +
+      (opt.full ? '<tr><th>Замовник</th><td>' + esc(R.client_name || '') + '</td></tr><tr><th>Місце розташування пасіки</th><td>' + esc(addr || 'не вказано') + '</td></tr>' : '') +
+      '<tr><th>Дата відбору</th><td>' + esc(day((F[0] || {}).sampled_on)) + '</td></tr>' +
+      '<tr><th>Надійшло до лабораторії</th><td>' + esc(day(R.received_on)) + '</td></tr>' +
+      '<tr><th>Дата досліджень</th><td>' + esc(day(R.approved_at)) + '</td></tr>' +
+      '<tr><th>Досліджені ознаки</th><td>' + esc(Object.keys(traits).join(', ') || 'немає') + '</td></tr>' +
+      '<tr><th>Зразків</th><td>' + F.length + '</td></tr></tbody></table>';
+    // Зведена таблиця: графи форми з додатка Д.1.
+    h += '<h2>Результати по зразках</h2><div class="tbl-wrap"><table class="tbl rd-sum"><thead><tr><th>№</th><th>Зразок</th><th>Довжина хоботка, мм</th><th>Ширина 3-го тергіта, мм</th>' +
+      '<th>Кубітальний індекс</th><th>Дискоїдальне зміщення</th><th>Відповідає нормам</th></tr></thead><tbody>' +
+      F.map(function (f, k) {
+        // У зведенні лише число: одиниці - у заголовку графи, пояснення - у подробицях.
+        var c = function (re) { var r = pick(f, re); return r ? esc(String(r.value).replace(/\s*\(.*\)\s*$/, '').replace(/\s*мм$/, '')) : '<span class="muted">-</span>'; };
+        return '<tr><td>' + (k + 1) + '</td><td><b class="nw">' + esc(f.code) + '</b>' + (f.mark ? '<br><span class="small">' + esc(f.mark) + '</span>' : '') +
+          (f.queen ? '<br><span class="small">матка ' + esc(f.queen) + '</span>' : '') + (f.site ? '<br><span class="small muted">' + esc(f.site) + '</span>' : '') + '</td>' +
+          '<td data-h="Хоботок, мм">' + c(/хоботк/i) + '</td><td data-h="Тергіт 3, мм">' + c(/тергіт/i) + '</td><td data-h="Кубітальний індекс">' + c(/кубітальн/i) + '</td><td data-h="Дискоїдальне зміщення">' + c(/дискоїдальн/i) + '</td><td data-h="Відповідає нормам">' + esc(verdict(f)) + '</td></tr>';
+      }).join('') + '</tbody></table></div>';
+    if (F.length > 1) h += rdSummary(F);
+    // По кожному зразку: середнє, SD, CV, n і норма (методика 09, 9.1 і 9.4; приклад - додаток И, таблиця И.2).
+    h += '<h2>Подробиці по зразках</h2>' + F.map(function (f) {
+      var t = f.table || {}, rows = (t.rows || []).concat((t.extra || []).map(function (x) { return { label: x.label, value: x.value, sd: x.sd, n: x.n, norm: '', ok: null }; }));
+      var body = f.fit === 'no' ? '<p>Зразок непридатний' + (f.reason ? ': ' + esc(f.reason) : '') + '.</p>' :
+        (t.best ? '<p class="small warn-t">Виміри краще відповідають расі ' + esc(t.best.name) + ' (у нормі ' + t.best.k + ' з ' + t.best.n + ' ознак)' + (t.race_fit ? ', ніж ' + esc(t.race_name) + ' (' + t.race_fit.k + ' з ' + t.race_fit.n + ')' : '') + '.</p>' : '') +
+        (t.race_name ? '<p class="small">Порівняння з нормами: <b>' + esc(t.race_name) + '</b>' + (t.source ? ', ' + esc(t.source) : '') + (t.n_bees ? '. Досліджено бджіл: ' + t.n_bees : '') + (f.n_bees_in ? ' з ' + f.n_bees_in + ' у зразку' : '') + '.</p>' : '') +
+        '<div class="tbl-wrap"><table class="tbl rd-t"><thead><tr><th>Ознака</th><th>Середнє</th><th>SD</th><th>CV, %</th><th>n</th><th>Норма</th><th>Відповідає</th></tr></thead><tbody>' +
+        rows.map(function (x) {
+          // SD з тією самою кількістю знаків, що й середнє (методика 09, 9.1), а не 4 знаки з бази.
+          var dm = /(\d+)[,.](\d+)/.exec(String(x.value || '')), dd = dm ? dm[2].length : 1, sdv = x.sd == null ? '' : fmt(+x.sd, dd);
+          var td = function (h, v) { return v === '' ? '<td class="e"></td>' : '<td data-h="' + h + '">' + v + '</td>'; };
+          return '<tr><td><b>' + esc(x.label) + '</b></td>' + td('Середнє', x.value == null ? '<span class="muted">не виміряно</span>' : esc(num(x.value))) + td('SD', esc(sdv)) + td('CV, %', esc(num(x.cv))) +
+            td('n', esc(x.n || '')) + td('Норма', esc(x.norm || '')) + td('Відповідає', x.ok === true ? 'так' : x.ok === false ? '<b>ні</b>' : '') + '</tr>'; }).join('') + '</tbody></table></div>' +
+        (f.mean_wing ? rdWing(f.mean_wing) : '');
+      return '<details class="rd-one"' + (F.length === 1 ? ' open' : '') + '><summary><b>' + esc(f.code) + '</b>' + (f.mark ? ' · ' + esc(f.mark) : '') + '</summary>' + body + '</details>';
+    }).join('');
+    h += '<h2>Висновок</h2><div class="ord-text">' + (R.text ? esc(R.text).replace(/\n/g, '<br>') : '<span class="muted">Немає тексту висновку.</span>') + '</div>' +
+      (R.race_note ? '<p class="small"><b>Обґрунтування вибору раси для порівняння:</b> ' + esc(R.race_note) + '</p>' : '') +
+      '<div class="doc-sign rd-sign">' +
+      '<div><span class="doc-line"></span><span class="small">Дослідження проводив(ла)' + (R.executor ? ': ' + esc(R.executor.name) : '') + '</span></div>' +
+      '<div><span class="doc-line"></span><span class="small">Затвердив(ла)' + (R.approver ? ': ' + esc(R.approver.name) + (R.approver.position ? ', ' + esc(R.approver.position) : '') : '') + '</span></div>' +
+      (opt.full ? '<div><span class="doc-line"></span><span class="small">Керівник підприємства або власник пасіки</span></div>' : '') + '</div>' +
+      '<p class="small rd-foot">Видано ' + esc(day(R.issued_at)) + '. ' + esc(R.disclaimer || '') + '</p></article>';
+    return h;
+  }
+  /* Зведення: матка → пасіка → замовлення. Одиниця - матка (сімʼя): спершу середнє по зразках однієї матки, далі середнє з середніх
+     по матках пасіки й усього замовлення, завжди з кількістю. Зразок без номера матки - окрема одиниця. Непридатні не враховуються. */
+  var RD_TR = [['Хоботок, мм', /хоботк/i, 2], ['Тергіт 3, мм', /ширина 3-го тергіта/i, 2], ['Кубітальний індекс, %', /кубітальн/i, 1], ['ДЗ додатне, %', /дискоїдальн/i, 0]];
+  function rdNum(f, re) {
+    var r = ((f.table || {}).rows || []).filter(function (x) { return re.test(x.label || ''); })[0];
+    var m = r && r.value != null ? /-?\d+(?:[.,]\d+)?/.exec(String(r.value)) : null;
+    return m ? parseFloat(m[0].replace(',', '.')) : null;
+  }
+  function rdUnits(F) {
+    var u = {}, order = [];
+    F.forEach(function (f) {
+      if (f.fit === 'no') return;
+      var q = (f.queen || '').toUpperCase().replace(/[^0-9A-ZА-ЯІЇЄҐ]/g, ''), k = (f.site || '') + '|' + (q || '#' + f.code);
+      if (!u[k]) { u[k] = { site: f.site || '', queen: f.queen || '', samples: [], races: {} }; order.push(k); }
+      u[k].samples.push(f);
+      var rn = (f.table || {}).race_name; if (rn) u[k].races[rn] = 1;
+    });
+    return order.map(function (k) {
+      var x = u[k];
+      x.v = RD_TR.map(function (t) { var a = x.samples.map(function (f) { return rdNum(f, t[1]); }).filter(function (v) { return v != null; }); return a.length ? a.reduce(function (p, c) { return p + c; }, 0) / a.length : null; });
+      x.wings = x.samples.reduce(function (p, f) { return p + ((f.mean_wing || {}).n || 0); }, 0);
+      return x;
+    });
+  }
+  function rdAgg(units) {
+    return RD_TR.map(function (t, i) {
+      var a = units.map(function (x) { return x.v[i]; }).filter(function (v) { return v != null; });
+      if (!a.length) return null;
+      var m = a.reduce(function (p, c) { return p + c; }, 0) / a.length, sd = a.length > 1 ? Math.sqrt(a.reduce(function (p, c) { return p + (c - m) * (c - m); }, 0) / (a.length - 1)) : null;
+      return { m: m, sd: sd, n: a.length };
+    });
+  }
+  function rdSummary(F) {
+    var U = rdUnits(F).filter(function (x) { return x.v.some(function (v) { return v != null; }); });
+    var none = rdUnits(F).filter(function (x) { return !x.v.some(function (v) { return v != null; }); });
+    if (!U.length) return '';
+    var one = false, cell = function (g, d) { return g ? fmt(g.m, d) + (g.sd != null ? ' ± ' + fmt(g.sd, d) : '') + (one ? '' : ' <span class="small muted">n=' + g.n + '</span>') : '<span class="muted">-</span>'; };
+    var head = '<tr><th></th>' + RD_TR.map(function (t) { return '<th>' + t[0] + '</th>'; }).join('') + '</tr>';
+    var sites = {}, so = []; U.forEach(function (x) { if (!sites[x.site]) { sites[x.site] = []; so.push(x.site); } sites[x.site].push(x); });
+    var row = function (label, units, cls) { var g = rdAgg(units); one = units.length === 1; return '<tr' + (cls ? ' class="' + cls + '"' : '') + '><td>' + label + '</td>' + g.map(function (x, i) { return '<td data-h="' + RD_TR[i][0] + '">' + cell(x, RD_TR[i][2]) + '</td>'; }).join('') + '</tr>'; };
+    var h = '<h2>Зведення</h2><p class="small">Одиниця зведення - матка: спершу середнє по її зразках, далі середнє з середніх по матках пасіки й усього замовлення (± SD між матками, n - кількість маток). Непридатні зразки не враховано.</p>' +
+      '<div class="tbl-wrap"><table class="tbl rd-agg"><thead>' + head + '</thead><tbody>';
+    so.forEach(function (sk) {
+      var us = sites[sk], races = {}; us.forEach(function (x) { Object.keys(x.races).forEach(function (r) { races[r] = (races[r] || 0) + 1; }); });
+      h += '<tr class="rd-site"><td colspan="' + (RD_TR.length + 1) + '"><b>' + esc(sk || 'Пасіка не вказана') + '</b> <span class="small muted">маток: ' + us.length +
+        (Object.keys(races).length ? ' · порівняно з: ' + Object.keys(races).map(function (r) { return esc(r) + ' ' + races[r]; }).join(', ') : '') + '</span></td></tr>';
+      us.forEach(function (x) {
+        h += row((x.queen ? 'матка ' + esc(x.queen) : esc(x.samples[0].mark || x.samples[0].code)) + ' <span class="small muted">зразків ' + x.samples.length + (x.wings ? ', крил ' + x.wings : '') + '</span>', [x]);
+      });
+      if (us.length > 1) h += row('<b>Пасіка, середнє з маток</b>', us, 'rd-tot');
+    });
+    if (so.length > 1) h += row('<b>Усе замовлення</b> <span class="small muted">пасік ' + so.length + ', маток ' + U.length + '</span>', U, 'rd-tot');
+    return h + '</tbody></table></div>' + (none.length ? '<p class="small muted">Ще без вимірів: ' + none.map(function (x) { return esc(x.queen ? 'матка ' + x.queen : (x.samples[0].mark || x.samples[0].code)); }).join(', ') + '.</p>' : '');
+  }
+  /* Середнє крило зразка: малюнок 19 точок і розкид, без таблиці координат (координати - у лабораторії й у файлі для фахівця). */
+  function rdWing(m) {
+    var xs = m.pts.map(function (p) { return p[0]; }), ys = m.pts.map(function (p) { return -p[1]; });
+    var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs), y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys);
+    var VW = 300, pad = 16, sc = (VW - 2 * pad) / (x1 - x0), VH = Math.round((y1 - y0) * sc + 2 * pad);
+    var X = function (v) { return (pad + (v - x0) * sc).toFixed(1); }, Y = function (v) { return (pad + (-v - y0) * sc).toFixed(1); };
+    var svg = '<svg class="rd-wing" viewBox="0 0 ' + VW + ' ' + VH + '" role="img" aria-label="Середнє крило зразка, 19 точок">';
+    m.pts.forEach(function (p, q) {
+      svg += '<circle cx="' + X(p[0]) + '" cy="' + Y(p[1]) + '" r="' + Math.max(2.5, 2 * m.sd[q] * sc).toFixed(1) + '" fill="none" stroke="#b07a1f" stroke-opacity=".5"/>' +
+        '<circle cx="' + X(p[0]) + '" cy="' + Y(p[1]) + '" r="2.2" fill="#1d1d1f"/><text x="' + (+X(p[0]) + 4).toFixed(1) + '" y="' + (+Y(p[1]) - 3).toFixed(1) + '" font-size="9" fill="#555">' + (q + 1) + '</text>';
+    });
+    var avg = m.sd.reduce(function (a, b) { return a + b; }, 0) / m.sd.length;
+    return '<figure class="rd-wf">' + svg + '</svg><figcaption class="small">Середнє крило зразка: ' + m.n + ' ' + plural(m.n, 'крило', 'крила', 'крил') +
+      ', 19 точок після суміщення за положенням, поворотом і розміром. Кола: розкид крил (2 SD), середній розкид точки ' + String(avg.toFixed(4)).replace('.', ',') + ' розміру центроїда.</figcaption></figure>';
+  }
+  function rdPrint() {
+    var d = qsa('.res-doc details'), was = d.map(function (x) { return x.open; });
+    d.forEach(function (x) { x.open = true; });
+    document.body.classList.add('ord-print'); window.print();
+    setTimeout(function () { document.body.classList.remove('ord-print'); d.forEach(function (x, i) { x.open = was[i]; }); }, 500);
+  }
+  function rdCsv(R) {
+    var c = function (v) { v = v == null ? '' : String(v); return /[",\n;]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+    var out = [['номер', 'зразок', 'напис', 'матка', 'пасіка', 'вид', 'ознака', 'середнє', 'sd', 'cv', 'n', 'норма', 'раса_порівняння', 'відповідає', 'придатний'].join(',')];
+    R.families.forEach(function (f) { var t = f.table || {}, rows = t.rows || [], base = [R.code, f.code, f.mark, f.queen, f.site, f.purpose];
+      if (!rows.length) out.push(base.concat(['', '', '', '', '', '', '', '', f.fit === 'no' ? 'ні' : 'так']).map(c).join(','));
+      rows.forEach(function (x) { out.push(base.concat([x.label, x.value, x.sd, x.cv, x.n, x.norm, t.race_name, x.ok === true ? 'так' : x.ok === false ? 'ні' : '', f.fit === 'no' ? 'ні' : 'так']).map(c).join(',')); }); });
+    // Зведення в тому ж файлі: рівень, пасіка, матка, ознака, середнє, SD між матками, n маток.
+    var U = rdUnits(R.families);
+    if (R.families.length > 1 && U.length) {
+      out.push(''); out.push(['рівень', 'пасіка', 'матка', 'ознака', 'середнє', 'sd', 'n_маток'].join(','));
+      var put = function (lvl, site, q, units) { rdAgg(units).forEach(function (g, i) { if (g) out.push([lvl, site, q, RD_TR[i][0], fmt(g.m, RD_TR[i][2] + 1), g.sd == null ? '' : fmt(g.sd, RD_TR[i][2] + 1), g.n].map(c).join(',')); }); };
+      var bySite = {}; U.forEach(function (x) { (bySite[x.site] = bySite[x.site] || []).push(x); });
+      Object.keys(bySite).forEach(function (sk) { bySite[sk].forEach(function (x) { put('матка', sk, x.queen || x.samples[0].code, [x]); }); put('пасіка', sk, '', bySite[sk]); });
+      put('замовлення', '', '', U);
+    }
+    var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + out.join('\n')], { type: 'text/csv;charset=utf-8' }));
+    a.download = R.code + '.csv'; a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+  }
+  function rdButtons(R) {
+    qs('#res-pdf').addEventListener('click', rdPrint);
+    qs('#res-csv').addEventListener('click', function () { rdCsv(R); });
+  }
+
+  /* Результат за приватним посиланням: без входу, лише результат (без контактів і адрес). Код у частині # не йде в журнали сервера. */
+  function resultPage(token) {
+    set('<p class="muted">Завантаження…</p>');
+    fetch(BMApi.url('/r/' + token), { credentials: 'omit', cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (d) {
+      if (!d.ok) { set('<h1>Результат</h1><div class="empty">' + esc(d.error || 'Посилання недійсне або відкликане.') + '</div>'); return; }
+      set(resultDoc(d.result, { qr: location.origin + location.pathname + '#/r/' + token }) +
+        '<div class="btns no-print"><button class="btn primary" id="res-pdf">Зберегти PDF або друкувати</button><button class="btn" id="res-csv">Таблиця CSV</button></div>');
+      rdButtons(d.result);
+    }).catch(function () { set('<h1>Результат</h1><div class="empty">Немає звʼязку. Спробуйте ще раз.</div>'); });
+  }
+  /* Той самий документ для працівника: із замовником і адресою (для PDF). QR - якщо в цій вкладці щойно створено посилання. */
+  function labDocPage(id) {
+    set('<p class="muted">Завантаження…</p>');
+    BMApi.get('/orders/' + id + '/result').then(function (d) {
+      var tok = sessionStorage.getItem('bm-lt-' + id);
+      set('<p class="small no-print"><a href="#/order/' + id + '">← ' + esc(d.result.code) + '</a></p>' +
+        (tok ? '' : '<p class="small no-print warn-t">QR для перевірки зʼявиться, коли створите посилання на результат на сторінці замовлення.</p>') +
+        resultDoc(d.result, { full: true, qr: tok ? location.origin + location.pathname + '#/r/' + tok : null }) +
+        '<div class="btns no-print"><button class="btn primary" id="res-pdf">Зберегти PDF або друкувати</button><button class="btn" id="res-csv">Таблиця CSV</button></div>');
+      rdButtons(d.result);
+    }).catch(fail);
+  }
+
+  /* Блок замовлення лабораторії на його сторінці: клієнт, номер, етикетки, посилання на результат. */
+  function labBlock(d) {
+    var o = d.order, c = d.can, issued = o.status === 'issued';
+    var h = '<div class="card lab-card"><p>Клієнт: <b>' + esc(o.client_name || '') + '</b>' + (o.client_contact ? ' · ' + esc(o.client_contact) : '') + (o.client_origin ? ' · ' + esc(o.client_origin) : '') + '<br><span class="small">' + (o.scientist_name ? 'Виконує: <b>' + esc(o.scientist_name) + '</b>' : 'Виконавця ще не призначено') + '</span></p>' +
+      '<div class="tools">' + (issued ? '<a class="lnk" href="#/orders/' + o.id + '/doc">Документ результату</a>' : '<button type="button" class="lnk" id="lab-recode">Змінити номер</button>') + '</div></div>';
+    if (c.links || (d.links || []).length) {
+      h += '<div class="card lab-card"><h3>Видати результат</h3><p class="small">Клієнтові не треба реєструватися. За посиланням лише результат, без телефону й адреси.</p>' +
+        '<div id="lab-newlink"></div>' +
+        (d.links || []).map(function (l) { return '<p class="small">' + (l.revoked_at ? '<s>Посилання від ' + esc(fmtDay(l.created_at)) + '</s> · відкликано' :
+          'Посилання від ' + esc(fmtDay(l.created_at)) + ' · відкрито ' + l.views + ' р.' + (l.last_view_at ? ', останній ' + esc(fmtDay(l.last_view_at)) : '') +
+          (c.links ? ' <button type="button" class="lnk" data-unlink="' + l.id + '">Відкликати</button>' : '')) + '</p>'; }).join('') +
+        (c.links ? '<div class="btns"><button class="btn primary" id="lab-link">Створити посилання</button></div>' : '') + '</div>';
+    }
+    return h;
+  }
+  function bindLabBlock(d, again) {
+    var o = d.order, b;
+    if ((b = qs('#lab-recode'))) b.addEventListener('click', function () {
+      var v = prompt('Новий номер замовлення. Коди зразків зміняться разом із ним.', o.code); if (!v || v.trim().toUpperCase() === o.code) return;
+      BMApi.post('/orders/' + o.id + '/code', { code: v.trim() }).then(function (r) { toast(r.reprint ? 'Номер змінено. Надрукуйте етикетки знову.' : 'Номер змінено.'); again(); }).catch(fail);
+    });
+    if ((b = qs('#lab-link'))) b.addEventListener('click', function () {
+      BMApi.post('/orders/' + o.id + '/link', {}).then(function (r) {
+        var url = location.origin + location.pathname + '#/r/' + r.token;
+        try { sessionStorage.setItem('bm-lt-' + o.id, r.token); } catch (e) {}   // для QR на документі в цій вкладці; на сервері код не зберігається
+        qs('#lab-newlink').innerHTML = '<div class="field"><label for="lab-lu">Нове посилання (показується один раз)</label><input id="lab-lu" readonly value="' + esc(url) + '"></div>' +
+          '<div class="btns"><button type="button" class="btn sm" id="lab-lc">Копіювати</button><a class="btn sm" href="#/orders/' + o.id + '/doc">Документ з QR</a></div>';
+        var i = qs('#lab-lu'); i.select();
+        qs('#lab-lc').addEventListener('click', function () { (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(function () { toast('Скопійовано'); }, function () { i.select(); document.execCommand('copy'); toast('Скопійовано'); }); });
+      }).catch(fail);
+    });
+    qsa('[data-unlink]').forEach(function (x) { x.addEventListener('click', function () {
+      if (!confirm('Відкликати посилання? Клієнт більше не відкриє результат за ним.')) return;
+      BMApi.post('/orders/' + o.id + '/link/' + x.getAttribute('data-unlink') + '/revoke', {}).then(function () { toast('Відкликано'); again(); }).catch(fail);
+    }); });
+  }
   function orderPage(id) {
     set('<p class="muted">Завантаження…</p>');
     BMApi.get('/orders/' + id).then(function (d) {
       var o = d.order, c = d.can, st = d.statuses, staff = o.client_name !== undefined, fams = d.families || [];
       var fi = Math.min((S.ordFam || {})[id] || 0, Math.max(0, fams.length - 1)), fam = fams[fi] || {};
       var h = '<p class="small"><a href="' + (isStaff() ? '#/orders' : '#/cabinet') + '">← ' + (isStaff() ? 'Замовлення' : 'Кабінет') + '</a></p>' +
-        '<h1>Дослідження ' + esc(o.code || ('№ ' + o.id)) + '</h1><p><span class="badge ' + (ORD_CLS[o.status] || '') + '">' + esc(st[o.status]) + '</span> ' +
+        '<h1>' + (o.source === 'lab' ? 'Замовлення ' : 'Дослідження ') + esc(o.code || ('№ ' + o.id)) + '</h1><p><span class="badge ' + (ORD_CLS[o.status] || '') + '">' + esc(st[o.status]) + '</span> ' +
         '<span class="small muted">' + (o.sample ? 'проба <a href="#/sample/' + o.sample.id + '">' + esc(o.sample.code) + '</a>' : 'пробу видалено') + ' · замовлено ' + esc(fmtDay(o.created_at)) + ' · ' + esc(o.kind_name || '') + '</span></p>' +
         orderSteps(o.status, o.kind) + orderFacts(o) +
         (d.prev ? '<p class="small">Повторне дослідження до <a href="#/order/' + d.prev.id + '">' + esc(d.prev.code) + '</a>: у висновку буде порівняння з ним.</p>' : '') +
         ((d.next || []).length ? '<p class="small">Повторні дослідження: ' + d.next.map(function (n) { return '<a href="#/order/' + n.id + '">' + esc(n.code) + '</a>'; }).join(', ') + '</p>' : '') +
-        ordFamilies(d) +
-        (staff ? '<p class="small">Клієнт: <b>' + esc(o.client_name || '') + '</b>' + (o.scientist_name ? ' · виконує: <b>' + esc(o.scientist_name) + '</b>' : ' · виконавця ще не призначено') + '</p>' : '') +
+        ordFamilies(d) + (o.source === 'lab' && staff ? labBlock(d) : '') +
+        (staff && o.source !== 'lab' ? '<p class="small">Клієнт: <b>' + esc(o.client_name || '') + '</b>' + (o.scientist_name ? ' · виконує: <b>' + esc(o.scientist_name) + '</b>' : ' · виконавця ще не призначено') + '</p>' : '') +
         (o.note ? '<p class="small">Побажання клієнта: «' + esc(o.note) + '»</p>' : '');
       if (!staff) h += '<p class="small muted">' + esc({ ordered: o.kind === 'visit' ? 'Замовлення прийнято. Кафедра звʼяжеться з вами, щоб домовитися про виїзд.' : o.kind === 'post' ? 'Замовлення прийнято. Чекаємо на вашу посилку з бджолами.' : 'Замовлення прийнято. Незабаром його візьме в роботу науковець.',
         visit_planned: 'Виїзд на пасіку заплановано, дата вище.', received: 'Бджіл отримано. Незабаром почнеться дослідження.',
@@ -4204,10 +4634,20 @@
         ta0.addEventListener('input', function () { try { localStorage.setItem(dKey, ta0.value); } catch (e) {} });
       }
       if ((b = qs('#ord-submit'))) b.addEventListener('click', function () { if (confirm((gaps.length ? 'Ще не все за методикою: ' + gaps.join('; ') + '.\n\n' : '') + 'Надіслати висновок на підтвердження? Поки керівник дивиться, змінити текст не вийде.')) go('/submit', { text: qs('#ord-text').value }, 'Надіслано на підтвердження').then(dropDraft); });
-      if ((b = qs('#ord-ok'))) b.addEventListener('click', function () { if (confirm('Підтвердити висновок? Після цього текст цієї версії не змінюється.')) go('/review', { decision: 'approve' }, 'Підтверджено'); });
+      if ((b = qs('#ord-ok'))) b.addEventListener('click', function () {
+        // Виміри ближчі до іншої раси, ніж у порівнянні: без обґрунтування не підтверджуємо (сервер перевіряє те саме).
+        var conf = fams.filter(function (f) { return f.table && f.table.best; });
+        if (conf.length) {
+          var why = prompt('Виміри ' + conf.length + ' ' + plural(conf.length, 'зразка', 'зразків', 'зразків') + ' краще відповідають іншій расі, ніж обрана для порівняння (' +
+            conf.slice(0, 3).map(function (f) { return f.code + ': ' + f.table.best.name; }).join('; ') + (conf.length > 3 ? '…' : '') + '). Обґрунтування для документа:');
+          if (!why || why.trim().length < 5) { toast('Без обґрунтування не підтверджено. Можна змінити расу порівняння.', true); return; }
+          go('/review', { decision: 'approve', race_note: why.trim() }, 'Підтверджено'); return;
+        }
+        if (confirm('Підтвердити висновок? Після цього текст цієї версії не змінюється.')) go('/review', { decision: 'approve' }, 'Підтверджено'); });
       if ((b = qs('#ord-back'))) b.addEventListener('click', function () { go('/review', { decision: 'return', note: qs('#ord-rnote').value }, 'Повернуто на виправлення'); });
       if ((b = qs('#ord-issue'))) b.addEventListener('click', function () { go('/issue', {}, 'Видано клієнту'); });
       if ((b = qs('#ord-revise'))) b.addEventListener('click', function () { go('/revise', { note: qs('#ord-why').value }, 'Розпочато нову версію'); });
+      if (o.source === 'lab' && staff) bindLabBlock(d, function () { orderPage(id); });
       if ((b = qs('#ord-del'))) b.addEventListener('click', function () { if (confirm('Видалити це скасоване замовлення разом з історією? Повернути не вийде.')) BMApi.post('/orders/' + id + '/delete', {}).then(function () { toast('Замовлення видалено'); location.hash = '#/orders'; }).catch(fail); });
       if ((b = qs('#ord-cancel'))) b.addEventListener('click', function () { if (confirm('Скасувати замовлення?')) go('/cancel', {}, 'Скасовано'); });
       on('[data-print]', 'click', function () { document.body.classList.add('ord-print'); window.print(); setTimeout(function () { document.body.classList.remove('ord-print'); }, 500); });
