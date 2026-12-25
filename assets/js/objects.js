@@ -16,10 +16,17 @@
    Номери: кожен хоботок (виміряний і ні) має n, label 'Х1', 'Х2'… (кирилична Х), poly (4 кути повернутої рамки), cx, cy, angleDeg, boxLengthPx.
      Порядок: ряди згори вниз (центр ближче за половину медіанної вертикальної висоти рамок до першого в ряду), у ряду зліва направо.
      Купка, що торкається (count > 1), має один номер. Те саме між версіями: центри ближче за половину boxLengthPx.
+   Ручна правка (функції нічого не змінюють на місці, повертають новий об'єкт; усе можна зберігати як JSON):
+     points — 5 точок уздовж вигину: points[0] основа підборіддя, остання — край ложечки. pointsAuto=false: лише заготовка вздовж рамки.
+     edit(res, obj | null, points, { pointErrPx }) — перерахунок довжини вздовж кривої; null — хоботок, якого програма не знайшла (номер наступний вільний).
+       Результат: manual: true, auto: { автоматичні status, points, lengthMm, errMm… } або null; partial: видно не весь хоботок, тоді comparable: false.
+     reset(res, obj) — повернути автоматичний вимір. scaleFromPoints(a, b, mm, { width, height, pointErrPx }) — масштаб за двома точками лінійки.
+     rescale(res, scale | null) — новий res із перерахованими міліметрами; null — автоматичний масштаб. res.scale.points і .mm — точки й відстань для правки.
+     curve(points) — точки кривої для малювання. Помилки: { error: points_required | too_short | mm_required | scale_size_mismatch }.
    path[0] — кінчик, останній — основа. */
 (function (root, factory) { if (typeof module === 'object' && module.exports) module.exports = factory(); else root.BMObjects = factory(); })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
-  var VERSION = '0.3.0', WORK = 1600;
+  var VERSION = '0.4.0', WORK = 1600;
 
   /* ---------- базові операції ---------- */
   function planes(id, work) { // зменшення усередненням до WORK по довшому боці; три канали Float32
@@ -157,6 +164,56 @@
     list.slice().sort(function (a, b) { return a.cy - b.cy || a.cx - b.cx; }).forEach(function (o) { var r = rows[rows.length - 1]; if (r && o.cy - r[0].cy < ht / 2) r.push(o); else rows.push([o]); });
     var out = []; rows.forEach(function (r) { r.sort(function (a, b) { return a.cx - b.cx; }).forEach(function (o) { out.push(o); }); });
     out.forEach(function (o, i) { o.n = i + 1; o.label = '\u0425' + (i + 1); }); return out; }
+
+  /* ---------- ручна правка точок ---------- */
+  var NPT = 5;
+  function resample(path, n) { // n точок через рівні відрізки ламаної
+    var L = [0], i, o = []; for (i = 1; i < path.length; i++) L.push(L[i - 1] + Math.hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]));
+    for (var k = 0, j = 1; k < n; k++) { var t = L[L.length - 1] * k / (n - 1); while (j < path.length - 1 && L[j] < t) j++; var q = (t - L[j - 1]) / ((L[j] - L[j - 1]) || 1); o.push([path[j - 1][0] + (path[j][0] - path[j - 1][0]) * q, path[j - 1][1] + (path[j][1] - path[j - 1][1]) * q]); }
+    return o; }
+  function curve(P) { // плавна крива через усі точки (відцентрова Кетмулла — Рома)
+    P = P.filter(function (p, i) { return !i || Math.hypot(p[0] - P[i - 1][0], p[1] - P[i - 1][1]) > 1e-6; }); if (P.length < 3) return P.slice();
+    var n = P.length, o = [P[0]];
+    function ghost(a, b, c) { return [3 * a[0] - 3 * b[0] + c[0], 3 * a[1] - 3 * b[1] + c[1]]; } // продовження з тією самою кривиною
+    var E = [ghost(P[0], P[1], P[2])].concat(P, [ghost(P[n - 1], P[n - 2], P[n - 3])]);
+    for (var i = 1; i < n; i++) { var p = E.slice(i - 1, i + 3), t = [0]; for (var k = 1; k < 4; k++) t.push(t[k - 1] + Math.max(1e-6, Math.sqrt(Math.hypot(p[k][0] - p[k - 1][0], p[k][1] - p[k - 1][1]))));
+      for (var s = 1; s <= 24; s++) { var u = t[1] + (t[2] - t[1]) * s / 24, mix = function (a, b, ta, tb) { var w = (u - ta) / (tb - ta); return [a[0] + (b[0] - a[0]) * w, a[1] + (b[1] - a[1]) * w]; };
+        var A = mix(p[0], p[1], t[0], t[1]), B = mix(p[1], p[2], t[1], t[2]), C = mix(p[2], p[3], t[2], t[3]); o.push(mix(mix(A, B, t[0], t[2]), mix(B, C, t[1], t[3]), t[1], t[2])); } }
+    return o; }
+  function arc(p) { for (var l = 0, i = 1; i < p.length; i++) l += Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]); return l; }
+  function r1(p) { return [+p[0].toFixed(1), +p[1].toFixed(1)]; }
+  function addPoints(o) { // points[0] — основа підборіддя, остання — край ложечки; pointsAuto=false: лише заготовка вздовж рамки
+    if (o.path) { o.points = resample(o.path.slice().reverse(), NPT).map(r1); o.pointsAuto = true; }
+    else { var q = o.poly, m = function (a, b) { return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; }; o.points = resample([m(q[0], q[3]), m(q[1], q[2])], NPT).map(r1); o.pointsAuto = false; } return o; }
+  function localScale(res, x, y) { // пікселів на мм біля точки
+    var S = res.scale; if (!S) return null; var g = S.local; if (!g) return S.pxPerMm; var h = res.workScale / 2, p = (x - h) * g.n[0] + (y - h) * g.n[1], a = g.c[2], b = g.c[1], c = g.c[0] - p, D = b * b - 4 * a * c, k = Math.abs(a) < 1e-9 ? -c / b : D < 0 ? g.kmax / 2 : (-b + Math.sqrt(D)) / (2 * a); k = Math.max(0, Math.min(g.kmax, k)); return b + 2 * a * k; }
+  function toMm(o, res, ends) { // ends — похибка обох кінців разом, пікс. оригіналу
+    var S = res.scale, mid = o.path[o.path.length >> 1], sc = localScale(res, mid[0], mid[1]); o.comparable = false; o.digits = 1; o.lengthMm = o.errMm = null; if (!sc) return o;
+    var lab = o.prep === 'labium', rel = S.source === 'calibration' ? Math.hypot(S.relErr, S.scaleTol || 0.001) : Math.hypot(S.relErr || 0, lab ? 0.01 : 0.02), mm = o.lengthPx / sc;
+    o.lengthMm = +mm.toFixed(lab ? 3 : 2); o.errMm = +Math.hypot(ends / sc, rel * mm).toFixed(lab ? 3 : 2); if (o.status === 'range') o.status = 'ok';
+    if (o.status === 'ok' && (mm < (lab ? 4.5 : 3.5) || mm > 8.5)) o.status = 'range'; if (lab) o.digits = o.errMm <= 0.05 ? 2 : 1;
+    o.comparable = lab && o.status === 'ok' && !o.partial && o.errMm <= 0.1; return o; }
+  function snap(o) { return { status: o.status, points: o.points, path: o.path, lengthPx: o.lengthPx, lengthMm: o.lengthMm, errMm: o.errMm, digits: o.digits, comparable: o.comparable }; }
+  function copy(o) { return JSON.parse(JSON.stringify(o)); }
+  function edit(res, obj, points, opts) {
+    var o, P = points.map(r1), W = res.width, H = res.height; opts = opts || {}; if (P.length < 2 || P.some(function (p) { return !isFinite(p[0]) || !isFinite(p[1]); })) return { error: 'points_required' };
+    if (obj) { o = copy(obj); if (o.auto === undefined) o.auto = snap(obj); }
+    else { var last = 0; res.objects.forEach(function (q) { if (q.kind === 'proboscis') last = Math.max(last, q.n || 0); }); o = { kind: 'proboscis', prep: res.prep, conf: 1, count: 1, status: 'ok', n: last + 1, label: '\u0425' + (last + 1), auto: null }; }
+    o.manual = true; o.points = P; o.pointsAuto = false; var c = curve(P); o.lengthPx = arc(c); o.path = c.map(r1).reverse(); if (o.lengthPx < 2) return { error: 'too_short' };
+    var a = P[0], b = P[P.length - 1]; o.bend = +(o.lengthPx / Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1]))).toFixed(3); o.status = 'ok';
+    var near = function (p) { return p[0] < 3 || p[1] < 3 || p[0] > W - 4 || p[1] > H - 4; }; o.partial = !!(o.auto && (o.auto.status === 'cut' || o.auto.status === 'tip_hidden')) || near(a) || near(b); // видно не весь хоботок
+    if (!obj) { var ux = (b[0] - a[0]) / Math.hypot(b[0] - a[0], b[1] - a[1]) || 0, uy = (b[1] - a[1]) / Math.hypot(b[0] - a[0], b[1] - a[1]) || 0, t0 = 1e9, t1 = -1e9, s0 = 1e9, s1 = -1e9, w = o.lengthPx * 0.08; c.forEach(function (p) { var t = p[0] * ux + p[1] * uy, s = -p[0] * uy + p[1] * ux; t0 = Math.min(t0, t); t1 = Math.max(t1, t); s0 = Math.min(s0, s); s1 = Math.max(s1, s); });
+      place(Object.assign(o, { angle: +(Math.atan2(uy, ux) * 180 / Math.PI).toFixed(1) }), { len: t1 - t0, poly: [[t0, s0 - w], [t1, s0 - w], [t1, s1 + w], [t0, s1 + w]].map(function (q) { return [q[0] * ux - q[1] * uy - 0.5, q[0] * uy + q[1] * ux - 0.5]; }) }, 1);
+      var xs = o.poly.map(function (p) { return p[0]; }), ys = o.poly.map(function (p) { return p[1]; }); o.box = [Math.min.apply(null, xs), Math.min.apply(null, ys), Math.max.apply(null, xs), Math.max.apply(null, ys)].map(Math.round); }
+    o.pointErrPx = opts.pointErrPx > 0 ? opts.pointErrPx : Math.max(2, Math.max(W, H) / 1000);
+    return toMm(o, res, ends(o, res)); }
+  function ends(o, res) { return o.prep === 'labium' ? Math.hypot(o.manual ? o.pointErrPx * Math.SQRT2 : 0, o.manual ? 0 : o.endErrPx || 0) : Math.max(5 * res.workScale, (o.pointErrPx || 0) * Math.SQRT2); }
+  function reset(res, o) { if (!o.auto) return null; var q = copy(o); Object.assign(q, copy(o.auto)); q.pointsAuto = !!q.path; delete q.auto; delete q.manual; delete q.partial; delete q.pointErrPx; return q.path ? toMm(q, res, ends(q, res)) : q; }
+  function scaleFromPoints(a, b, mm, opts) { opts = opts || {}; var d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (!(mm > 0)) return { error: 'mm_required' }; if (!(d >= 20)) return { error: 'too_short' };
+    return { pxPerMm: d / mm, relErr: (opts.pointErrPx > 0 ? opts.pointErrPx : 2) * Math.SQRT2 / d, source: opts.calibration ? 'calibration' : 'ruler', manual: true, points: [r1(a), r1(b)], mm: mm, width: opts.width, height: opts.height }; }
+  function rescale(res, S) { // новий масштаб для всього фото; S = null — повернути автоматичний
+    if (S && (S.error || S.width && (S.width !== res.width || S.height !== res.height))) return { error: S.error || 'scale_size_mismatch' };
+    var q = copy(res); if (q.scaleAuto === undefined) q.scaleAuto = q.scale; q.scale = S || q.scaleAuto; q.objects = q.objects.map(function (o) { if (o.kind !== 'proboscis') return o; if (o.auto === undefined && S) o.auto = snap(o); return o.path && o.lengthPx ? toMm(o, q, ends(o, q)) : o; }); return q; }
 
   /* ---------- темрява й об'єкти ---------- */
   function densities(pl) { // оптична густина кожного каналу відносно фону
@@ -306,9 +363,9 @@
       for (i = 1; i < L.length; i++) len += Math.hypot(L[i][0] - L[i - 1][0], L[i][1] - L[i - 1][1]);
       r.path = L.map(function (p) { return [+p[0].toFixed(1), +p[1].toFixed(1)]; }); r.lengthPx = len; r.bend = +(len / cl).toFixed(3); if (r.bend > 1.15) r.status = 'bent';
       if (S) { var rel = src === 'ruler' ? Math.hypot(S.relErr, 0.01) : Math.hypot(S.relErr, S.scaleTol || 0.001), ep = Math.hypot(0.25 * T0.width + 0.5, 0.25 * B0.width + 0.5);
-        r.lengthMm = +(len / S.pxPerMm).toFixed(3); r.errMm = +Math.hypot(ep / S.pxPerMm, rel * len / S.pxPerMm).toFixed(3); r.digits = r.errMm <= 0.05 ? 2 : 1; if (r.status === 'ok' && (r.lengthMm < 4.5 || r.lengthMm > 8.5)) r.status = 'range'; r.comparable = r.status === 'ok' && r.errMm <= 0.1; }
+        r.lengthMm = +(len / S.pxPerMm).toFixed(3); r.endErrPx = +ep.toFixed(2); r.errMm = +Math.hypot(ep / S.pxPerMm, rel * len / S.pxPerMm).toFixed(3); r.digits = r.errMm <= 0.05 ? 2 : 1; if (r.status === 'ok' && (r.lengthMm < 4.5 || r.lengthMm > 8.5)) r.status = 'range'; r.comparable = r.status === 'ok' && r.errMm <= 0.1; }
       return r; });
-    return { version: VERSION, ms: Date.now() - t0, prep: 'labium', width: id.width, height: id.height, scaleSource: S ? src : null, ruler: src === 'ruler' && S ? { pxPerMm: S.pxPerMm, ticks: S.ticks, confirmed: S.confirmed, tilt: S.tilt, line: S.line } : null, objects: number(objs) };
+    return { version: VERSION, ms: Date.now() - t0, prep: 'labium', width: id.width, height: id.height, workScale: f, scaleSource: S ? src : null, scale: S ? { pxPerMm: S.pxPerMm, relErr: S.relErr, scaleTol: S.scaleTol, source: src, points: src === 'ruler' ? S.line.map(r1) : null, mm: src === 'ruler' ? S.spanMm : null } : null, ruler: src === 'ruler' && S ? { pxPerMm: S.pxPerMm, ticks: S.ticks, confirmed: S.confirmed, tilt: S.tilt, line: S.line } : null, objects: number(objs).map(addPoints) };
   }
 
   function detect(id, opts) {
@@ -352,14 +409,15 @@
       if (ruler) { var mid = m.path[m.path.length >> 1], sc = ruler.at(mid[0], mid[1]); r.lengthMm = +(m.len / sc).toFixed(2); r.errMm = +Math.hypot(5 / sc, 0.02 * m.len / sc).toFixed(2); if (r.status === 'ok' && (r.lengthMm < 3.5 || r.lengthMm > 8.5)) r.status = 'range'; }
       return r;
     });
-    objects = number(objects);
+    objects = number(objects).map(addPoints);
     var tk = new Uint8Array(N); out.forEach(function (o) { var b = o.s.box; for (var y = Math.max(0, b[1] - 8); y <= Math.min(h - 1, b[3] + 8); y++) for (var x = Math.max(0, b[0] - 8); x <= Math.min(w - 1, b[2] + 8); x++) tk[y * w + x] = 1; });
     wings(pl, d, tk, rm).forEach(function (s) { objects.push({ kind: 'wing', box: s.box.map(function (v) { return Math.round(v * 2 * f); }), angle: +(s.t * 180 / Math.PI).toFixed(1), status: 'candidate', _F: s }); });
     if (busy > 0.07) objects.forEach(function (o) { if (o.kind === 'proboscis' && o.status === 'ok') o.status = 'background'; });
     objects.forEach(function (o) { // conf 0..1: наскільки впевнено це об'єкт цього виду
       var F = o._F; o.conf = o.kind === 'wing' ? 0.5 : +Math.max(0.3, Math.min(1, 0.5 + (F.tail - T.tail) * 2 + (F.ratio - T.ratio) * 0.1 - (busy > 0.07 ? 0.3 : 0))).toFixed(2); if (!opts || !opts.debug) delete o._F; });
     return { version: VERSION, busy: +busy.toFixed(3), ms: Date.now() - t0, width: id.width, height: id.height, objects: objects, rejected: opts && opts.debug ? reject : undefined,
+      prep: 'whole', workScale: f, scale: ruler && { pxPerMm: +(ruler.at(w / 2, h / 2) * f).toFixed(3), relErr: 0, source: 'ruler', points: [ruler.pts[0], ruler.pts[ruler.pts.length - 1]].map(function (p) { return r1([p.x * f, p.y * f]); }), mm: ruler.kmax, local: { n: ruler.n, c: ruler.coef.map(function (v) { return v * f; }), kmax: ruler.kmax } },
       ruler: ruler && { pxPerMm: +(ruler.at(w / 2, h / 2) * f).toFixed(2), ticks: ruler.ticks, mm: ruler.kmax, confirmed: ruler.confirmed, tilt: +ruler.tilt.toFixed(3), line: [ruler.pts[0], ruler.pts[ruler.pts.length - 1]].map(function (p) { return [p.x * f, p.y * f]; }) } };
   }
-  return { VERSION: VERSION, detect: detect, calibrate: calibrate, _: { T: T, open: open, planes: planes, findRuler: findRuler, densities: densities, comps: comps, shape: shape, boxBlur: boxBlur, pctl: pctl, med: med } };
+  return { VERSION: VERSION, detect: detect, calibrate: calibrate, edit: edit, reset: reset, scaleFromPoints: scaleFromPoints, rescale: rescale, curve: curve, _: { T: T, open: open, planes: planes, findRuler: findRuler, densities: densities, comps: comps, shape: shape, boxBlur: boxBlur, pctl: pctl, med: med } };
 });

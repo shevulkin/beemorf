@@ -10,7 +10,7 @@ declare(strict_types=1);
  */
 class Schema
 {
-    public const VERSION = 17;
+    public const VERSION = 18;
 
     public static function createAll(): void
     {
@@ -278,6 +278,18 @@ class Schema
         // v12: роль «Науковець» (scientist). Лише додаємо значення в ENUM: наявні ролі й записи не змінюються.
         if (!str_contains((string)DB::val("SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'role'"), "'scientist'"))
             DB::query("ALTER TABLE users MODIFY role ENUM('amateur','pro','scientist','expert','admin') NOT NULL DEFAULT 'amateur'");
+        // v18: ключі змін з пристрою (робота без інтернету). Повтор того самого ключа після обриву звʼязку повертає
+        // збережену відповідь і не створює дубль. Лише нова таблиця; повторний запуск нічого не змінює.
+        DB::query("CREATE TABLE IF NOT EXISTS sync_ops (
+            id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            user_id INT UNSIGNED NOT NULL,
+            op_key VARCHAR(64) NOT NULL,
+            path VARCHAR(190) NOT NULL,
+            status VARCHAR(8) NOT NULL DEFAULT 'done',
+            result JSON NULL,
+            created_at DATETIME NOT NULL,
+            UNIQUE KEY uq_sync_op (user_id, op_key), KEY (created_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
         DB::query("REPLACE INTO meta (k, v) VALUES ('schema_version', ?)", [(string)self::VERSION]);
     }
 

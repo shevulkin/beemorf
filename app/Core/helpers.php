@@ -49,6 +49,7 @@ function now(): string { return date('Y-m-d H:i:s'); }
 
 function json_response($data, int $code = 200): never
 {
+    if (isset($GLOBALS['BM_OP_DONE'])) { $f = $GLOBALS['BM_OP_DONE']; unset($GLOBALS['BM_OP_DONE']); $f($data, $code); }
     http_response_code($code);
     header('Content-Type: application/json; charset=utf-8');
     header('Cache-Control: no-store');

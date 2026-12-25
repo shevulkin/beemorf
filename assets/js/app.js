@@ -88,9 +88,10 @@
     [/^\/help$/, help],
     [/^\/criteria$/, criteria],
     [/^\/cabinet$/, needUser(cabinet)],
-    [/^\/apiary\/(\d+)$/, needUser(apiary)],
-    [/^\/colony\/(\d+)$/, needUser(colony)],
-    [/^\/sample\/(\d+)(?:\/(\w+))?$/, needUser(sample)],
+    [/^\/apiary\/(-?\d+)$/, needUser(apiary)],
+    [/^\/colony\/(-?\d+)$/, needUser(colony)],
+    [/^\/sample\/(-?\d+)(?:\/(\w+))?$/, needUser(sample)],
+    [/^\/outbox$/, needUser(outboxPage)],
     [/^\/wing\/(\d+)$/, needUser(wingPage)],
     [/^\/print\/(\d+)$/, needUser(printPage)],
     [/^\/blank$/, blankForm],
@@ -225,26 +226,43 @@
 
   function nav(path) {
     path = path || location.hash.replace(/^#/, '').split('?')[0];
-    var items = [[PUB('quick'), L('Крило', 'Wing')]];
+    /* 1.26.0: на виду 4–5 головних пунктів, решта в «Ще» (на телефоні підписи більше не обрізаються). */
+    var items = [[PUB('quick'), L('Крило', 'Wing')]], more = [];
     if (S.me) {
       items.push(['#/proboscis', 'Хоботок']);
       items.push(['#/cabinet', 'Кабінет']);
-      items.push(['#/docs', 'Документи']);
-      if (isExpert()) items.push(['#/review', 'Рецензії']);
-      if (isStaff()) items.push(['#/orders', 'Замовлення']);
-      if (isAdmin()) items.push([S.accPending ? '#/admin/overview' : '#/admin', '<span class="nav-b">' + (window.innerWidth < 700 ? 'Адмін' : 'Адміністрування') +
+      if (isStaff()) (window.innerWidth < 700 ? more : items).push(['#/orders', 'Замовлення']);   // на телефоні 5 пунктів, щоб підписи не обрізались
+      more.push(['#/docs', 'Документи']);
+      if (isExpert()) more.push(['#/review', 'Рецензії']);
+      if (isAdmin()) more.push([S.accPending ? '#/admin/overview' : '#/admin', '<span class="nav-b">Адміністрування' +
         (S.accPending ? '<b class="nav-cnt" title="Запити на доступ">' + S.accPending + '</b>' : '') + '</span>']);
-      if (window.innerWidth >= 700) items.push([PUB('help'), 'Довідка']);
-      items.push(['#/profile', S.me.picture ? '<img class="avatar" src="' + esc(S.me.picture) + '" alt="Профіль" referrerpolicy="no-referrer">' : 'Профіль']);
-      if (window.innerWidth >= 700) items.push(['#/logout', 'Вийти']); // на телефоні вихід у Профілі, нижня панель тісна
+      more.push(['#/outbox', 'Чекає надсилання']);
+      more.push([PUB('help'), 'Довідка']);
+      more.push(['#/logout', 'Вийти']);
     } else {
       items.push([PUB('help'), L('Довідка', 'Help')]);
       items.push([loginHref(), (S.google ? '<span class="nav-login"><span class="g-ic">' + googleIcon() + '</span>' : '<span class="nav-login">') + L('Увійти', 'Sign in') + '</span>']);
     }
-    $nav.innerHTML = items.map(function (it) {
-      var active = it[0].charAt(0) === '#' ? ('#' + path).indexOf(it[0]) === 0 : it[0] === PUB(path.replace(/^\//, ''));
-      return '<a href="' + it[0] + '"' + (active ? ' class="on"' : '') + '>' + (it[1].charAt(0) === '<' ? it[1] : esc(it[1])) + '</a>';
-    }).join('');
+    var on = function (h) { return h.charAt(0) === '#' ? ('#' + path).indexOf(h) === 0 : h === PUB(path.replace(/^\//, '')); };
+    var a = function (it) { return '<a href="' + it[0] + '"' + (on(it[0]) ? ' class="on"' : '') + '>' + (it[1].charAt(0) === '<' ? it[1] : esc(it[1])) + '</a>'; };
+    var moreOn = more.some(function (it) { return on(it[0]); });
+    $nav.innerHTML = items.map(a).join('') +
+      (more.length ? '<span class="nav-more-w"><button type="button" class="nav-more' + (moreOn ? ' on' : '') + '" aria-expanded="false" aria-haspopup="true">Ще' +
+        (S.accPending ? '<b class="nav-cnt">' + S.accPending + '</b>' : '') + '</button></span>' : '') +
+      (S.me ? '<a href="#/profile"' + (on('#/profile') ? ' class="on"' : '') + '>' + (S.me.picture ? '<img class="avatar" src="' + esc(S.me.picture) + '" alt="Профіль" referrerpolicy="no-referrer">' : 'Профіль') + '</a>' : '');
+    // Список «Ще» живе поза меню: меню прокручується вбік, а на телефоні має розмиття, і те й те обрізало б список.
+    var pop = document.getElementById('nav-pop'); if (pop) pop.remove();
+    var mb = $nav.querySelector('.nav-more');
+    if (mb) {
+      pop = document.createElement('nav'); pop.id = 'nav-pop'; pop.className = 'nav-pop'; pop.hidden = true; pop.setAttribute('aria-label', 'Ще');
+      pop.innerHTML = more.map(a).join(''); document.body.appendChild(pop);
+      var shut = function () { pop.hidden = true; mb.setAttribute('aria-expanded', 'false'); document.removeEventListener('click', out, true); };
+      var out = function (e) { var t = e.target; if (!t.closest || !(t.closest('.nav-more-w') || t.closest('#nav-pop')) || t.closest('#nav-pop a')) setTimeout(shut, 0); };
+      mb.addEventListener('click', function () { if (!pop.hidden) return shut(); pop.hidden = false; mb.setAttribute('aria-expanded', 'true');
+        // Меню прокручується вбік (overflow), тож список ставимо поверх сторінки біля кнопки.
+        if (window.innerWidth > 700) { var rc = mb.getBoundingClientRect(); pop.style.top = (rc.bottom + 6) + 'px'; pop.style.right = Math.max(8, window.innerWidth - rc.right) + 'px'; } document.addEventListener('click', out, true); });
+      $nav.addEventListener('keydown', function (e) { if (e.key === 'Escape') shut(); });
+    }
   }
 
   // ───────────────────────────────────────────── сторінки ───
@@ -568,7 +586,7 @@
           var it = { id: ++Q.seq, file: f.name, rel: f.webkitRelativePath || f._rel || '', src: URL.createObjectURL(f), blob: f, st: 'wait', hash: hs[i] };
           have[hs[i]] = it; Q.items.push(it); Q.ack = false;
         });
-        if (dups.length) toast((dups.length === 1 ? 'Це фото вже є в списку, пропущено: ' : 'Вже є в списку, пропущено ' + dups.length + ' фото: ') + dups.slice(0, 3).join('; ') + (dups.length > 3 ? '…' : ''), true);
+        if (dups.length) toast(dups.length === 1 ? 'Це фото вже є в списку: ' + dups[0] : 'Вже є в списку, пропущено фото: ' + dups.length, true);
         render(); run();
       });
     }
@@ -862,9 +880,9 @@
       // Якщо жодне крило не виміряно, але ділянки знайдено, показуємо їх на карті з номерами й причинами, а не лише повідомлення.
       var cands = (mi.candidates || []).filter(function (c) { return c.kind === 'wing' && c.status !== 'other'; });
       var nm = cands.filter(function (c) { return c.status === 'not_measurable'; });
-      if (!ws.length && !nm.length && mi.wingLikeNotMeasured && mi.reasonText) { it.st = keep.st; it.pct = 100; it.multi = false; render(); run(); return toast(mi.reasonText, true); }
+      if (!ws.length && !nm.length && mi.wingLikeNotMeasured && mi.reasonText) { it.st = keep.st; it.pct = 100; it.multi = false; render(); run(); return toast('Окремих крил виміряти не вдалося.', true); }
       if (!ws.length && !nm.length && keep.st === 'need') { it.st = keep.st; it.pct = 100; render(); run(); return toast('Окремих крил на фото розпізнати не вдалося.', true); }
-      if (ws.length < 2 && !nm.length && keep.st !== 'need') { it.st = keep.st; it.pct = 100; it.multi = false; render(); run(); return toast('Знайдено лише одне крило. Якщо крил більше, розкладіть їх так, щоб вони не торкались.'); }
+      if (ws.length < 2 && !nm.length && keep.st !== 'need') { it.st = keep.st; it.pct = 100; it.multi = false; render(); run(); return toast('Знайдено лише одне крило. Крила не мають торкатися.'); }
       ws = ws.slice().sort(function (a, b) { return (a.n || 1e9) - (b.n || 1e9); });
       Q.maps = Q.maps || {};
       Q.maps[it.id] = { src: it.src, blob: it.blob, file: it.file, w: it.w, h: it.h, cands: cands, rule: mi.numbering || null };
@@ -1434,7 +1452,7 @@
     if (!fails.length) return '';
     var W = fails.map(failWhy), allKnown = W.every(function (w) { return w.known; }), why = {};
     W.forEach(function (w) { if (w.known) why[w.t + ' ' + w.a] = 1; });
-    var tips = Object.keys(why);
+    var tips = [];   // 1.26.0: відому причину вже видно в рядку фото, тут її не повторюємо
     return '<div class="q-help"><h4>' + (fails.length === 1 ? 'Сайт не зміг розпізнати одне фото' : 'Сайт не зміг розпізнати фото: ' + fails.length) + '. Ось що зазвичай допомагає.</h4>' +
       (tips.length ? '<ul>' + tips.map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ul>' : '') +
       (allKnown ? '' : '<p><b>' + (tips.length ? 'Для інших фото причину точно визначити не вдалося. ' : 'Причину точно визначити не вдалося. ') + 'Найчастіше це:</b></p><ul>' +
@@ -2291,6 +2309,65 @@
   }
 
   // ───────────────────────────────────────────── кабінет ───
+  /* Створене без мережі (1.26.0): запис одразу видно в списках на пристрої з позначкою «не надіслано»,
+     а його сторінка відкривається з копії. Справжній номер дасть сервер після надсилання. */
+  var PEND_TOAST = 'Збережено на цьому пристрої. Надішлеться, щойно буде звʼязок і вхід.';
+  function pendNote(what) { return '<div class="callout warn small">⏳ ' + what + ' ще не надіслано на сервер: вона збережена на цьому пристрої й надішлеться, щойно буде звʼязок і вхід. <a href="#/outbox">Чекає надсилання</a></div>'; }
+  function cacheEdit(p, fn) { return BMApi.cached(p).then(function (c) { var d = c ? c.data : null; d = fn(d); if (d) return BMApi.putCache(p, d); }); }
+  function offAdd(kind, it, parent, grand) {
+    var pend = { _pending: true }, w = [];
+    if (kind === 'apiary') {
+      w.push(cacheEdit('/apiaries', function (d) { d = d || { ok: true, items: [] }; d.items.push(Object.assign({ n_colonies: 0 }, it, pend)); return d; }));
+      w.push(cacheEdit('/apiaries/' + it.id + '/colonies', function () { return { ok: true, apiary: it, items: [] }; }));
+    }
+    if (kind === 'colony') {
+      var ap = parent || { id: it.apiary_id, name: '' };
+      w.push(cacheEdit('/apiaries/' + it.apiary_id + '/colonies', function (d) { if (!d) return null; d.items.push(Object.assign({ n_samples: 0 }, it, pend)); return d; }));
+      w.push(cacheEdit('/analytics/colonies', function (d) { d = d || { ok: true, items: [], min_bees: 30 }; d.items.push({ id: it.id, code: it.code, apiary: ap.name, size: { k: '', t: 'не надіслано' }, _pending: true }); return d; }));
+      w.push(cacheEdit('/colonies/' + it.id + '/samples', function () { return { ok: true, colony: it, apiary: { id: ap.id, name: ap.name }, items: [] }; }));
+    }
+    if (kind === 'sample') {
+      var col = parent || { id: it.colony_id, code: '' }, apx = grand || { id: col.apiary_id, name: '' };
+      var s = Object.assign({ status: 'draft', purpose: 'O', created_at: new Date().toISOString().slice(0, 19).replace('T', ' '), passport: null, morph_manual: null }, it, pend);
+      w.push(cacheEdit('/colonies/' + it.colony_id + '/samples', function (d) { if (!d) return null; d.items.push(s); return d; }));
+      w.push(cacheEdit('/samples/' + it.id, function () { return { ok: true, sample: s, colony: col, apiary: apx, wings: [], traits: [], dna: [], summary: {}, morph: null, can_edit: true, can_wings: true }; }));
+    }
+    return Promise.all(w);
+  }
+  /* «Чекає надсилання»: усе, що зберігається на пристрої й ще не потрапило в базу, з причиною. Конфлікт вирішує людина. */
+  function outboxPage() {
+    set('<h1>Чекає надсилання</h1><p class="muted">Зміни, збережені на цьому пристрої. Вони йдуть у базу по черзі, щойно є звʼязок і вхід; сервер щоразу перевіряє права й не створює дублів.</p><div id="ob"><p class="muted">Завантаження…</p></div>');
+    var draw = function () {
+      BMApi.outItems().then(function (a) {
+        var host = qs('#ob'); if (!host) return;
+        if (!a.length) { host.innerHTML = '<div class="empty">Усе надіслано. На пристрої нічого не чекає.</div>'; return; }
+        var byTmp = {}; a.forEach(function (x) { if (x.tmp) byTmp[x.tmp] = x; });
+        host.innerHTML = '<div class="btns"><button class="btn primary" id="ob-send">Надіслати зараз</button><button class="btn" id="ob-file">Зберегти файлом</button></div><ul class="list ob-list">' + a.map(function (x) {
+          var st, act = '';
+          if (x.conflict) {
+            var ex = x.conflict.existing || {};
+            st = '<span class="badge warn">конфлікт</span> ' + esc(x.conflict.error || '');
+            if (x.conflict.kind === 'colony_code') act = '<button class="btn sm" data-ob="same" data-id="' + x.id + '">Це та сама сімʼя № ' + esc(ex.code || '') + '</button>';
+            act += '<button class="btn sm" data-ob="rename" data-id="' + x.id + '">Змінити ' + (x.conflict.kind === 'colony_code' ? 'номер' : 'код') + '</button>';
+          } else if (x.rej) { st = '<span class="badge bad">не прийнято</span> ' + esc(x.rej.error || ''); act = '<button class="btn sm" data-ob="retry" data-id="' + x.id + '">Спробувати ще</button>'; }
+          else if (x.missing && x.missing.length) { var p = byTmp[x.missing[0]]; st = '<span class="badge">чекає</span> спершу має надіслатися ' + esc(p ? p.label : 'батьківський запис'); }
+          else st = '<span class="badge">у черзі</span>';
+          return '<li><div class="grow"><div class="title">' + esc(x.label || x.path) + '</div><div class="small">' + st + '</div><div class="small muted">збережено ' + esc(new Date(x.at).toLocaleString('uk-UA')) + '</div>' +
+            (act ? '<div class="btns">' + act + '</div>' : '') + '</div></li>';
+        }).join('') + '</ul>';
+        qs('#ob-send').addEventListener('click', function () { BMApi.flush().then(draw); });
+        qs('#ob-file').addEventListener('click', function () { BMApi.exportOut().then(function (j) { download('beemorf-chekaie-nadsylannia-' + localDay() + '.json', 'application/json', j); }); });
+        qsa('[data-ob]', host).forEach(function (b) { b.addEventListener('click', function () {
+          var how = b.getAttribute('data-ob'), id = +b.getAttribute('data-id'), val = null;
+          if (how === 'rename') { val = window.prompt('Новий номер чи код:'); if (!val || !val.trim()) return; val = val.trim(); }
+          if (how === 'same' && !window.confirm('Використати сімʼю, яка вже є на пасіці? Проби й виміри з цього пристрою підуть у неї, другої сімʼї з тим самим номером не буде.')) return;
+          BMApi.resolveConflict(id, how, val).then(draw);
+        }); });
+      });
+    };
+    draw();
+    window.addEventListener('bm-flushed', function h() { if (!qs('#ob')) return window.removeEventListener('bm-flushed', h); draw(); });
+  }
   function cabinet() {
     set('<h1>Мої пасіки</h1><div id="fam-pick"></div><div id="list"><p class="muted">Завантаження…</p></div>' +
       '<div class="btns"><button class="btn primary" id="add">+ Додати пасіку</button></div><div id="form"></div><div id="ord-mine"></div><div id="fam-all"></div>' +
@@ -2357,12 +2434,14 @@
           if (nb) nb.addEventListener('click', function () {
             var apId = aps.length > 1 ? +qs('#fp-ap', host).value : aps[0].id;
             nb.disabled = true;
-            BMApi.post('/colonies', { apiary_id: apId, code: code }).then(function (d) { toast('Сімʼю № ' + code + ' додано'); onPick(d.item); }).catch(function (e) { nb.disabled = false; fail(e); });
+            BMApi.create('/colonies', { apiary_id: apId, code: code }, { kind: 'colony', label: 'сімʼя № ' + code }).then(function (d) {
+              (d.queued ? offAdd('colony', d.item, aps.filter(function (a) { return +a.id === +apId; })[0]) : Promise.resolve()).then(function () {
+                toast(d.queued ? PEND_TOAST : 'Сімʼю № ' + code + ' додано'); onPick(d.item); }); }).catch(function (e) { nb.disabled = false; fail(e); });
           });
         }
       }
       qsa('.fp-row', list).forEach(function (b) { b.addEventListener('click', function () {
-        var id = +b.getAttribute('data-id'); onPick(cols.filter(function (c) { return c.id === id; })[0]); }); });
+        var id = +b.getAttribute('data-id'); onPick(cols.filter(function (c) { return +c.id === id; })[0]); }); });
     };
     inp.addEventListener('input', draw);
     inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); if (found.length === 1 || (found.length && norm(found[0].code) === norm(inp.value))) onPick(found[0]); } });
@@ -2394,7 +2473,11 @@
     });
     f.addEventListener('submit', function (e) {
       e.preventDefault();
-      BMApi.post('/apiaries' + (a.id ? '/' + a.id : ''), formData(f)).then(function (d) { toast('Збережено'); done(d.item); }).catch(fail);
+      if (a.id < 0) return toast('Пасіку ще не надіслано на сервер: змінити її можна після надсилання.', true);
+      if (a.id) return BMApi.post('/apiaries/' + a.id, formData(f)).then(function (d) { toast('Збережено'); done(d.item); }).catch(fail);
+      var body = formData(f);
+      BMApi.create('/apiaries', body, { kind: 'apiary', label: 'пасіка «' + body.name + '»' }).then(function (d) {
+        (d.queued ? offAdd('apiary', d.item) : Promise.resolve()).then(function () { toast(d.queued ? PEND_TOAST : 'Збережено'); done(d.item); }); }).catch(fail);
     });
     var del = qs('#del', host);
     if (del) del.addEventListener('click', function () {
@@ -2456,8 +2539,9 @@
             esc(c.breed_declared || 'раса не вказана') + ' · проб: ' + c.n_samples + '</div></div><span class="chev"></span></a></li>';
         }).join('') + '</ul>' : '<div class="empty">Ще немає сімей.</div>') +
         '<div class="btns"><button class="btn primary" id="addc">+ Додати сімʼю</button><button class="btn" id="edit">Змінити пасіку</button></div><div id="form"></div>');
-      qs('#addc').addEventListener('click', function () { colonyForm(qs('#form'), { apiary_id: id }, function (c) { location.hash = '#/colony/' + c.id; }); });
+      qs('#addc').addEventListener('click', function () { colonyForm(qs('#form'), { apiary_id: +id, _apiary: a }, function (c) { location.hash = '#/colony/' + c.id; }); });
       qs('#edit').addEventListener('click', function () { apiaryForm(qs('#form'), a, function () { apiary(id); }); });
+      if (+id < 0) qs('#form').insertAdjacentHTML('beforebegin', pendNote('Пасіку'));
     }).catch(fail);
   }
 
@@ -2582,7 +2666,10 @@
     f.addEventListener('submit', function (e) {
       e.preventDefault();
       var body = formData(f); body.apiary_id = c.apiary_id;
-      BMApi.post('/colonies' + (c.id ? '/' + c.id : ''), body).then(function (d) { toast('Збережено'); done(d.item); }).catch(fail);
+      if (c.id < 0) return toast('Сімʼю ще не надіслано на сервер: змінити її можна після надсилання.', true);
+      if (c.id) return BMApi.post('/colonies/' + c.id, body).then(function (d) { toast('Збережено'); done(d.item); }).catch(fail);
+      BMApi.create('/colonies', body, { kind: 'colony', label: 'сімʼя № ' + body.code }).then(function (d) {
+        (d.queued ? offAdd('colony', d.item, c._apiary) : Promise.resolve()).then(function () { toast(d.queued ? PEND_TOAST : 'Збережено'); done(d.item); }); }).catch(fail);
     });
     var del = qs('#del', host);
     if (del) del.addEventListener('click', function () {
@@ -2602,13 +2689,14 @@
             badge(STATUS, s.status) + '</div><div class="small muted">відбір ' + esc(s.date ? fmtDay(s.date) : fmtDay(String(s.created_at).slice(0, 10))) + (s.analyzed_at ? ' · аналіз ' + esc(fmtDay(s.analyzed_at)) : '') + ' · крил: ' + s.n_wings + '</div></div><span class="chev"></span></a></li>';
         }).join('') + '</ul>' : '<div class="empty">Ще немає проб.</div>') +
         '<div class="btns"><button class="btn primary" id="adds">+ Нова проба</button><button class="btn" id="edit">Змінити сімʼю</button></div><div id="form"></div>');
+      if (+id < 0) qs('#form').insertAdjacentHTML('beforebegin', pendNote('Сімʼю'));
       qs('#adds').addEventListener('click', function () {
         var year = new Date().getFullYear();
-        sampleForm(qs('#form'), { colony_id: id, purpose: 'O', date: localDay(),
+        sampleForm(qs('#form'), { colony_id: +id, _colony: c, _apiary: d.apiary, purpose: 'O', date: localDay(),
           code: 'UA-' + year + '-' + String(c.code).replace(/\W+/g, '') + '-' + (d.items.length + 1) }, function (s) { location.hash = '#/sample/' + s.id; });
       });
       qs('#edit').addEventListener('click', function () { colonyForm(qs('#form'), c, function () { colony(id); }); });
-      familyBlock(qs('#fam'), id);
+      if (+id < 0) qs('#fam').innerHTML = '<p class="muted small">Аналітика зʼявиться, коли сімʼю буде надіслано.</p>'; else familyBlock(qs('#fam'), id);
     }).catch(fail);
   }
 
@@ -2635,7 +2723,10 @@
       var all = formData(f), body = { passport: Object.assign({}, passport) };
       Object.keys(all).forEach(function (k) { if (k.indexOf('p_') === 0) body.passport[k.slice(2)] = all[k]; else body[k] = all[k]; });
       body.colony_id = s.colony_id;
-      BMApi.post('/samples' + (s.id ? '/' + s.id : ''), body).then(function (d) { toast('Збережено'); done(d.item); }).catch(fail);
+      if (s.id < 0) return toast('Пробу ще не надіслано на сервер: змінити її можна після надсилання.', true);
+      if (s.id) return BMApi.post('/samples/' + s.id, body).then(function (d) { toast('Збережено'); done(d.item); }).catch(fail);
+      BMApi.create('/samples', body, { kind: 'sample', label: 'проба ' + body.code }).then(function (d) {
+        (d.queued ? offAdd('sample', d.item, s._colony, s._apiary) : Promise.resolve()).then(function () { toast(d.queued ? PEND_TOAST : 'Збережено'); done(d.item); }); }).catch(fail);
     });
     var del = qs('#del', host);
     if (del) del.addEventListener('click', function () {
@@ -2681,12 +2772,15 @@
       tabs.push(['passport', 'Паспорт']);
       if (full()) { tabs.push(['conclusion', 'Висновок']); tabs.push(['dna', 'ДНК']); }
       tabs.push(['export', 'Друк і вивантаження']);
+      // Проба, створена без мережі: поки її не надіслано, лише фото крил і ознаки тіла (обидва стають у чергу).
+      if (+id < 0) { tabs = [['wings', 'Крила'], ['body', 'Ознаки тіла']]; if (tab !== 'body') tab = 'wings'; }
       set('<div class="crumbs"><a href="#/cabinet">Пасіки</a> › <a href="#/apiary/' + d.apiary.id + '">' + esc(d.apiary.name) + '</a> › ' +
         '<a href="#/colony/' + d.colony.id + '">сімʼя № ' + esc(d.colony.code) + '</a></div>' +
         '<h1>Проба ' + esc(s.code) + ' <span class="badge ' + (s.purpose === 'P' ? 'p' : '') + '">' + (s.purpose === 'P' ? 'P племінне' : 'O ознайомче') + '</span> ' + badge(STATUS, s.status) + '</h1>' + sampleDates(d) +
         '<nav class="tabs">' + tabs.map(function (t) { return '<a href="#/sample/' + id + '/' + t[0] + '"' + (t[0] === tab ? ' class="on"' : '') + '>' + t[1] + '</a>'; }).join('') + '</nav>' +
         '<div id="tab"></div>');
       var host = qs('#tab');
+      if (+id < 0) host.insertAdjacentHTML('beforebegin', pendNote('Пробу'));
       // Науковець, якому доручено дослідження, додає фото крил у пробу клієнта (лише вкладка «Крила»).
       if (d.can_wings && !edit && (tab === 'wings' || !tab)) { edit = true; host.insertAdjacentHTML('beforebegin', '<p class="callout small">Ви досліджуєте цю пробу за замовленням: можна додавати фото крил і виправляти точки. Номер бджоли на фото має збігатися з номером у вимірах.</p>'); }
       ({ wings: tabWings, result: tabResult, body: tabBody, passport: tabPassport, conclusion: tabConclusion, dna: tabDna, export: tabExport }[tab] || tabWings)(host, d, id, edit);
@@ -2775,7 +2869,7 @@
       var have = {}; d.wings.forEach(function (w) { if (w.sha256) have[w.sha256] = w; });
       localStorage.setItem('bm-arch-' + id, arch);
       function next() {
-        if (i >= files.length) { toast('Додано: ' + okN + (qN ? ' (без мережі: ' + qN + ' збережено на цьому пристрої, зʼявляться в пробі після надсилання)' : '') + (dupN ? '; вже були в пробі, пропущено: ' + dupN : '') + (roughN ? '; на нечітких фото точки треба поставити вручну: ' + roughN : ''), !!(dupN || roughN) && !okN); sample(id, 'wings'); return; }
+        if (i >= files.length) { toast('Додано: ' + okN + (qN ? ', з них чекають надсилання ' + qN : '') + (dupN ? '. Повтори пропущено: ' + dupN : '') + (roughN ? '. Точки вручну: ' + roughN : '') + '.', !!(dupN || roughN) && !okN); sample(id, 'wings'); return; }
         var f = files[i++];
         st.innerHTML = '<div class="small">' + i + ' з ' + files.length + ': ' + esc(f.name) + ', розставляю точки…</div><div class="progress"><i></i></div>';
         // Те саме фото (за вмістом) у пробі вдруге не розпізнаємо й не надсилаємо.
@@ -3408,11 +3502,12 @@
     var lw = Math.max(2, cv.width / 400);
     if (o.r.ruler && o.r.ruler.line) { x.strokeStyle = '#1e88e5'; x.lineWidth = lw; x.beginPath(); x.moveTo(o.r.ruler.line[0][0] * k, o.r.ruler.line[0][1] * k); x.lineTo(o.r.ruler.line[1][0] * k, o.r.ruler.line[1][1] * k); x.stroke(); }
     o.P.forEach(function (p) {
-      var ok = p.status === 'ok' && p.lengthMm != null, col = ok ? '#2e7d32' : '#e65100', b = p.box;
+      var ok = p.status === 'ok' && p.lengthMm != null, col = ok ? '#2e7d32' : '#e65100', b = p.box || [p.cx - 20, p.cy - 20, p.cx + 20, p.cy + 20];
       x.strokeStyle = col; x.lineWidth = lw;
       if (p.poly && p.poly.length === 4) { x.beginPath(); p.poly.forEach(function (q, j) { x[j ? 'lineTo' : 'moveTo'](q[0] * k, q[1] * k); }); x.closePath(); x.stroke(); }
       else x.strokeRect(b[0] * k, b[1] * k, (b[2] - b[0]) * k, (b[3] - b[1]) * k);
-      if (p.path && p.path.length > 1) { x.beginPath(); p.path.forEach(function (q, j) { x[j ? 'lineTo' : 'moveTo'](q[0] * k, q[1] * k); }); x.stroke(); }
+      var ln = p.manual && p.points && window.BMObjects ? window.BMObjects.curve(p.points) : p.path;
+      if (ln && ln.length > 1) { x.beginPath(); ln.forEach(function (q, j) { x[j ? 'lineTo' : 'moveTo'](q[0] * k, q[1] * k); }); x.stroke(); }
       // Номер на білій підкладці біля верхнього лівого кута, щоб читався на будь-якому тлі.
       var fs = Math.max(14, cv.width / 50), tx = b[0] * k, ty = Math.max(fs + 2, b[1] * k - 4), w = x.measureText ? 0 : 0;
       x.font = 'bold ' + fs + 'px sans-serif'; w = x.measureText(p.label).width;
@@ -3421,12 +3516,138 @@
     });
     return cv.toDataURL('image/jpeg', 0.85);
   }
+  /* Ручна правка точок хоботка (objects.js 0.4.0). Перетягування мишею чи пальцем, лупа під пальцем, стрілки клавіатури.
+     Точка 1 - основа підборіддя, 5 - край ложечки; довжина перераховується одразу (BMObjects.edit, без повторного аналізу).
+     Масштаб можна задати двома точками на лінійці. Координати - у пікселях фото, яке бачив модуль (o.canvas). */
+  var objLib = null;
+  function needObjects() {
+    if (window.BMObjects && window.BMObjects.edit) return Promise.resolve(window.BMObjects);
+    if (objLib) return objLib;
+    objLib = new Promise(function (res, rej) {
+      var sc = document.createElement('script'); sc.src = document.body.getAttribute('data-objects');
+      sc.onload = function () { window.BMObjects && window.BMObjects.edit ? res(window.BMObjects) : rej(new Error('Модуль хоботків застарий.')); };
+      sc.onerror = function () { objLib = null; rej(new Error('Модуль хоботків не завантажився.')); }; document.head.appendChild(sc);
+    });
+    return objLib;
+  }
+  function objSync(o) {   // список хоботків з відповіді модуля, за номером
+    o.P = (o.r.objects || []).filter(function (q) { return q.kind === 'proboscis'; }).sort(function (a, b) { return (a.n || 0) - (b.n || 0); });
+    o.P.forEach(function (q) { if (q.cx == null && q.box) { q.cx = (q.box[0] + q.box[2]) / 2; q.cy = (q.box[1] + q.box[3]) / 2; } if (q.boxLengthPx == null && q.box) q.boxLengthPx = Math.max(q.box[2] - q.box[0], q.box[3] - q.box[1]); });
+  }
+  function objPut(o, old, nw) {
+    var i = o.r.objects.indexOf(old);
+    if (nw && nw.bee == null && old && old.bee != null) nw.bee = old.bee;
+    if (i >= 0) { if (nw) o.r.objects[i] = nw; else o.r.objects.splice(i, 1); } else if (nw) o.r.objects.push(nw);
+    objSync(o);
+  }
+  function objLenTxt(q) { return q && q.lengthMm != null && (q.status === 'ok' || q.status === 'range') ? fmt(q.lengthMm, q.digits === 2 ? 2 : 1) + ' мм ± ' + fmt(Math.max(q.digits === 2 ? 0.01 : 0.1, q.errMm || 0), q.digits === 2 ? 2 : 1) + ' мм' : q && q.lengthPx ? 'масштабу немає, ' + Math.round(q.lengthPx) + ' пікс.' : '–'; }
+  /* mode: 'pts' (точки хоботка p; p = null - новий хоботок) або 'scale' (дві точки на лінійці). onDone(o) після «Готово». */
+  function objEditor(o, p, mode, onDone) {
+    needObjects().then(function (BO) {
+      var C0 = o.canvas, W = C0.width, H = C0.height, orig = p, cur = p, moved = false;
+      var pts;
+      if (mode === 'scale') pts = o.r.scale && o.r.scale.points ? o.r.scale.points.map(function (q) { return q.slice(); }) : [[W * 0.4, H * 0.5], [W * 0.6, H * 0.5]];
+      else if (p && p.points) pts = p.points.map(function (q) { return q.slice(); });
+      else { var L = Math.min(W, H) * 0.25; pts = [0, 1, 2, 3, 4].map(function (i) { return [W / 2 - L / 2 + L * i / 4, H / 2]; }); }
+      var mm = String((o.r.scale && o.r.scale.mm) || 10).replace('.', ',');
+      var ov = document.createElement('div'); ov.className = 'pe-ov'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true');
+      ov.innerHTML = '<div class="pe-box"><div class="pe-head"><b>' + (mode === 'scale' ? 'Масштаб за лінійкою' : esc(p ? p.label : 'Новий хоботок') + ': точки') + '</b>' +
+        '<span class="pe-zoom"><button type="button" class="btn sm" data-z="-1" aria-label="Зменшити">−</button><button type="button" class="btn sm" data-z="1" aria-label="Збільшити">+</button></span></div>' +
+        '<p class="small pe-hint">' + (mode === 'scale' ? 'Поставте дві точки на рисках лінійки й укажіть відстань між ними.' : 'Перетягніть точки: <b>1</b> - основа підборіддя, <b>5</b> - край ложечки, між ними - уздовж хоботка.' + (window.matchMedia && matchMedia('(pointer: fine)').matches ? ' Стрілки рухають вибрану точку, коліщатко збільшує.' : ' Кнопка «+» збільшує, під пальцем зʼявляється лупа; фото можна посунути пальцем.')) + '</p>' +
+        '<div class="pe-view"><canvas></canvas><canvas class="pe-loupe" width="140" height="140" hidden></canvas></div>' +
+        '<p class="pe-info" aria-live="polite"></p>' +
+        (mode === 'scale' ? '<div class="field pe-mm"><label for="pe-mm">Відстань між точками, мм</label><input id="pe-mm" inputmode="decimal" value="' + esc(mm) + '"></div>' : '') +
+        '<div class="btns"><button type="button" class="btn primary" id="pe-ok">Готово</button>' +
+        (mode === 'scale' ? (o.r.scaleAuto !== undefined ? '<button type="button" class="btn" id="pe-auto">Повернути автоматичний масштаб</button>' : '')
+          : (p && p.manual ? '<button type="button" class="btn" id="pe-auto">Повернути автоматичні</button>' : '')) +
+        '<button type="button" class="btn" id="pe-no">Скасувати</button></div></div>';
+      document.body.appendChild(ov);
+      var cv = qs('.pe-view canvas', ov), lp = qs('.pe-loupe', ov), info = qs('.pe-info', ov), x = cv.getContext('2d');
+      var vw, vh, sc, ox, oy, sel = mode === 'scale' ? 0 : 4, drag = null;
+      var fit = function () {
+        vw = cv.width = Math.min(ov.clientWidth - 24, 1000); vh = cv.height = Math.max(240, Math.min(window.innerHeight * 0.6, 720));
+        var xs = pts.map(function (q) { return q[0]; }), ys = pts.map(function (q) { return q[1]; });
+        var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs), y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys), pad = Math.max(40, (x1 - x0 + y1 - y0) * 0.25);
+        sc = Math.min(vw / (x1 - x0 + 2 * pad), vh / (y1 - y0 + 2 * pad), 8); ox = (x0 + x1) / 2 - vw / 2 / sc; oy = (y0 + y1) / 2 - vh / 2 / sc;
+      };
+      var S = function (q) { return [(q[0] - ox) * sc, (q[1] - oy) * sc]; };
+      var errPx = function () { return Math.max(1, 2 / sc); };
+      var calc = function () {
+        if (mode === 'scale') { var d = Math.hypot(pts[0][0] - pts[1][0], pts[0][1] - pts[1][1]), v = parseFloat(String(qs('#pe-mm', ov).value).replace(',', '.'));
+          info.textContent = v > 0 ? 'Масштаб: ' + fmt(d / v, 1) + ' пікселів на мм' : 'Укажіть відстань у мм.'; return; }
+        if (!moved && p) { info.innerHTML = 'Зараз: <b>' + esc(objLenTxt(p)) + '</b>' + (p.manual ? ' (виправлено вручну)' : ' (автоматично)'); return; }
+        var r = BO.edit(o.r, orig, pts, { pointErrPx: errPx() });
+        if (r.error) { info.textContent = r.error === 'too_short' ? 'Точки надто близько одна до одної.' : 'Не вдалося порахувати: ' + r.error; cur = null; return; }
+        cur = r; info.innerHTML = 'Довжина: <b>' + esc(objLenTxt(r)) + '</b>' + (r.status === 'range' ? ' <span class="bad-t">поза звичними межами</span>' : '') + (r.comparable === false ? ' <span class="muted">(не для норм)</span>' : '');
+      };
+      var paint = function () {
+        x.setTransform(1, 0, 0, 1, 0, 0); x.fillStyle = '#222'; x.fillRect(0, 0, vw, vh);
+        x.setTransform(sc, 0, 0, sc, -ox * sc, -oy * sc); x.imageSmoothingEnabled = sc < 2; x.drawImage(C0, 0, 0);
+        x.setTransform(1, 0, 0, 1, 0, 0);
+        var line = mode === 'scale' ? pts : BO.curve(pts);
+        x.strokeStyle = mode === 'scale' ? '#1e88e5' : '#ffb300'; x.lineWidth = 2; x.beginPath(); line.forEach(function (q, j) { var s2 = S(q); x[j ? 'lineTo' : 'moveTo'](s2[0], s2[1]); }); x.stroke();
+        pts.forEach(function (q, j) { var s2 = S(q); x.beginPath(); x.arc(s2[0], s2[1], j === sel ? 11 : 9, 0, 7); x.fillStyle = j === sel ? 'rgba(255,179,0,.95)' : 'rgba(255,255,255,.9)'; x.fill();
+          x.lineWidth = 2; x.strokeStyle = '#111'; x.stroke(); x.fillStyle = '#111'; x.font = 'bold 12px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(mode === 'scale' ? (j ? 'Б' : 'А') : j + 1, s2[0], s2[1]); });
+      };
+      var loupe = function (q, at) {   // лупа: 3× навколо точки, у кутку подалі від пальця
+        if (!q) { lp.hidden = true; return; } lp.hidden = false; var lx = lp.getContext('2d'), z = Math.max(3, sc * 3), r = 70;
+        lp.style.left = (at[0] < vw / 2 ? vw - 150 : 10) + 'px'; lp.style.top = '10px';
+        lx.setTransform(1, 0, 0, 1, 0, 0); lx.fillStyle = '#222'; lx.fillRect(0, 0, 140, 140); lx.setTransform(z, 0, 0, z, r - q[0] * z, r - q[1] * z); lx.imageSmoothingEnabled = false; lx.drawImage(C0, 0, 0);
+        lx.setTransform(1, 0, 0, 1, 0, 0); lx.strokeStyle = '#ffb300'; lx.lineWidth = 1.5; lx.beginPath(); lx.moveTo(r - 12, r); lx.lineTo(r + 12, r); lx.moveTo(r, r - 12); lx.lineTo(r, r + 12); lx.stroke();
+      };
+      var pos = function (e) { var b = cv.getBoundingClientRect(); return [(e.clientX - b.left) * vw / b.width, (e.clientY - b.top) * vh / b.height]; };
+      cv.addEventListener('pointerdown', function (e) {
+        var m = pos(e), best = -1, bd = e.pointerType === 'touch' ? 30 : 18;
+        pts.forEach(function (q, j) { var s2 = S(q), d = Math.hypot(s2[0] - m[0], s2[1] - m[1]); if (d < bd) { bd = d; best = j; } });
+        cv.setPointerCapture(e.pointerId);
+        if (best >= 0) { sel = best; drag = { pt: best, dx: S(pts[best])[0] - m[0], dy: S(pts[best])[1] - m[1] }; loupe(pts[best], m); }
+        else drag = { pan: true, m: m, ox: ox, oy: oy };
+        paint(); e.preventDefault();
+      });
+      cv.addEventListener('pointermove', function (e) {
+        if (!drag) return; var m = pos(e);
+        if (drag.pan) { ox = drag.ox - (m[0] - drag.m[0]) / sc; oy = drag.oy - (m[1] - drag.m[1]) / sc; paint(); return; }
+        var q = [Math.max(0, Math.min(W - 1, (m[0] + drag.dx) / sc + ox)), Math.max(0, Math.min(H - 1, (m[1] + drag.dy) / sc + oy))];
+        pts[drag.pt] = q; moved = true; paint(); loupe(q, m); calc();
+      });
+      var up = function () { drag = null; loupe(null); }; cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+      cv.addEventListener('wheel', function (e) { e.preventDefault(); var m = pos(e), k = e.deltaY < 0 ? 1.25 : 0.8, wx = m[0] / sc + ox, wy = m[1] / sc + oy; sc = Math.max(0.05, Math.min(16, sc * k)); ox = wx - m[0] / sc; oy = wy - m[1] / sc; paint(); }, { passive: false });
+      qsa('[data-z]', ov).forEach(function (b) { b.addEventListener('click', function () { var k = +b.getAttribute('data-z') > 0 ? 1.4 : 0.7, cx2 = vw / 2 / sc + ox, cy2 = vh / 2 / sc + oy; sc = Math.max(0.05, Math.min(16, sc * k)); ox = cx2 - vw / 2 / sc; oy = cy2 - vh / 2 / sc; paint(); }); });
+      var key = function (e) {
+        if (e.key === 'Escape') return close();
+        var d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]; if (!d || /INPUT/.test((e.target || {}).tagName)) return;
+        e.preventDefault(); var st = (e.shiftKey ? 5 : 1) / Math.max(1, sc); pts[sel] = [pts[sel][0] + d[0] * st, pts[sel][1] + d[1] * st]; moved = true; paint(); calc();
+      };
+      var close = function () { document.removeEventListener('keydown', key); window.removeEventListener('hashchange', close); ov.remove(); };
+      document.addEventListener('keydown', key); window.addEventListener('hashchange', close);   // перехід на іншу сторінку чи «Назад» закриває редактор
+      var mi = qs('#pe-mm', ov); if (mi) mi.addEventListener('input', calc);
+      qs('#pe-no', ov).addEventListener('click', close);
+      var au = qs('#pe-auto', ov); if (au) au.addEventListener('click', function () {
+        if (mode === 'scale') { o.r = BO.rescale(o.r, null); objSync(o); }
+        else objPut(o, p, BO.reset(o.r, p));
+        close(); onDone(o);
+      });
+      qs('#pe-ok', ov).addEventListener('click', function () {
+        if (mode === 'scale') {
+          var v = parseFloat(String(mi.value).replace(',', '.')), Sc = BO.scaleFromPoints(pts[0], pts[1], v, { width: W, height: H, pointErrPx: errPx() });
+          if (!Sc || Sc.error) return toast(Sc && Sc.error === 'mm_required' ? 'Укажіть відстань між точками в мм.' : 'Не вдалося задати масштаб.', true);
+          o.r = BO.rescale(o.r, Sc); objSync(o); close(); onDone(o); return;
+        }
+        if (!moved && p) { close(); return; }
+        if (!cur) return toast('Точки стоять неправильно: див. підказку під фото.', true);
+        objPut(o, orig, cur); close(); onDone(o);
+      });
+      fit(); paint(); calc(); cv.focus && cv.focus();
+    }).catch(function (e) { toast(e.message, true); });
+  }
   /* Окремий розділ «Хоботок» (1.25.0, пробна версія): фото препарату зі шкалою або огляд, одразу результат без дослідження.
      Той самий модуль objects.js, що й у вимірах дослідження: номери Х1, Х2…, рівень якості, експорт CSV. Фото не надсилається. */
   var PB = { om: 'labium', tick: '0,1', scale: null, obj: null, file: '' };
   function pbQual(p) {
-    if (p.status === 'ok' && p.lengthMm != null && p.comparable === true) return { lv: 'reliable', text: 'Довжину виміряно за шкалою, похибка ±' + fmt(p.errMm, p.digits === 2 ? 2 : 1) + ' мм.' };
-    if (p.status === 'ok' && p.lengthMm != null) return { lv: 'quick', text: 'Видима частина хоботка на огляді, з нормами не порівнюємо.' };
+    var hand = p.manual ? ' Точки виправлено вручну.' : '';
+    if (p.status === 'range' && p.lengthMm != null) return { lv: 'quick', text: 'Довжина поза звичними межами, перевірте точки й масштаб.' + hand };
+    if (p.status === 'ok' && p.lengthMm != null && p.comparable === true) return { lv: 'reliable', text: 'Довжину виміряно за шкалою, похибка ±' + fmt(p.errMm, p.digits === 2 ? 2 : 1) + ' мм.' + hand };
+    if (p.status === 'ok' && p.lengthMm != null) return { lv: 'quick', text: (p.partial ? 'Хоботок обрізаний або кінчик закритий, з нормами не порівнюємо.' : 'Видима частина хоботка на огляді, з нормами не порівнюємо.') + hand };
     var w = OBJ_WHY[p.status]; return { lv: 'none', text: w ? w.charAt(0).toUpperCase() + w.slice(1) + '.' : 'Довжину не виміряно.' };
   }
   function proboscisPage() {
@@ -3449,13 +3670,16 @@
       else if (o && o.error) h += '<div class="card"><p class="bad-t">Не вдалося обробити фото: ' + esc(o.error) + '</p></div>';
       else if (o && o.r && o.r.error) h += '<div class="card"><p class="bad-t">' + esc(OBJ_ERR[o.r.error] || o.r.error) + '.</p></div>';
       else if (o && o.r) {
-        var r = o.r, ppm = o.scale ? o.scale.pxPerMm : r.ruler ? r.ruler.pxPerMm / o.k : 0, cnt = { reliable: 0, quick: 0, none: 0 };
+        var r = o.r, hs = r.scale && r.scale.manual, ppm = hs ? r.scale.pxPerMm : o.scale ? o.scale.pxPerMm : r.ruler ? r.ruler.pxPerMm / o.k : 0, cnt = { reliable: 0, quick: 0, none: 0 };
         o.P.forEach(function (p) { cnt[pbQual(p).lv]++; });
         h += '<div class="card"><h3>' + esc(PB.file) + '</h3><p><img class="meas-obj-img" src="' + o.img + '" alt="Знайдені хоботки з номерами"></p>' +
-          '<p class="small">' + (o.scale ? 'Масштаб за шкалою: ' + fmt(ppm, 1) + ' пікселів на мм.' : r.ruler ? 'Масштаб за лінійкою: ' + fmt(ppm, 1) + ' пікселів фото на мм.' : '<b>Шкали чи лінійки не знайдено</b>, тому довжину в міліметрах не рахуємо.') + '</p>' +
+          '<p class="small">' + (hs ? 'Масштаб задано вручну за лінійкою: ' + fmt(ppm, 1) + ' пікселів на мм.' : o.scale ? 'Масштаб за шкалою: ' + fmt(ppm, 1) + ' пікселів на мм.' : r.ruler ? 'Масштаб за лінійкою: ' + fmt(ppm, 1) + ' пікселів фото на мм.' : '<b>Шкали чи лінійки не знайдено</b>, тому довжину в міліметрах не рахуємо.') +
+            ' <button type="button" class="btn sm" id="pb-scale-ed">' + (hs || ppm ? 'Виправити масштаб' : 'Задати масштаб за лінійкою') + '</button></p>' +
           (o.P.length ? '<p class="small">' + ['reliable', 'quick', 'none'].map(function (k) { return qBadge({ lv: k }) + ' ' + cnt[k]; }).join(' &nbsp; ') + '</p>' +
-            '<div class="tbl-wrap"><table class="tbl"><tr><th>№</th><th>Довжина</th><th>Якість</th><th>Чому</th></tr>' + o.P.map(function (p) { var q = pbQual(p);
-              return '<tr><td><b class="obj-lb">' + esc(p.label) + '</b></td><td>' + (p.lengthMm != null && p.status === 'ok' ? '<b>' + objLen(p) : '–') + '</td><td>' + qBadge(q) + '</td><td class="small">' + esc(q.text) + '</td></tr>'; }).join('') + '</table></div>' +
+            '<div class="tbl-wrap"><table class="tbl"><tr><th>№</th><th>Довжина</th><th>Якість</th><th>Чому</th><th></th></tr>' + o.P.map(function (p, i) { var q = pbQual(p);
+              return '<tr><td><b class="obj-lb">' + esc(p.label) + '</b></td><td>' + (p.lengthMm != null && (p.status === 'ok' || p.status === 'range') ? '<b>' + objLen(p) : '–') + (p.manual ? '<br><span class="badge">вручну</span>' : '') + '</td><td>' + qBadge(q) + '</td><td class="small">' + esc(q.text) + '</td>' +
+                '<td><button type="button" class="btn sm" data-pe="' + i + '">✎ Точки</button></td></tr>'; }).join('') + '</table></div>' +
+            '<div class="btns"><button type="button" class="btn sm" id="pb-add">+ Додати хоботок, якого не знайдено</button></div>' +
             '<p class="small muted">Номери: рядами згори вниз, у ряду зліва направо; на тому самому фото номери ті самі за кожного аналізу. У висновок про расу йдуть лише «Надійно» виміряні хоботки, коли їх внесено в дослідження (Замовлення → дослідження → Хоботок).</p>' +
             '<div class="btns"><button class="btn sm" id="pb-csv">Вивантажити CSV</button></div>'
             : '<p class="small">Хоботків на фото не знайдено. Потрібне кольорове фото, хоботки окремо один від одного.</p>') + '</div>';
@@ -3472,10 +3696,16 @@
         objectsDetect(f, lab ? { prep: 'labium', scaleFile: PB.scale, tickMm: PB.scale ? tick : 1 } : {})
           .then(function (o) { if (!o.r.error) o.img = objectsPreview(o); PB.obj = o; }, function (e) { PB.obj = { error: e.message }; }).then(draw);
       });
+      var redo = function (o) { o.img = objectsPreview(o); draw(); };
+      qsa('[data-pe]').forEach(function (b) { b.addEventListener('click', function () { objEditor(PB.obj, PB.obj.P[+b.getAttribute('data-pe')], 'pts', redo); }); });
+      var pa = qs('#pb-add'); if (pa) pa.addEventListener('click', function () { objEditor(PB.obj, null, 'pts', redo); });
+      var pse = qs('#pb-scale-ed'); if (pse) pse.addEventListener('click', function () { objEditor(PB.obj, null, 'scale', redo); });
       var cs = qs('#pb-csv'); if (cs) cs.addEventListener('click', function () {
         var q = function (v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; }, o = PB.obj;
-        var rows = [['файл', 'номер', 'режим', 'довжина_мм', 'похибка_мм', 'знаків', 'якість', 'quality', 'чому', 'cx_пікс', 'cy_пікс', 'версія_модуля'].map(q).join(',')].concat(o.P.map(function (p) { var qq = pbQual(p);
-          return [PB.file, p.label, PB.om === 'labium' ? 'препарат' : 'огляд', p.status === 'ok' ? p.lengthMm : '', p.errMm, p.digits, QLV[qq.lv][0], qq.lv, qq.text, Math.round(p.cx / o.k), Math.round(p.cy / o.k), o.r.version || ''].map(q).join(','); }));
+        var pt = function (a) { return a ? a.map(function (z) { return Math.round(z[0] / o.k) + ' ' + Math.round(z[1] / o.k); }).join('; ') : ''; };
+        var rows = [['файл', 'номер', 'режим', 'довжина_мм', 'похибка_мм', 'знаків', 'якість', 'quality', 'чому', 'точки_вручну', 'автоматично_мм', 'точки_пікс', 'масштаб_вручну', 'cx_пікс', 'cy_пікс', 'версія_модуля'].map(q).join(',')].concat(o.P.map(function (p) { var qq = pbQual(p);
+          return [PB.file, p.label, PB.om === 'labium' ? 'препарат' : 'огляд', p.status === 'ok' || p.status === 'range' ? p.lengthMm : '', p.errMm, p.digits, QLV[qq.lv][0], qq.lv, qq.text, p.manual ? 'так' : 'ні', p.auto ? p.auto.lengthMm : '', pt(p.points),
+            o.r.scale && o.r.scale.manual ? 'так' : 'ні', Math.round(p.cx / o.k), Math.round(p.cy / o.k), o.r.version || ''].map(q).join(','); }));
         download(PB.file.replace(/\.\w+$/, '') + '-khobotky.csv', 'text/csv', '\ufeff' + rows.join('\n') + '\n');
       });
     };
@@ -3571,6 +3801,10 @@
           .then(function (o) { if (!o.r.error) { objRelabel(o); o.img = objectsPreview(o); } st.obj = o; }, function (e) { st.obj = { error: e.message }; }).then(draw);
       });
       var oi = qs('#m-objin', host); if (oi) oi.addEventListener('click', objInsert);
+      var mredo = function (o) { o.img = objectsPreview(o); draw(); };
+      qsa('[data-me]', host).forEach(function (b) { b.addEventListener('click', function () { objEditor(st.obj, st.obj.P[+b.getAttribute('data-me')], 'pts', mredo); }); });
+      var ma = qs('#m-objadd', host); if (ma) ma.addEventListener('click', function () { objEditor(st.obj, null, 'pts', mredo); });
+      var ms = qs('#m-objsc', host); if (ms) ms.addEventListener('click', function () { objEditor(st.obj, null, 'scale', mredo); });
       qsa('[data-mb]', host).forEach(function (el) { el.addEventListener('change', function () { save(el); }); });
     };
     // У ознаку «довжина хоботка» (з неї рахується висновок) вносимо лише виміри, які можна порівнювати з нормами (comparable).
@@ -3599,7 +3833,9 @@
         if (!o.P.length) h += '<p class="small">Хоботків на фото не знайдено. Потрібне кольорове фото, хоботки окремо один від одного.</p>';
         else h += '<ul class="small meas-obj-l">' + o.P.map(function (p) {
           return '<li><b class="obj-lb">' + esc(p.label) + '</b> ' + (p.bee ? '<span class="muted">(було внесено в бджолу ' + p.bee + ')</span> ' : '') + (p.status === 'ok' && p.lengthMm != null ? '<b>' + objLen(p) + (p.comparable ? '' : ' <span class="muted">(видима частина, не для норм)</span>')
-            : p.status === 'ok' ? 'знайдено, але без шкали довжину не виміряно' : esc(OBJ_WHY[p.status] || 'довжину не міряно')) + (p.count > 1 ? ' (щонайменше ' + p.count + ')' : '') + '</li>'; }).join('') + '</ul>';
+            : p.status === 'ok' ? 'знайдено, але без шкали довжину не виміряно' : esc(OBJ_WHY[p.status] || 'довжину не міряно')) + (p.count > 1 ? ' (щонайменше ' + p.count + ')' : '') +
+            (p.manual ? ' <span class="badge">вручну</span>' : '') + ' <button type="button" class="btn sm" data-me="' + o.P.indexOf(p) + '">✎ Точки</button></li>'; }).join('') + '</ul>' +
+          '<div class="btns"><button type="button" class="btn sm" id="m-objadd">+ Хоботок, якого не знайдено</button><button type="button" class="btn sm" id="m-objsc">Масштаб за лінійкою</button></div>';
         h += '<p class="small muted">Пробна версія: справжніх знімків під мікроскопом ще не перевіряли. Звірте значення, перш ніж вносити.</p>';
         if (ok.length) h += '<button type="button" class="btn sm primary" id="m-objin">Внести ' + ok.length + ' ' + plural(ok.length, 'значення', 'значення', 'значень') + (ok.some(function (p) { return p.bee; }) ? ' (повторні - у ті самі бджоли)' : ok.length === 1 ? ' в бджолу ' + st.bee : ' в бджіл, починаючи з ' + st.bee) + '</button>';
         else if (o.P.some(function (p) { return p.status === 'ok' && p.lengthMm != null; })) h += '<p class="small">У бджіл ці значення не вносяться: їх не можна порівнювати з нормами рас.</p>';
@@ -3637,10 +3873,13 @@
         var bee = p.to, d = p.digits === 2 ? 100 : 10, v = Math.round(p.lengthMm * d) / d;
         if (bee > st.n) st.n = bee;
         // Опис джерела: номер, центр і довжина рамки в пікселях оригіналу фото, похибка, відбиток фото. Самого фото на сервері немає.
-        var ref = [p.label, Math.round(p.cx / o.k), Math.round(p.cy / o.k), Math.round(p.boxLengthPx / o.k), p.errMm, o.sha || ''];
+        // 7-й і 8-й елементи (1.26.0): точки виправлено вручну (1/0) і самі 5 точок у пікселях оригіналу фото.
+        var ref = [p.label, Math.round(p.cx / o.k), Math.round(p.cy / o.k), Math.round(p.boxLengthPx / o.k), p.errMm, o.sha || '', p.manual ? 1 : 0,
+          p.manual && p.points ? p.points.map(function (z) { return [Math.round(z[0] / o.k), Math.round(z[1] / o.k)]; }) : null];
+        if (o.r.scale && o.r.scale.manual) ppm = o.r.scale.pxPerMm / o.k;
         BMApi.post('/orders/' + orderId + '/measure', { sample_id: sid, bee: bee, values: { proboscis: v },
-          src: { proboscis: { m: 'auto', ver: 'objects.js ' + (o.r.version || '') + ' ' + (o.r.prep || ''), mmpx: ppm ? +(1 / ppm).toFixed(6) : 0, ref: ref } } })
-          .then(function (r) { B[bee] = r.data; p.bee = bee; done.push(p.label + ' → бджола ' + bee); }, function (e) { toast(p.label + ', бджола ' + bee + ': ' + e.message, true); })
+          src: { proboscis: { m: 'auto', ver: 'objects.js ' + (o.r.version || '') + ' ' + (o.r.prep || '') + (p.manual || (o.r.scale && o.r.scale.manual) ? ' вручну' : ''), mmpx: ppm ? +(1 / ppm).toFixed(6) : 0, ref: ref } } }, { queue: true, label: 'хоботок ' + p.label + ', бджола ' + bee })
+          .then(function (r) { B[bee] = r.queued ? Object.assign(B[bee] || {}, { proboscis: v }) : r.data; p.bee = bee; done.push(p.label + ' → бджола ' + bee + (r.queued ? ' (чекає надсилання)' : '')); }, function (e) { toast(p.label + ', бджола ' + bee + ': ' + e.message, true); })
           .then(function () { if (--left === 0) { draw(); var s2 = qs('#m-state', host); if (s2) s2.textContent = 'Внесено з фото: ' + done.sort(function (x, y) { return parseInt(x.slice(1), 10) - parseInt(y.slice(1), 10); }).join(', ') + '.'; } });
       });
       if (state) state.textContent = 'Зберігаю…';
@@ -4013,7 +4252,7 @@
     if ((OUTN || OUTREJ) && !window.confirm('На цьому пристрої є ненадіслані зміни (' + (OUTN + OUTREJ) + '). Вихід їх зітре. Спершу натисніть «Зберегти файлом» у смузі вгорі або дочекайтеся надсилання. Все одно вийти?')) { history.back(); return; }
     window.onbeforeunload = null;
     try { Object.keys(localStorage).forEach(function (k) { if (k.indexOf('bm-ordtext-') === 0) localStorage.removeItem(k); }); } catch (e) {}   // незбережені тексти висновків не лишаються на чужому пристрої
-    try { localStorage.removeItem('bm-me'); localStorage.removeItem('bm-me-at'); localStorage.removeItem('bm-offready'); } catch (e) {}
+    try { localStorage.removeItem('bm-me'); localStorage.removeItem('bm-me-at'); localStorage.removeItem('bm-offready'); Object.keys(localStorage).forEach(function (k) { if (/^bm-(idmap|tmpseq)-/.test(k)) localStorage.removeItem(k); }); } catch (e) {}
     BMApi.clear();   // збережене для роботи без мережі не лишається на пристрої
     BMApi.post('/auth/logout').then(function () { S.me = null; S.norms = null; S.access = !S.closed; go(''); toast('Ви вийшли'); })
       .catch(function (e) { if (e && e.status === 401) { S.me = null; go(''); } else fail(e); });
@@ -4637,8 +4876,8 @@
     var t = S.offline ? 'Немає звʼязку. Показуємо збережене на цьому пристрої.' : '';
     if (OUTN) t += (t ? ' ' : '') + 'Змін чекають на надсилання: ' + OUTN + '. ' + (NEEDLOGIN && !S.offline ? 'Строк входу минув: увійдіть знову, і ми надішлемо їх самі. Зміни збережено на цьому пристрої.' : 'Надішлемо самі, щойно звʼязок із сервером відновиться.');
     if (OUTWAIT && !S.me) t += (t ? ' ' : '') + 'На цьому пристрої є ненадіслані зміни (' + OUTWAIT + '). Увійдіть тим самим обліковим записом, і ми їх надішлемо.';
-    if (OUTREJ) t += (t ? ' ' : '') + 'Сервер не прийняв змін: ' + OUTREJ + '. Вони лишаються на пристрої: збережіть їх файлом.';
-    el.innerHTML = esc(t) + (OUTN || OUTREJ ? ' <button type="button" class="btn sm" id="ob-save">Зберегти файлом</button>' : '') +
+    if (OUTREJ) t += (t ? ' ' : '') + 'Потрібне ваше рішення: ' + OUTREJ + ' (конфлікт або сервер не прийняв). Зміни лишаються на пристрої.';
+    el.innerHTML = esc(t) + (OUTN || OUTREJ ? ' <a class="btn sm" href="#/outbox">Чекає надсилання</a> <button type="button" class="btn sm" id="ob-save">Зберегти файлом</button>' : '') +
       (OUTREJ ? ' <button type="button" class="btn sm" id="ob-drop">Прибрати неприйняті</button>' : '') +
       ((NEEDLOGIN && OUTN || OUTWAIT && !S.me) && !S.offline ? ' <a class="btn sm primary" href="#/login">Увійти</a>' : '');
     var sv = el.querySelector('#ob-save'), dr = el.querySelector('#ob-drop');
@@ -4655,7 +4894,7 @@
   window.addEventListener('online', function () { loadMe().then(function () { BMApi.flush(); }).catch(function () {}); });
   window.addEventListener('bm-flushed', function (e) {
     var r = e.detail || {};
-    if (r.auth) { NEEDLOGIN = true; offBar(); if (!S.offline) toast('Строк входу минув. Увійдіть знову: зміни, зроблені без мережі, збережено на пристрої й буде надіслано після входу.', true); }
+    if (r.auth) { NEEDLOGIN = true; offBar(); if (!S.offline) toast('Строк входу минув. Увійдіть знову, і зміни з пристрою надішлемо самі.', true); }
     else NEEDLOGIN = false;
     if (r.sent) toast('Надіслано на сервер змін, зроблених без мережі: ' + r.sent + '.');
     if (r.failed && r.failed.length) toast('Не прийнято сервером: ' + r.failed.map(function (f) { return f.label + ' (' + f.error + ')'; }).join('; ') + '. Їх збережено на пристрої, можна зберегти файлом.', true);

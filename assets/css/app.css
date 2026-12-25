@@ -740,3 +740,31 @@ h2 { font-size: clamp(1.1rem, 1rem + .35vw, 1.25rem); }
 /* Рядок тексту до ~75 знаків: довші важко читати. Таблиці, картки й форми не обмежуються. */
 main p { max-width: 75ch; }
 .hero p, .hero-note { margin-left: auto; margin-right: auto; }
+/* Редактор точок хоботка (1.26.0) */
+.pe-ov { position: fixed; inset: 0; z-index: 60; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; padding: .5rem; }
+.pe-box { background: var(--card); color: var(--ink); border-radius: var(--r); padding: .8rem; width: min(1024px, 100%); max-height: 100%; overflow: auto; box-shadow: var(--shadow-lg); }
+.pe-head { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
+.pe-zoom .btn { min-width: var(--tap); }
+.pe-view { position: relative; margin: .4rem 0; }
+.pe-view canvas { display: block; width: 100%; border-radius: var(--r-sm); touch-action: none; cursor: crosshair; }
+.pe-view .pe-loupe { position: absolute; width: 140px; height: 140px; border-radius: 50%; border: 2px solid #ffb300; pointer-events: none; }
+.pe-hint, .pe-info { margin: .3rem 0; }
+.pe-mm { max-width: 16rem; }
+@media (max-width: 700px) { .pe-ov { padding: 0; } .pe-box { border-radius: 0; height: 100%; } }
+/* Меню «Ще» (1.26.0) */
+.nav-more-w { position: relative; display: inline-flex; }
+.nav-more { border: 0; background: none; font: inherit; font-size: .92rem; color: var(--ink); opacity: .8; padding: .4rem .75rem; border-radius: 99px; cursor: pointer; min-height: 36px; }
+.nav-more:hover, .nav-more[aria-expanded="true"] { opacity: 1; background: var(--line); }
+.nav-more.on { opacity: 1; color: var(--accent-ink); background: var(--accent-soft); font-weight: 600; }
+.nav-pop { position: fixed; z-index: 40; min-width: 14rem; display: flex; flex-direction: column; background: var(--card); border-radius: var(--r-sm); box-shadow: var(--shadow-lg); padding: .35rem; }
+.nav-pop[hidden] { display: none; }
+.nav-pop a { border-radius: 8px; padding: .6rem .8rem; min-height: var(--tap); display: flex; align-items: center; opacity: 1; font-size: .95rem; text-align: left; }
+@media (max-width: 700px) {
+  .nav-more-w { flex: 1 1 0; position: static; }
+  .nav-more { width: 100%; font-size: .74rem; padding: .55rem .2rem; border-radius: 10px; }
+  .nav-pop { position: fixed; left: .5rem; right: .5rem; top: auto; bottom: calc(4.2rem + var(--safe-b)); }
+  .nav-pop a { flex: none; font-size: 1rem; }
+}
+.nav-pop a { color: var(--ink); }
+.nav-pop a:hover { background: var(--line); text-decoration: none; }
+.nav-pop a.on { color: var(--accent-ink); background: var(--accent-soft); font-weight: 600; }
