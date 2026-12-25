@@ -83,6 +83,7 @@
   var routes = [
     [/^\/?$/, home],
     [/^\/quick$/, quick],
+    [/^\/proboscis$/, needUser(proboscisPage)],
     [/^\/login$/, login],
     [/^\/help$/, help],
     [/^\/criteria$/, criteria],
@@ -225,6 +226,7 @@
     path = path || location.hash.replace(/^#/, '').split('?')[0];
     var items = [[PUB('quick'), L('Крило', 'Wing')]];
     if (S.me) {
+      items.push(['#/proboscis', 'Хоботок']);
       items.push(['#/cabinet', 'Кабінет']);
       items.push(['#/docs', 'Документи']);
       if (isExpert()) items.push(['#/review', 'Рецензії']);
@@ -3374,6 +3376,66 @@
       x.fillStyle = col; x.fillText(p.label, tx, ty);
     });
     return cv.toDataURL('image/jpeg', 0.85);
+  }
+  /* Окремий розділ «Хоботок» (1.25.0, пробна версія): фото препарату зі шкалою або огляд, одразу результат без дослідження.
+     Той самий модуль objects.js, що й у вимірах дослідження: номери Х1, Х2…, рівень якості, експорт CSV. Фото не надсилається. */
+  var PB = { om: 'labium', tick: '0,1', scale: null, obj: null, file: '' };
+  function pbQual(p) {
+    if (p.status === 'ok' && p.lengthMm != null && p.comparable === true) return { lv: 'reliable', text: 'Довжину виміряно за шкалою, похибка ±' + fmt(p.errMm, p.digits === 2 ? 2 : 1) + ' мм.' };
+    if (p.status === 'ok' && p.lengthMm != null) return { lv: 'quick', text: 'Видима частина хоботка на огляді, з нормами не порівнюємо.' };
+    var w = OBJ_WHY[p.status]; return { lv: 'none', text: w ? w.charAt(0).toUpperCase() + w.slice(1) + '.' : 'Довжину не виміряно.' };
+  }
+  function proboscisPage() {
+    var draw = function () {
+      var o = PB.obj, lab = PB.om === 'labium';
+      var h = '<h1>Хоботок <span class="badge warn">пробна версія</span></h1>' +
+        '<div class="card meas"><div class="seg"><button type="button" data-pm="labium" class="' + (lab ? 'on' : '') + '">Препарат під мікроскопом</button><button type="button" data-pm="whole" class="' + (lab ? '' : 'on') + '">Цілий хоботок, огляд</button></div>' +
+        (lab ? '<details class="small" open><summary><b>Як підготувати й зняти</b></summary><ol>' +
+            '<li>Довжина хоботка: від верхівки основи підборіддя до кінця ложечки (методичні рекомендації 2009; наказ № 234/2015, п. 2.10).</li>' +
+            '<li>Відпрепаруйте нижню губу, розпряміть її на предметному склі, без бульбашок і перегинів.</li>' +
+            '<li>Сфотографуйте обʼєкт-мікрометр (шкалу), потім препарат при тому самому збільшенні й розмірі кадру, не змінюючи масштабування.</li>' +
+            '<li>Соті частки мм сайт показує лише тоді, коли похибка не більша за 0,05 мм; інакше десяті.</li></ol></details>' +
+            '<div class="row-inline"><div class="field"><label for="pb-tick">Ціна поділки шкали, мм</label><input id="pb-tick" inputmode="decimal" value="' + esc(PB.tick) + '"></div></div>' +
+            '<div class="btns"><label class="btn"><input type="file" id="pb-scale" accept="image/*" hidden>' + (PB.scale ? 'Шкала: ' + esc(PB.scale.name) : '1. Фото шкали') + '</label>' +
+            '<label class="btn primary"><input type="file" id="pb-file" accept="image/*" hidden>2. Фото препарату</label></div>'
+          : '<p class="small">Огляд: хоботки на світлому тлі, окремо один від одного, поруч лінійка з міліметровими рисками. Так видно лише видиму частину хоботка, тому значення <b>не для норм</b>: для висновку потрібен препарат під мікроскопом зі шкалою.</p>' +
+            '<div class="btns"><label class="btn primary"><input type="file" id="pb-file" accept="image/*" hidden>Вибрати фото</label></div>') +
+        '<p class="small muted">Фото на сервер не надсилається, обробка йде на цьому пристрої, також без інтернету.</p></div>';
+      if (o && o.busy) h += '<div class="card"><p>Шукаю хоботки…</p></div>';
+      else if (o && o.error) h += '<div class="card"><p class="bad-t">Не вдалося обробити фото: ' + esc(o.error) + '</p></div>';
+      else if (o && o.r && o.r.error) h += '<div class="card"><p class="bad-t">' + esc(OBJ_ERR[o.r.error] || o.r.error) + '.</p></div>';
+      else if (o && o.r) {
+        var r = o.r, ppm = o.scale ? o.scale.pxPerMm : r.ruler ? r.ruler.pxPerMm / o.k : 0, cnt = { reliable: 0, quick: 0, none: 0 };
+        o.P.forEach(function (p) { cnt[pbQual(p).lv]++; });
+        h += '<div class="card"><h3>' + esc(PB.file) + '</h3><p><img class="meas-obj-img" src="' + o.img + '" alt="Знайдені хоботки з номерами"></p>' +
+          '<p class="small">' + (o.scale ? 'Масштаб за шкалою: ' + fmt(ppm, 1) + ' пікселів на мм.' : r.ruler ? 'Масштаб за лінійкою: ' + fmt(ppm, 1) + ' пікселів фото на мм.' : '<b>Шкали чи лінійки не знайдено</b>, тому довжину в міліметрах не рахуємо.') + '</p>' +
+          (o.P.length ? '<p class="small">' + ['reliable', 'quick', 'none'].map(function (k) { return qBadge({ lv: k }) + ' ' + cnt[k]; }).join(' &nbsp; ') + '</p>' +
+            '<div class="tbl-wrap"><table class="tbl"><tr><th>№</th><th>Довжина</th><th>Якість</th><th>Чому</th></tr>' + o.P.map(function (p) { var q = pbQual(p);
+              return '<tr><td><b class="obj-lb">' + esc(p.label) + '</b></td><td>' + (p.lengthMm != null && p.status === 'ok' ? '<b>' + objLen(p) : '–') + '</td><td>' + qBadge(q) + '</td><td class="small">' + esc(q.text) + '</td></tr>'; }).join('') + '</table></div>' +
+            '<p class="small muted">Номери: рядами згори вниз, у ряду зліва направо; на тому самому фото номери ті самі за кожного аналізу. У висновок про расу йдуть лише «Надійно» виміряні хоботки, коли їх внесено в дослідження (Замовлення → дослідження → Хоботок).</p>' +
+            '<div class="btns"><button class="btn sm" id="pb-csv">Вивантажити CSV</button></div>'
+            : '<p class="small">Хоботків на фото не знайдено. Потрібне кольорове фото, хоботки окремо один від одного.</p>') + '</div>';
+      }
+      set(h);
+      qsa('[data-pm]').forEach(function (b) { b.addEventListener('click', function () { PB.om = b.getAttribute('data-pm'); PB.obj = null; draw(); }); });
+      var t = qs('#pb-tick'); if (t) t.addEventListener('change', function () { PB.tick = t.value.trim(); });
+      var sc = qs('#pb-scale'); if (sc) sc.addEventListener('change', function () { if (this.files && this.files[0]) { PB.scale = this.files[0]; if (t) PB.tick = t.value.trim(); draw(); } });
+      var fi = qs('#pb-file'); if (fi) fi.addEventListener('change', function () {
+        var f = this.files && this.files[0]; this.value = ''; if (!f) return;
+        var lab = PB.om === 'labium', tick = parseFloat(String(PB.tick || '0,1').replace(',', '.'));
+        if (lab && !PB.scale && !window.confirm('Фото шкали не вибрано. Шукати масштаб за лінійкою на фото препарату?')) return;
+        PB.file = f.name; PB.obj = { busy: true }; draw();
+        objectsDetect(f, lab ? { prep: 'labium', scaleFile: PB.scale, tickMm: PB.scale ? tick : 1 } : {})
+          .then(function (o) { if (!o.r.error) o.img = objectsPreview(o); PB.obj = o; }, function (e) { PB.obj = { error: e.message }; }).then(draw);
+      });
+      var cs = qs('#pb-csv'); if (cs) cs.addEventListener('click', function () {
+        var q = function (v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; }, o = PB.obj;
+        var rows = [['файл', 'номер', 'режим', 'довжина_мм', 'похибка_мм', 'знаків', 'якість', 'quality', 'чому', 'cx_пікс', 'cy_пікс', 'версія_модуля'].map(q).join(',')].concat(o.P.map(function (p) { var qq = pbQual(p);
+          return [PB.file, p.label, PB.om === 'labium' ? 'препарат' : 'огляд', p.status === 'ok' ? p.lengthMm : '', p.errMm, p.digits, QLV[qq.lv][0], qq.lv, qq.text, Math.round(p.cx / o.k), Math.round(p.cy / o.k), o.r.version || ''].map(q).join(','); }));
+        download(PB.file.replace(/\.\w+$/, '') + '-khobotky.csv', 'text/csv', '\ufeff' + rows.join('\n') + '\n');
+      });
+    };
+    draw();
   }
   function measureBlock(host, d, orderId, sid) {
     var M = d.measure; if (!M) return;
