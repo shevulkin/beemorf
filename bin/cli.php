@@ -27,6 +27,7 @@ try {
             }
             Schema::createAll();
             Schema::upgrade();
+            SyncOps::prune();   // ключі змін з пристроїв старші за 90 днів
             echo "Таблиці створено/оновлено, схема " . Schema::VERSION . ", база " . cfg('db.database') . "\n";
             break;
 

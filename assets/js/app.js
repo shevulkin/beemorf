@@ -4251,7 +4251,7 @@
     if ((OUTN || OUTREJ) && !window.confirm('На цьому пристрої є ненадіслані зміни (' + (OUTN + OUTREJ) + '). Вихід їх зітре. Спершу натисніть «Зберегти файлом» у смузі вгорі або дочекайтеся надсилання. Все одно вийти?')) { history.back(); return; }
     window.onbeforeunload = null;
     try { Object.keys(localStorage).forEach(function (k) { if (k.indexOf('bm-ordtext-') === 0) localStorage.removeItem(k); }); } catch (e) {}   // незбережені тексти висновків не лишаються на чужому пристрої
-    try { localStorage.removeItem('bm-me'); localStorage.removeItem('bm-me-at'); localStorage.removeItem('bm-offready'); } catch (e) {}
+    try { localStorage.removeItem('bm-me'); localStorage.removeItem('bm-me-at'); localStorage.removeItem('bm-offready'); Object.keys(localStorage).forEach(function (k) { if (/^bm-(idmap|tmpseq)-/.test(k)) localStorage.removeItem(k); }); } catch (e) {}
     BMApi.clear();   // збережене для роботи без мережі не лишається на пристрої
     BMApi.post('/auth/logout').then(function () { S.me = null; S.norms = null; S.access = !S.closed; go(''); toast('Ви вийшли'); })
       .catch(function (e) { if (e && e.status === 401) { S.me = null; go(''); } else fail(e); });
