@@ -563,7 +563,7 @@
           var old = have[hs[i]];
           if (old) { dups.push(f.name === old.file ? f.name : f.name + ' = ' + old.file); return; }
           var it = { id: ++Q.seq, file: f.name, rel: f.webkitRelativePath || f._rel || '', src: URL.createObjectURL(f), st: 'wait', hash: hs[i] };
-          have[hs[i]] = it; Q.items.push(it);
+          have[hs[i]] = it; Q.items.push(it); Q.ack = false;
         });
         if (dups.length) toast((dups.length === 1 ? 'Це фото вже є в списку, пропущено: ' : 'Вже є в списку, пропущено ' + dups.length + ' фото: ') + dups.slice(0, 3).join('; ') + (dups.length > 3 ? '…' : ''), true);
         render(); run();
@@ -611,7 +611,7 @@
       qs('#q-ppm').value = Q.ppm;
       // Точки авторів бази Oleksa et al. 2023; автоматика для прикладу не потрібна.
       var it = { id: ++Q.seq, file: D.file, src: BMApi.base + 'assets/demo/AT-0001-031-003678-R.png', st: 'ok', landmarks: D.landmarks.slice(), w: D.width, h: D.height, demo: true };
-      Q.items.push(it); calc(it); render();
+      Q.items.push(it); Q.ack = false; calc(it); render();
       if (autoAvailable() && window.BMAuto.ready) window.BMAuto.ready().then(function () { calc(it); render(); }).catch(function () {});
     });
     render(); run();
@@ -681,6 +681,37 @@
     if (!ciOk(it)) return v + ' <span class="bad-t" title="Точку 1, 2 або 4 розпізнано погано">ненадійний</span>';
     return d && d.ci_lo != null && d.ci_hi != null && it.st !== 'fixed' ? v + ' <span class="muted">(' + fmt(d.ci_lo, 2) + '–' + fmt(d.ci_hi, 2) + ')</span>' : v;
   }
+  /* Рівень якості результату (правило Євгена, 25.12.2026): «Надійно», «Швидка перевірка», «Не виміряно».
+     Рівень і чек вимог беремо з модуля розпізнавання (auto.js 4.2: info.quality, qualityText, checks), а не рахуємо тут удруге.
+     Точки, виправлені людиною, вважаємо перевіреними. Для старішого модуля без цих полів - запасне правило за його ж ознаками. */
+  var QLV = { reliable: ['Надійно', 'ok'], quick: ['Швидка перевірка', 'warn'], none: ['Не виміряно', 'bad'] };
+  function qual(it) {
+    var inf = it.info || {};
+    if (it.bad || it.st === 'need' || !it.landmarks) return { lv: 'none', text: it.bad ? 'Файл не відкрився.' : (failWhy(it).t || ''), checks: inf.checks || [] };
+    if (it.st === 'fixed') return { lv: 'reliable', text: 'Точки перевірено й виправлено вручну.', checks: [] , fixed: true };
+    if (inf.quality && QLV[inf.quality]) return { lv: inf.quality, text: inf.qualityText || inf.ciNote || '', checks: inf.checks || [] };
+    var quick = rough(it) || !ciOk(it) || it.st === 'check';
+    return { lv: quick ? 'quick' : 'reliable', text: quick ? (it.ciNote || 'Частину точок розпізнано непевно.') : '', checks: [] };
+  }
+  function qBadge(q) { var l = QLV[q.lv]; return '<span class="q-lv q-lv-' + l[1] + '">' + l[0] + '</span>'; }
+  // Службові значення модуля - простими словами.
+  var CHK_WORD = { ok: 'пройдено', uncertain: 'непевна', failed: 'не пройдено', template: 'за шаблонами', nn: 'запасна нейромережа' };
+  function chkVal(v, unit) {
+    if (v == null || v === '') return '';
+    if (Array.isArray(v)) return v.length ? v.join(', ') : 'немає';
+    if (typeof v === 'number') return fmt(v, v % 1 ? 1 : 0) + (unit ? ' ' + (unit === 'px' ? 'пікс.' : unit) : '');
+    return CHK_WORD[v] || String(v);
+  }
+  function chkLine(c) {
+    var need = c.need == null || c.need === '' ? '' : (typeof c.need === 'number' ? 'від ' + chkVal(c.need, c.unit) : Array.isArray(c.need) ? (c.need.length ? c.need.join(', ') : 'жодної') : chkVal(c.need, c.unit));
+    return (c.pass ? '✓ ' : '✗ ') + (c.name || c.id) + ': ' + chkVal(c.value, c.unit) + (c.pass || !need ? '' : ' (треба ' + need + ')');
+  }
+  function chkHtml(q) {
+    if (!q.checks || !q.checks.length) return '';
+    var n = q.checks.filter(function (c) { return c.pass; }).length;
+    return '<details class="q-chk"><summary>Чек фото: пройдено ' + n + ' з ' + q.checks.length + '</summary><ul>' + q.checks.map(function (c) {
+      return '<li class="' + (c.pass ? 'ok-t' : 'bad-t') + '">' + esc(chkLine(c)) + '</li>'; }).join('') + '</ul></details>';
+  }
   /* Попередження для фото: конкретно, що не так і що зробити. Показуємо окремим рядком на всю ширину під фото. */
   function stMsgs(it) {
     if (it.st === 'fixed') return [];
@@ -691,7 +722,7 @@
   }
   function stTxt(it) {
     if (it.st === 'fixed') return '<span class="ok-t">✓ ' + L('виправлено', 'edited') + '</span>';
-    return it.st === 'ok' && !stMsgs(it).length ? '<span class="ok-t">✓ ' + L('авто', 'auto') + '</span>' : '<span class="bad-t">⚠ орієнтовно</span>';
+    return qBadge(qual(it));
   }
   /* Кілька проблем фото - окремими пунктами, щоб на телефоні не було суцільного абзацу. */
   function msgList(a) { return a.length === 1 ? esc(a[0]) : '<ul class="q-msgl">' + a.map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ul>'; }
@@ -905,7 +936,8 @@
       : 'Збираємо анонімну статистику: дата, країна (за часовим поясом пристрою), кількість фото, результат. Без фото, назв файлів, пошти й IP. <button type="button" class="linkbtn" id="q-nostat">Вимкнути</button>') + '</div>';
   }
   function qDone() { return Q.items.filter(function (x) { return x.r && !rough(x); }); }
-  function qUsed() { return qDone().filter(function (x) { return !x.excl; }); }
+  // «Швидка перевірка» в середнє й висновок про расу не входить (рівень з модуля; виправлені вручну точки - входять).
+  function qUsed() { return qDone().filter(function (x) { return !x.excl && !(x.st !== 'fixed' && (x.info || {}).quality === 'quick'); }); }
   var REJECT = { wrong: 'неправильно визначені точки', damaged: 'пошкоджене крило', photo: 'погане фото', left: 'ліве крило', other: 'інша причина',
     outlier: 'відрізняється від решти сімʼї (автоматично)', tilted: 'фото навскоси (автоматично)' };
   /* Висновок по сімʼї від модуля розпізнавання (auto.js 2.2, BMAuto.colony): помісь, незвична форма, крила, що випадають,
@@ -1252,6 +1284,7 @@
       (r.centroid_mm ? L(' · розмір центроїда ', ' · centroid size ') + fmt(r.centroid_mm, 3) + L(' мм', ' mm') : '') + '</p>' +
       '<div class="q-coords">' + mL(it).map(function (p, i) { return '<span><b>' + (i + 1) + '</b> ' + (p ? (+p[0]).toFixed(2) + '; ' + (mH(it) - p[1]).toFixed(2) : 'поза кадром') + '</span>'; }).join('') + '</div>' +
       '<p class="small muted">' + L('Координати в пікселях, y від низу зображення, як у CSV і TPS.', 'Coordinates in pixels, y from the image bottom, as in CSV and TPS.') + '</p>' +
+      '<p class="small">' + qBadge(qual(it)) + ' ' + esc(qual(it).text || '') + '</p>' + chkHtml(qual(it)) +
       '<div class="btns"><button class="btn sm" data-z="' + it.id + '">' + L('Збільшити і зберегти PNG', 'Enlarge and save PNG') + '</button><button class="btn sm" data-q="' + it.id + '">' + L('Виправити точки', 'Correct points') + '</button></div>' +
       '</div></div></td></tr>';
   }
@@ -1277,8 +1310,8 @@
         '<div class="q-bar sm"><i id="pb-' + it.id + '" style="width:' + Math.round(it.pct || 0) + '%"></i></div><span class="small" id="ps-' + it.id + '">' + (STAGES[it.stage] ? STAGES[it.stage][0] : '') + '</span>' +
         (it.manyRun ? ' <button type="button" class="btn xs" id="q-many-stop">Скасувати</button>' : '') + '</td></tr>';
       if (it.bad || it.st === 'need') { var fw = it.bad ? { t: 'Не вдалося відкрити фото: файл пошкоджений або це не JPG/PNG.', a: '' } : failWhy(it);
-        return '<tr class="q-fail"><td><canvas class="q-mini" data-t="' + it.id + '"></canvas></td><th>' + esc(it.file) + '</th><td colspan="' + nc + '"><span class="bad-t">✗ не розпізнано</span></td></tr>' +
-        msgRow('bad', '<span class="bad-t">✗ ' + esc(fw.t) + '</span>' + (fw.a ? ' ' + esc(fw.a) : '') + ' <span class="muted">Не входить у результат.</span> <button type="button" class="btn sm q-del" data-del="' + it.id + '">✕ Видалити</button>', nc + 2) +
+        return '<tr class="q-fail"><td><canvas class="q-mini" data-t="' + it.id + '"></canvas></td><th>' + esc(it.file) + '</th><td colspan="' + nc + '">' + qBadge({ lv: 'none' }) + '</td></tr>' +
+        msgRow('bad', '<span class="bad-t">✗ ' + esc(fw.t) + '</span>' + (fw.a ? ' ' + esc(fw.a) : '') + ' <span class="muted">Не входить у результат.</span> <button type="button" class="btn sm q-del" data-del="' + it.id + '">✕ Видалити</button>' + chkHtml(qual(it)), nc + 2) +
         // auto.js 4.1: на фото кілька схожих на крило ділянок (скельце з крилами) - пропонуємо шукати всі крила окремо.
         (!it.bad && !it.manyOf && !single() && window.BMAuto && window.BMAuto.detectMany && ((it.info || {}).wingLike || 0) >= 2 ? msgRow('info', '<b>На фото, схоже, кілька крил.</b> <button type="button" class="btn sm primary" data-many="' + it.id + '">Шукати кожне крило окремо</button> ' +
           '<span class="small muted">Може тривати до 1–2 хвилин, сторінкою можна користуватись.</span>', nc + 2) : ''); }
@@ -1291,7 +1324,7 @@
           AUTO_ST[it.st] ? AUTO_ST[it.st][0] : '') + '</td></tr>';
       return '<tr class="q-row' + (Q.open[it.id] ? ' open' : '') + '" data-row="' + it.id + '" title="' + L('Натисніть, щоб побачити точки й виміри', 'Click to see landmarks and measurements') + '"><td><canvas class="q-mini" data-t="' + it.id + '" title="' + L('Збільшити', 'Enlarge') + '"></canvas></td><th>' + esc(it.file) + '</th>' + cells(it.cls, it) + '<td class="num">' + (full ? ciTxt(it) + '</td><td class="num">' + fmt(r.ci_alpatov, 1) : fmt(r.ci_goetze, 2)) +
         '</td>' + (DS_ON ? '<td class="num">' + dsv(r.ds_angle) + '</td>' : '') + '<td>' + stTxt(it) + (it.demo ? '' : ' <button type="button" class="btn xs q-fixb" data-q="' + it.id + '" title="Пересунути точки вручну, якщо котрась стоїть не на перетині жилок">✎ Виправити точки</button>') + '</td></tr>' +
-        (stMsgs(it).length ? msgRow('bad', '<span class="bad-t">⚠ Результат орієнтовний.</span> ' + msgList(stMsgs(it)), nc + 2) : '') +
+        (stMsgs(it).length || qual(it).lv === 'quick' ? msgRow('bad', '<span class="bad-t">⚠ Швидка перевірка: у середнє й висновок про расу не входить.</span> ' + (qual(it).text && !stMsgs(it).length ? esc(qual(it).text) : msgList(stMsgs(it))) + chkHtml(qual(it)), nc + 2) : '') +
         (it.multi && !it.demo && !it.manyOf && !single() ? msgRow('info', '<b>На фото, схоже, кілька крил</b>, а пораховано одне. <button type="button" class="btn sm primary" data-many="' + it.id + '">Розпізнати всі крила</button> ' +
           '<span class="small muted">Приблизно 5 секунд на крило, сторінкою можна користуватись. Крила, що торкаються одне одного, рахуються як одне: розкладіть їх окремо.</span>', nc + 2) : '') +
         (Q.open[it.id] ? detailRow(it) : '');
@@ -1614,9 +1647,15 @@
       '<div class="q-bar"><i id="pb-all" style="width:' + Math.round(100 * (n - busy - stopped) / Math.max(1, n - stopped)) + '%"></i></div><b class="small" id="ps-all"></b>' +
       '<button class="btn" id="q-stop">' + L('Зупинити', 'Stop') + '</button></div>';
     var bad = Q.items.filter(function (x) { return x.bad || x.st === 'need'; }).length;
-    if (stopped) return '<div class="card q-prog"><div><b>' + L('Зупинено.', 'Stopped.') + '</b> ' + L('Не пораховано ', 'Not analysed: ') + stopped + L(' з ', ' of ') + n + L(' фото.', ' photos.') + '</div><button class="btn primary" id="q-go">' + L('Продовжити', 'Continue') + '</button></div>';
-    if (bad) return '<div class="card q-prog"><div><b>Пораховано ' + (n - bad) + ' з ' + n + ' фото.</b> <span class="bad-t">' + bad + ' не розпізнано</span> <span class="small muted">- у результат і середнє вони не входять.</span></div>' +
+    var qs3 = { reliable: 0, quick: 0, none: 0 }; Q.items.forEach(function (x) { if (x.st !== 'stop' && !x.demo) qs3[qual(x).lv]++; });
+    var sum = n && !busy && !stopped ? '<div class="q-qsum small">' + ['reliable', 'quick', 'none'].map(function (k) { return qBadge({ lv: k }) + ' ' + qs3[k]; }).join(' &nbsp; ') + '</div>' : '';
+    // Одна згода на все завантаження: фото, що не пройшли чек, дають лише ознайомчий результат.
+    var ack = qs3.quick && !busy && !stopped ? (Q.ack ? '<p class="small muted">Ви підтвердили: результат за фото зі «Швидкою перевіркою» лише ознайомчий.</p>'
+      : '<div class="q-ack"><p><b>Частина фото не відповідає вимогам (' + qs3.quick + ').</b> За ними результат лише ознайомчий: у середнє й висновок про расу вони не входять. Що саме не пройшло, видно в «Чек фото» біля кожного.</p><button class="btn sm primary" type="button" id="q-ack">Розумію</button></div>') : '';
+    if (!bad && (sum || ack)) return '<div class="card q-prog q-prog-sum">' + sum + ack + '</div>';
+    if (bad) return '<div class="card q-prog"><div><b>Пораховано ' + (n - bad) + ' з ' + n + ' фото.</b> <span class="bad-t">' + bad + ' не розпізнано</span> <span class="small muted">- у результат і середнє вони не входять.</span>' + sum + ack + '</div>' +
       '<button class="btn" id="q-delbad">Видалити нерозпізнані (' + bad + ')</button></div>';
+    if (stopped) return '<div class="card q-prog"><div><b>' + L('Зупинено.', 'Stopped.') + '</b> ' + L('Не пораховано ', 'Not analysed: ') + stopped + L(' з ', ' of ') + n + L(' фото.', ' photos.') + '</div><button class="btn primary" id="q-go">' + L('Продовжити', 'Continue') + '</button></div>';
     return '';
   }
   function render() {
@@ -1662,6 +1701,7 @@
     function b0(id, fn) { var el = qs('#' + id, host); if (el) el.addEventListener('click', fn); }
     function b(id, fn) { var el = qs('#' + id, host); if (el) el.addEventListener('click', fn); }
     b('q-full', function () { Q.full = !Q.full; render(); });
+    b('q-ack', function () { Q.ack = true; render(); });
     b('q-nostat', function () { lsSet('bm-nostats', statOff() ? null : '1'); Q.statSig = null; render(); });
     statsKick();
     b('q-opts-t', function () { Q.optsShown = !Q.optsShown; var o = qs('#q-opts'); if (o) { o.hidden = !Q.optsShown; o.open = Q.optsShown; } });
