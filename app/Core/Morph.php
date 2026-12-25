@@ -32,6 +32,8 @@ class Morph
         's3_length' => ['label' => 'Довжина S3', 'unit' => 'мм', 'd' => 3], 's3_width' => ['label' => 'Ширина S3', 'unit' => 'мм', 'd' => 3],
     ];
     /** Що можна ввести вручну як підсумок проби: ключ => kind. */
+    /** Автоматичне дискоїдальне зміщення у висновок про расу не входить (рішення 25.12.2026, див. CHANGELOG). */
+    public const DS_VERDICT = false;
     public const MANUAL = ['ci_alpatov' => 'num', 'ci_goetze' => 'num', 'ds_pos' => 'share', 'ds_neg' => 'share',
         'proboscis' => 'num', 't3_transverse' => 'num', 'wm5_curved' => 'share', 'hair_t5' => 'num',
         'body_mass_mg' => 'num', 'wing_length' => 'num', 'tomentum_index' => 'num', 'tarsal_index' => 'num'];
@@ -105,8 +107,11 @@ class Morph
         $s = [];
         $s['ci_alpatov'] = $pick('ci_alpatov', self::stat($col($okW, 'ci_alpatov')), 'num');
         $s['ci_goetze'] = $pick('ci_goetze', self::stat($col($okW, 'ci_goetze')), 'num');
-        $s['ds_pos'] = $pick('ds_pos', self::share($col($okW, 'ds_sign'), '+'), 'share');
-        $s['ds_neg'] = $pick('ds_neg', self::share($col($okW, 'ds_sign'), '-'), 'share');
+        // Дискоїдальне зміщення: внесене вручну (мікроскоп) має перевагу й іде у висновок. Автоматичне з крил показуємо
+        // з позначкою «попередньо», але у висновок про расу не беремо, доки не вибрано вершину кута й межу нуля (DS_VERDICT).
+        $dsMan = !empty($manual['ds_pos']) || !empty($manual['ds_neg']);
+        $s['ds_pos'] = $dsMan ? $pick('ds_pos', ['n' => 0, 'share' => null], 'share') : $pick('ds_pos', self::share($col($okW, 'ds_sign'), '+'), 'share');
+        $s['ds_neg'] = $dsMan ? $pick('ds_neg', ['n' => 0, 'share' => null], 'share') : $pick('ds_neg', self::share($col($okW, 'ds_sign'), '-'), 'share');
         $s['wm5_curved'] = $pick('wm5_curved', self::share($col($okB, 'wm5_shape'), 'curved'), 'share');
         foreach (['proboscis', 't3_transverse', 'hair_t5', 'body_mass_mg', 'wing_length', 'tomentum_index', 'tarsal_index'] as $k)
             $s[$k] = $pick($k, self::stat($col($okB, $k)), 'num');
@@ -183,6 +188,11 @@ class Morph
                         if ($x = self::normText('neg', $g, 0, '%')) $parts[] = (($g['neg_min'] ?? 0) >= 100 ? 'тільки −' : '− ' . $x);
                         $norm = implode('; ', $parts);
                         $vt = $pos === null ? '…' : '+ ' . self::fmt($pos, 0) . ' %, − ' . self::fmt($neg, 0) . ' %';
+                        if ($pos !== null && !self::DS_VERDICT && ($st['ds_pos']['from'] ?? '') === 'bees') {
+                            // Автоматичне ДЗ: показуємо, але не зараховуємо ні в «відповідає», ні в «бракує».
+                            $checks[] = ['trait' => $tk, 'label' => $t['label'], 'must' => false, 'value' => $vt . ' (автоматично, попередньо)', 'norm' => $norm, 'ok' => null, 'pre' => true];
+                            continue;
+                        }
                     } elseif ($t['kind'] === 'cat') {
                         if (empty($g['colour'])) continue;
                         $val = $st['colour']['value'] ?? null;

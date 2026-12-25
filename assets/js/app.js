@@ -963,9 +963,10 @@
     });
     Q.col = col;
   }
-  /* Дискоїдальне зміщення не показуємо: для 19 точок немає перевіреної формули з джерелом (DOI чи офіційним) саме для
-     такого зіставлення точок. Координати зберігаються, тож коли формулу звіримо, його перерахуємо (DS_ON = true). */
-  var DS_ON = false, DS_PREP = 'Дискоїдальне зміщення: готується, формулу звіряємо';
+  /* Дискоїдальне зміщення: побудову звірено з McMullan & Brown 2006, знак перевірено на 6 388 крилах (25.12.2026).
+     Показуємо скрізь з позначкою «попередньо». Вершину кута (точка 3 чи лінія 19–7) і межу нуля ще має вибрати Євген,
+     тому автоматичне ДЗ у висновок про расу не входить (DS_VERDICT = false); внесене вручну з мікроскопа враховується в пробі. */
+  var DS_ON = true, DS_VERDICT = false, DS_PREP = 'Дискоїдальне зміщення: готується, формулу звіряємо';
   var dsTxt = function (r) { return r.ds_sign == null ? '–' : r.ds_sign > 0 ? '+' : r.ds_sign < 0 ? '−' : '0'; };
   var mm = function (px) { var k = parseFloat(Q.ppm); return k ? px / k : null; };
   /* Зведена таблиця, як у DeepWings: рядок на кожне фото + СЕРЕДНЄ.
@@ -1044,7 +1045,7 @@
         var v = src.scale === 'goe' ? goe.mean : alp.mean, e = 1e-9;
         var ciOk = !hasCi || ((g.ci_min == null || v >= g.ci_min - e) && (g.ci_max == null || v <= g.ci_max + e));
         var dsOk = !hasDs || dsOkN(g, pos, neg);
-        var row = { rc: rc, src: src, g: g, scale: src.scale, off: /234\/2015/.test(src.name || ''), hasCi: hasCi, hasDs: hasDs, ciOk: ciOk, dsOk: dsOk, ok: ciOk && dsOk };
+        var row = { rc: rc, src: src, g: g, scale: src.scale, off: /234\/2015/.test(src.name || ''), hasCi: hasCi, hasDs: hasDs, ciOk: ciOk, dsOk: dsOk, ok: ciOk && (dsOk || !DS_VERDICT) };
         rows.push(row);
         (byRace[rc.id] = byRace[rc.id] || { rc: rc, rows: [] }).rows.push(row);
       });
@@ -1087,7 +1088,7 @@
     out.push({ k: 'hi', name: 'Гантельний індекс', pre: true, val: hv, rows: hiR,
       st: hv == null ? 'na' : !hiR.length ? 'nonorm' : hiR.every(function (r) { return inF(r.g, 'hi', hv); }) ? 'ok' : 'bad' });
     var dsR = main.filter(function (r) { return r.hasDs; });
-    out.push({ k: 'ds', name: 'Дискоїдальне зміщення', rows: dsR,
+    out.push({ k: 'ds', name: 'Дискоїдальне зміщення', pre: !DS_VERDICT, rows: dsR,
       st: !DS_ON ? 'prep' : !E.dsN ? 'na' : !dsR.length ? 'nonorm' : dsR.every(function (r) { return r.dsOk; }) ? 'ok' : 'bad' });
     IND_BODY.forEach(function (b) { var r = main.filter(function (x) { return hasF(x.g, b[0]); }); if (r.length) out.push({ k: b[0], name: b[1], unit: b[2], body: true, rows: r, st: 'none' }); });
     return out;
@@ -1250,7 +1251,7 @@
     var judge = function (src, race) {
       var g = (src.ranges || {})[race.id]; if (!g) return null;
       var v = src.scale === 'goe' ? goe : alp;
-      return { g: g, ci: (g.ci_min == null || v >= g.ci_min) && (g.ci_max == null || v <= g.ci_max), ds: !DS_ON || dsOkN(g, pos, neg) };
+      return { g: g, ci: (g.ci_min == null || v >= g.ci_min) && (g.ci_max == null || v <= g.ci_max), ds: !DS_VERDICT || dsOkN(g, pos, neg) };
     };
     var hits = races.filter(function (rc) { return srcs.some(function (sr) { var j = judge(sr, rc); return j && j.ci && j.ds; }); });
     var cell = function (sr, rc) {
