@@ -585,7 +585,7 @@
           var it = { id: ++Q.seq, file: f.name, rel: f.webkitRelativePath || f._rel || '', src: URL.createObjectURL(f), blob: f, st: 'wait', hash: hs[i] };
           have[hs[i]] = it; Q.items.push(it); Q.ack = false;
         });
-        if (dups.length) toast((dups.length === 1 ? 'Це фото вже є в списку, пропущено: ' : 'Вже є в списку, пропущено ' + dups.length + ' фото: ') + dups.slice(0, 3).join('; ') + (dups.length > 3 ? '…' : ''), true);
+        if (dups.length) toast(dups.length === 1 ? 'Це фото вже є в списку: ' + dups[0] : 'Вже є в списку, пропущено фото: ' + dups.length, true);
         render(); run();
       });
     }
@@ -879,9 +879,9 @@
       // Якщо жодне крило не виміряно, але ділянки знайдено, показуємо їх на карті з номерами й причинами, а не лише повідомлення.
       var cands = (mi.candidates || []).filter(function (c) { return c.kind === 'wing' && c.status !== 'other'; });
       var nm = cands.filter(function (c) { return c.status === 'not_measurable'; });
-      if (!ws.length && !nm.length && mi.wingLikeNotMeasured && mi.reasonText) { it.st = keep.st; it.pct = 100; it.multi = false; render(); run(); return toast(mi.reasonText, true); }
+      if (!ws.length && !nm.length && mi.wingLikeNotMeasured && mi.reasonText) { it.st = keep.st; it.pct = 100; it.multi = false; render(); run(); return toast('Окремих крил виміряти не вдалося.', true); }
       if (!ws.length && !nm.length && keep.st === 'need') { it.st = keep.st; it.pct = 100; render(); run(); return toast('Окремих крил на фото розпізнати не вдалося.', true); }
-      if (ws.length < 2 && !nm.length && keep.st !== 'need') { it.st = keep.st; it.pct = 100; it.multi = false; render(); run(); return toast('Знайдено лише одне крило. Якщо крил більше, розкладіть їх так, щоб вони не торкались.'); }
+      if (ws.length < 2 && !nm.length && keep.st !== 'need') { it.st = keep.st; it.pct = 100; it.multi = false; render(); run(); return toast('Знайдено лише одне крило. Крила не мають торкатися.'); }
       ws = ws.slice().sort(function (a, b) { return (a.n || 1e9) - (b.n || 1e9); });
       Q.maps = Q.maps || {};
       Q.maps[it.id] = { src: it.src, blob: it.blob, file: it.file, w: it.w, h: it.h, cands: cands, rule: mi.numbering || null };
@@ -1451,7 +1451,7 @@
     if (!fails.length) return '';
     var W = fails.map(failWhy), allKnown = W.every(function (w) { return w.known; }), why = {};
     W.forEach(function (w) { if (w.known) why[w.t + ' ' + w.a] = 1; });
-    var tips = Object.keys(why);
+    var tips = [];   // 1.26.0: відому причину вже видно в рядку фото, тут її не повторюємо
     return '<div class="q-help"><h4>' + (fails.length === 1 ? 'Сайт не зміг розпізнати одне фото' : 'Сайт не зміг розпізнати фото: ' + fails.length) + '. Ось що зазвичай допомагає.</h4>' +
       (tips.length ? '<ul>' + tips.map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ul>' : '') +
       (allKnown ? '' : '<p><b>' + (tips.length ? 'Для інших фото причину точно визначити не вдалося. ' : 'Причину точно визначити не вдалося. ') + 'Найчастіше це:</b></p><ul>' +
@@ -2868,7 +2868,7 @@
       var have = {}; d.wings.forEach(function (w) { if (w.sha256) have[w.sha256] = w; });
       localStorage.setItem('bm-arch-' + id, arch);
       function next() {
-        if (i >= files.length) { toast('Додано: ' + okN + (qN ? ' (без мережі: ' + qN + ' збережено на цьому пристрої, зʼявляться в пробі після надсилання)' : '') + (dupN ? '; вже були в пробі, пропущено: ' + dupN : '') + (roughN ? '; на нечітких фото точки треба поставити вручну: ' + roughN : ''), !!(dupN || roughN) && !okN); sample(id, 'wings'); return; }
+        if (i >= files.length) { toast('Додано: ' + okN + (qN ? ', з них чекають надсилання ' + qN : '') + (dupN ? '. Повтори пропущено: ' + dupN : '') + (roughN ? '. Точки вручну: ' + roughN : '') + '.', !!(dupN || roughN) && !okN); sample(id, 'wings'); return; }
         var f = files[i++];
         st.innerHTML = '<div class="small">' + i + ' з ' + files.length + ': ' + esc(f.name) + ', розставляю точки…</div><div class="progress"><i></i></div>';
         // Те саме фото (за вмістом) у пробі вдруге не розпізнаємо й не надсилаємо.
@@ -4893,7 +4893,7 @@
   window.addEventListener('online', function () { loadMe().then(function () { BMApi.flush(); }).catch(function () {}); });
   window.addEventListener('bm-flushed', function (e) {
     var r = e.detail || {};
-    if (r.auth) { NEEDLOGIN = true; offBar(); if (!S.offline) toast('Строк входу минув. Увійдіть знову: зміни, зроблені без мережі, збережено на пристрої й буде надіслано після входу.', true); }
+    if (r.auth) { NEEDLOGIN = true; offBar(); if (!S.offline) toast('Строк входу минув. Увійдіть знову, і зміни з пристрою надішлемо самі.', true); }
     else NEEDLOGIN = false;
     if (r.sent) toast('Надіслано на сервер змін, зроблених без мережі: ' + r.sent + '.');
     if (r.failed && r.failed.length) toast('Не прийнято сервером: ' + r.failed.map(function (f) { return f.label + ' (' + f.error + ')'; }).join('; ') + '. Їх збережено на пристрої, можна зберегти файлом.', true);
