@@ -193,7 +193,7 @@ dialog:has(.q-big) { max-width: min(1200px, 96vw); }
 .ed-tools .btn { flex: 0 0 auto; min-width: var(--tap); }
 .results { display: grid; gap: .6rem; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); margin: 1rem; }
 @media (min-width: 900px) {
-  .ed-layout { display: grid; grid-template-columns: 1fr 300px; }
+  .ed-layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; }
   .ed-layout .results { grid-template-columns: 1fr; align-content: start; margin: 1rem; }
   .ed { height: calc(100dvh - 190px); }
 }
@@ -509,7 +509,7 @@ canvas.thumb-pts { max-width: 100%; height: auto; border-radius: 8px; background
 .wv-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .wv-tools { display: flex; gap: .4rem; align-items: center; flex-wrap: wrap; }
 .wv-tools .btn.sm { min-width: 2.4rem; }
-.wv-chk { display: inline-flex; gap: .3rem; align-items: center; font-size: .9rem; margin-left: .3rem; }
+.wv-chk { display: inline-flex; gap: .3rem; align-items: center; font-size: .9rem; margin-left: .3rem; white-space: nowrap; flex: 0 0 auto; min-height: var(--tap); }
 .wv-body { display: grid; grid-template-columns: 1fr 14rem; gap: .8rem; align-items: start; }
 .wv-stage { position: relative; overflow: auto; height: min(62vh, 680px); background: #1c1c1e; border-radius: calc(var(--r) / 2); touch-action: pan-x pan-y; overscroll-behavior: contain; }
 .wv-stage { display: flex; }
@@ -880,3 +880,12 @@ main p { max-width: 75ch; }
 .lab-cl-i:hover, .lab-cl-i:focus-visible { background: var(--card-2); }
 .lab-cl .chip { border: 1px solid var(--line); background: var(--card-2); border-radius: 999px; padding: .35rem .8rem; font: inherit; font-size: .9rem; cursor: pointer; min-height: 44px; color: var(--ink); margin: .15rem .2rem 0 0; }
 tr[data-pl].sel td, li[data-pl].sel { background: rgba(21,101,192,.14); box-shadow: inset 3px 0 0 #1565c0; }
+/* Усі крила разом (1.29.0): світлі точки на темному крилі; кольори не залежать від теми, тло завжди темне. */
+.wc-svg { width: 100%; max-width: 720px; height: auto; display: block; margin: .5rem 0; border-radius: calc(var(--r) / 2); cursor: crosshair; touch-action: manipulation; }
+.wc-pts circle { fill: #fff; fill-opacity: .3; }
+.wc-out circle { fill: #ff9f0a; fill-opacity: .85; }
+.wc-mean circle { fill: none; stroke: #4fc3ff; stroke-opacity: .8; stroke-width: 1.1; }
+.wc-num text { font: 600 11px system-ui, sans-serif; fill: #d8d8d0; paint-order: stroke; stroke: #000; stroke-width: 3px; }
+.wc-sel polyline { fill: none; stroke: #ff9f0a; stroke-width: 1.2; stroke-opacity: .7; }
+.wc-sel circle { fill: none; stroke: #ff9f0a; stroke-width: 2; }
+.wc-o { color: var(--accent-ink); font-weight: 600; }

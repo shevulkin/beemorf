@@ -2093,6 +2093,73 @@
     var dist = A.map(function (a) { var s2 = 0; a.forEach(function (p, q) { s2 += Math.pow(p[0] - ref[q][0], 2) + Math.pow(p[1] - ref[q][1], 2); }); return Math.sqrt(s2); });
     return { mean: ref, aligned: A, sd: sd, dist: dist, cs: N.map(function (o) { return o.cs; }) };
   }
+  /* «Усі крила разом» (1.29.0): крила суміщено прокрустовим аналізом; на темному чорно-білому крилі-тлі (власне демо-крило,
+     припасоване до середньої форми) маленькі напівпрозорі світлі точки всіх крил. Де точки збігаються, там яскравіше,
+     тож видно розкид кожної з 19 точок. Середня форма - тонкі кільця. Нетипові крила (далі за звичайне) - помаранчеві.
+     Торкання вибирає найближче крило й показує, яке воно. items: [{L: 19 точок у координатах вимірів (y донизу), label, href}]. */
+  var WC = {}, wcN = 0;
+  function wingCloud(items, opts) {
+    opts = opts || {};
+    var g = gpaMean(items.map(function (it) { return it.L.map(function (p) { return [p[0], -p[1]]; }); }));
+    var A = g.aligned.map(function (a) { return a.map(function (p) { return [p[0], -p[1]]; }); }), M = g.mean.map(function (p) { return [p[0], -p[1]]; });
+    var xs = [], ys = []; A.forEach(function (a) { a.forEach(function (p) { xs.push(p[0]); ys.push(p[1]); }); });
+    var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs), y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys);
+    var VW = 640, pad = 34, sc = (VW - 2 * pad) / (x1 - x0), VH = Math.round((y1 - y0) * sc + 2 * pad);
+    var X = function (v) { return pad + (v - x0) * sc; }, Y = function (v) { return pad + (v - y0) * sc; }, f = function (v) { return v.toFixed(1); };
+    // Демо-крило на тлі: подібність (зсув, поворот, розмір) його 19 точок до середньої форми, комплексним методом найменших квадратів.
+    var D = BMWing.DEMO, dl = D.landmarks, dm = [0, 0], mm = [0, 0];
+    dl.forEach(function (p, k) { dm[0] += p[0] / 19; dm[1] += p[1] / 19; mm[0] += M[k][0] / 19; mm[1] += M[k][1] / 19; });
+    var nr = 0, ni = 0, dd = 0;
+    dl.forEach(function (p, k) { var a = p[0] - dm[0], b = p[1] - dm[1], c = M[k][0] - mm[0], d = M[k][1] - mm[1]; nr += c * a + d * b; ni += d * a - c * b; dd += a * a + b * b; });
+    var ar = nr / dd * sc, ai = ni / dd * sc, tx = X(mm[0]) - (ar * dm[0] - ai * dm[1]), ty = Y(mm[1]) - (ai * dm[0] + ar * dm[1]);
+    var dist = g.dist, ds = stats(dist), lim = items.length >= 5 && ds.sd != null ? ds.mean + 2 * ds.sd : Infinity;
+    var id = 'wc' + (++wcN), out = dist.map(function (v) { return v > lim; });
+    var svg = '<svg class="wc-svg" id="' + id + '" viewBox="0 0 ' + VW + ' ' + VH + '" role="img" aria-label="Усі крила разом: точки ' + items.length + ' крил на середньому крилі">' +
+      '<rect width="' + VW + '" height="' + VH + '" fill="#1b1b1a"/>' +
+      '<image href="' + BMApi.base + 'assets/demo/' + D.file + '" width="' + D.width + '" height="' + D.height + '" transform="matrix(' + [ar, ai, -ai, ar, tx, ty].map(function (v) { return v.toFixed(4); }).join(' ') + ')" style="filter:grayscale(1) brightness(.38) contrast(1.2)"/>' +
+      '<g class="wc-pts">';
+    A.forEach(function (a, i) { if (out[i]) return; a.forEach(function (p) { svg += '<circle cx="' + f(X(p[0])) + '" cy="' + f(Y(p[1])) + '" r="2.3"/>'; }); });
+    svg += '</g><g class="wc-out">';
+    A.forEach(function (a, i) { if (!out[i]) return; a.forEach(function (p) { svg += '<circle cx="' + f(X(p[0])) + '" cy="' + f(Y(p[1])) + '" r="2"/>'; }); });
+    svg += '</g><g class="wc-mean">';
+    M.forEach(function (p, q) { svg += '<circle cx="' + f(X(p[0])) + '" cy="' + f(Y(p[1])) + '" r="' + f(Math.max(4, 2 * g.sd[q] * sc)) + '"/>'; });
+    svg += '</g><g class="wc-num">';
+    var lab = placeLabels(M.map(function (p) { return [X(p[0]), Y(p[1])]; }), 13, function (i) { return String(i + 1).length * 7 + 4; }, 7);
+    lab.forEach(function (b, i) { svg += '<text x="' + f(b[0] + 2) + '" y="' + f(b[1] + 10) + '">' + (i + 1) + '</text>'; });
+    svg += '</g><g class="wc-sel"></g></svg>';
+    WC[id] = { A: A, X: X, Y: Y, items: items, dist: dist, mean: ds.mean };
+    var nOut = out.filter(Boolean).length;
+    return '<div class="wc">' + svg +
+      '<p class="small wc-cap" aria-live="polite">Торкніться точки, щоб побачити, з якого вона крила.</p>' +
+      '<p class="small muted">Кожна світла точка - одна з 19 точок одного крила. Де точки зливаються в яскраву пляму, крила однакові; розмита хмарка - розкид. ' +
+      'Кільця - середня форма, розмір кільця - розкид (2 стандартні відхилення).' + (nOut ? ' <span class="wc-o">Помаранчеві</span> - ' + nOut + ' ' + plural(nOut, 'крило', 'крила', 'крил') + ' помітно далі від середнього: варто глянути точки.' : '') + '</p></div>';
+  }
+  document.addEventListener('click', function (e) {
+    var sv = e.target.closest && e.target.closest('.wc-svg'); if (!sv || !WC[sv.id]) return;
+    var W = WC[sv.id], pt = sv.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY;
+    var m = sv.getScreenCTM(); if (!m) return; var q = pt.matrixTransform(m.inverse()), best = -1, bd = 1e9;
+    W.A.forEach(function (a, i) { a.forEach(function (p) { var d = Math.hypot(W.X(p[0]) - q.x, W.Y(p[1]) - q.y); if (d < bd) { bd = d; best = i; } }); });
+    var gS = sv.querySelector('.wc-sel'), cap = sv.parentNode.querySelector('.wc-cap');
+    if (best < 0 || bd > 24) { gS.innerHTML = ''; cap.textContent = 'Торкніться точки, щоб побачити, з якого вона крила.'; return; }
+    var a = W.A[best], it = W.items[best], h = '';
+    a.forEach(function (p) { h += '<circle cx="' + W.X(p[0]).toFixed(1) + '" cy="' + W.Y(p[1]).toFixed(1) + '" r="4"/>'; });
+    gS.innerHTML = h;
+    var k = W.mean ? W.dist[best] / W.mean : 1;
+    cap.innerHTML = '<b>' + esc(it.label) + '</b>: ' + (k > 1.5 ? 'далеко від середнього (у ' + fmt(k, 1) + ' раза далі за звичайне)' : k < 0.8 ? 'дуже близько до середнього' : 'звичайне відхилення від середнього') +
+      (it.href ? '. <a href="' + esc(it.href) + '">Відкрити крило</a>' : '');
+  });
+  // Сторінка проби: «Усі крила разом» з повних, не виключених крил; малюється, лише коли розгорнули.
+  function wingCloudBox(wings) {
+    var w = wings.filter(function (x) { var L = x.landmarks; return L && L.length === 19 && L.every(Boolean) && !+x.excluded; });
+    if (w.length < 3) return '';
+    var key = 'wcb' + (++wcN); WC[key] = w;
+    return '<details class="card wc-box" data-wcb="' + key + '"><summary><b>Усі крила разом</b> <span class="small muted">' + w.length + ' ' + plural(w.length, 'крило', 'крила', 'крил') + ', видно розкид точок</span></summary><div class="wc-host"></div></details>';
+  }
+  document.addEventListener('toggle', function (e) {
+    var d = e.target; if (!d.open || !d.getAttribute || !d.getAttribute('data-wcb')) return;
+    var h = d.querySelector('.wc-host'); if (h.firstChild) return;
+    h.innerHTML = wingCloud(WC[d.getAttribute('data-wcb')].map(function (x) { return { L: BMWing.toMeasure(x.landmarks, x.aspect_fix), label: 'Бджола ' + x.bee_no + (wingFrame(x) ? ' (' + wingFrame(x).l + ')' : ''), href: '#/wing/' + x.id }; }));
+  }, true);
   function meanWingBox(done) {
     // Лише повні (усі 19 точок), типові, з надійним кубітальним індексом крила, без однакових копій.
     var seen = {}, w = done.filter(function (x) {
@@ -2101,25 +2168,12 @@
     });
     if (w.length < 3) return '';
     var g = gpaMean(w.map(function (x) { return mL(x).map(function (p) { return [p[0], -p[1]]; }); }));
-    var xs = [], ys = []; g.aligned.forEach(function (a) { a.forEach(function (p) { xs.push(p[0]); ys.push(-p[1]); }); });
-    var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs), y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys);
-    var VW = 360, pad = 14, sc = (VW - 2 * pad) / (x1 - x0), VH = Math.round((y1 - y0) * sc + 2 * pad);
-    var X = function (v) { return (pad + (v - x0) * sc).toFixed(1); }, Y = function (v) { return (pad + (-v - y0) * sc).toFixed(1); };
-    var svg = '<svg class="mw-svg" viewBox="0 0 ' + VW + ' ' + VH + '" role="img" aria-label="Середнє крило сімʼї і розкид крил">';
-    g.aligned.forEach(function (a) { a.forEach(function (p) { svg += '<circle cx="' + X(p[0]) + '" cy="' + Y(p[1]) + '" r="1.2" fill="#8e8e93" fill-opacity=".55"/>'; }); });
-    g.mean.forEach(function (p, q) {
-      svg += '<circle cx="' + X(p[0]) + '" cy="' + Y(p[1]) + '" r="' + Math.max(2.5, 2 * g.sd[q] * sc).toFixed(1) + '" fill="#ff9f0a" fill-opacity=".12" stroke="#ff9f0a" stroke-opacity=".6"/>' +
-        '<circle cx="' + X(p[0]) + '" cy="' + Y(p[1]) + '" r="2.4" fill="#ffd60a" stroke="#111" stroke-width=".8"/>';
-    });
-    var lab = placeLabels(g.mean.map(function (p) { return [+X(p[0]), +Y(p[1])]; }), 11, function (i) { return String(i + 1).length * 6 + 4; }, 4);
-    lab.forEach(function (b, i) { svg += '<text x="' + (b[0] + 2).toFixed(1) + '" y="' + (b[1] + 9).toFixed(1) + '" font-size="9" fill="#1d1d1f">' + (i + 1) + '</text>'; });
-    svg += '</svg>';
+    var svg = wingCloud(w.map(function (x) { return { L: mL(x), label: x.file }; }));
     var ppm = parseFloat(Q.ppm), cs = stats(g.cs);
     var far = g.dist.map(function (v, k) { return [v, k]; }).sort(function (a, b) { return b[0] - a[0]; })[0];
     var rows = g.mean.map(function (p, q) { return '<tr><td class="num"><b>' + (q + 1) + '</b></td><td class="num">' + fmt(p[0], 4) + '</td><td class="num">' + fmt(p[1], 4) + '</td><td class="num">' + fmt(g.sd[q], 4) + '</td></tr>'; }).join('');
     return '<details class="q-coords-d mw"><summary>Середнє крило сімʼї (' + w.length + ' ' + plural(w.length, 'крило', 'крила', 'крил') + ', для фахівців)</summary>' +
       '<p class="small muted">Крила суміщено за положенням, поворотом і розміром (прокрустів аналіз), тому кадрування й масштаб фото не впливають. ' +
-      'Жовті точки: середня форма; сірі: точки кожного крила; коло: розкид крил навколо середнього (2 стандартні відхилення). ' +
       'Не враховано неповні, незвичні, з ненадійним кубітальним індексом і однакові крила.</p>' + svg +
       '<p class="small">Розмір центроїда, середнє: <b>' + (ppm ? fmt(cs.mean / ppm, 3) + ' мм' : fmt(cs.mean, 1) + ' пікс') + '</b>' + (cs.sd != null ? ' ± ' + (ppm ? fmt(cs.sd / ppm, 3) : fmt(cs.sd, 1)) : '') +
       '. Найдалі від середнього: ' + esc(w[far[1]].file) + ' (відстань ' + fmt(far[0], 4) + ').</p>' +
@@ -2230,6 +2284,8 @@
       '<button class="btn" id="ed-zin" aria-label="Збільшити">＋</button><button class="btn" id="ed-zout" aria-label="Зменшити">－</button>' +
       '<button class="btn" id="ed-fit">Вписати</button>' +
       '<label class="wv-chk ed-num"><input type="checkbox" id="ed-num"> Номери</label>' +
+      '<label class="wv-chk"><input type="checkbox" id="ed-gray"> Чорно-біле</label>' +
+      '<label class="wv-chk"><input type="checkbox" id="ed-hide"> Сховати точки</label>' +
       (editable ? '<button class="btn" id="ed-cal">Масштаб</button><button class="btn danger" id="ed-clear">Очистити</button>' : '') +
       (opts.local ? '' : (editable ? '<button class="btn primary" id="ed-save">Зберегти</button><button class="btn" id="ed-cancel" title="Вийти з редагування без збереження">Скасувати</button>' : '')) +
       '</div></div>' +
@@ -2290,6 +2346,11 @@
     b('ed-fit', function () { ed.fit(); });
     var numEl = qs('#ed-num', host); numEl.checked = ed.showNums;
     numEl.addEventListener('change', function () { localStorage.setItem('bm_ed_num', numEl.checked ? '1' : '0'); ed.setNums(numEl.checked); });
+    // Чорно-біле - лише вигляд (запамʼятовується); «Сховати точки» - глянути на жилки під точками, щоразу вимкнено.
+    var grEl = qs('#ed-gray', host), hdEl = qs('#ed-hide', host);
+    grEl.checked = lsGet('bm-gray') === '1'; if (grEl.checked) ed.setGray(true);
+    grEl.addEventListener('change', function () { lsSet('bm-gray', grEl.checked ? '1' : null); ed.setGray(grEl.checked); });
+    hdEl.addEventListener('change', function () { ed.setHide(hdEl.checked); });
     b('ed-clear', function () { if (window.confirm('Прибрати всі точки?')) ed.clear(); });
     b('ed-cal', function () {
       toast('Торкніться двох поділок лінійки на фото');
@@ -2970,7 +3031,7 @@
           (+w.excluded ? '<span class="badge bad">виключено</span>' : (w.status === 'marked' && w.lm_source === 'check' ? '<span class="badge warn">перевірити точки</span>'
             : w.status === 'marked' && w.lm_source === 'auto' ? '<span class="badge ok">розпізнано</span>' : badge(WSTATUS, w.status))) +
           (w.ci_goetze ? '<br><span class="small">КІ ' + fmt(w.ci_goetze, 2) + (DS_ON ? ' · ДЗ ' + (w.ds_sign > 0 ? '+' : w.ds_sign < 0 ? '−' : '0') : '') + '</span>' : '') + '</div></a>';
-      }).join('') + '</div>' : '<div class="empty" style="margin-top:1rem">Ще немає фото крил.</div>');
+      }).join('') + '</div>' + wingCloudBox(d.wings) : '<div class="empty" style="margin-top:1rem">Ще немає фото крил.</div>');
     function upload(files) {
       files = Array.prototype.slice.call(files || []);
       if (!files.length) return;
@@ -3758,7 +3819,8 @@
       var mm = String((o.r.scale && o.r.scale.mm) || 10).replace('.', ',');
       var ov = document.createElement('div'); ov.className = 'pe-ov'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true');
       ov.innerHTML = '<div class="pe-box"><div class="pe-head"><b>' + (mode === 'scale' ? 'Масштаб за лінійкою' : esc(p ? p.label : 'Новий хоботок') + ': точки') + '</b>' +
-        '<span class="pe-zoom"><button type="button" class="btn sm" data-z="-1" aria-label="Зменшити">−</button><button type="button" class="btn sm" data-z="1" aria-label="Збільшити">+</button></span></div>' +
+        '<span class="pe-zoom"><label class="wv-chk"><input type="checkbox" id="pe-gray"> Ч/б</label><label class="wv-chk"><input type="checkbox" id="pe-hide"> Сховати точки</label>' +
+        '<button type="button" class="btn sm" data-z="-1" aria-label="Зменшити">−</button><button type="button" class="btn sm" data-z="1" aria-label="Збільшити">+</button></span></div>' +
         '<p class="small pe-hint">' + (mode === 'scale' ? 'Поставте дві точки на рисках лінійки й укажіть відстань між ними.' : 'Перетягніть точки: <b>1</b> - основа підборіддя, <b>5</b> - край ложечки, між ними - уздовж хоботка.' + (window.matchMedia && matchMedia('(pointer: fine)').matches ? ' Стрілки рухають вибрану точку, коліщатко збільшує.' : ' Кнопка «+» збільшує, під пальцем зʼявляється лупа; фото можна посунути пальцем.')) + '</p>' +
         '<div class="pe-view"><canvas></canvas><canvas class="pe-loupe" width="140" height="140" hidden></canvas></div>' +
         '<p class="pe-info" aria-live="polite"></p>' +
@@ -3770,7 +3832,7 @@
         '<button type="button" class="btn" id="pe-no">Скасувати</button></div></div>';
       document.body.appendChild(ov);
       var cv = qs('.pe-view canvas', ov), lp = qs('.pe-loupe', ov), info = qs('.pe-info', ov), x = cv.getContext('2d');
-      var vw, vh, sc, ox, oy, sel = mode === 'scale' ? 0 : 4, drag = null;
+      var vw, vh, sc, ox, oy, sel = mode === 'scale' ? 0 : 4, drag = null, gray = lsGet('bm-gray') === '1', hide = false;
       var fit = function () {
         vw = cv.width = Math.min(ov.clientWidth - 24, 1000); vh = cv.height = Math.max(240, Math.min(window.innerHeight * 0.6, 720));
         var xs = pts.map(function (q) { return q[0]; }), ys = pts.map(function (q) { return q[1]; });
@@ -3789,17 +3851,23 @@
       };
       var paint = function () {
         x.setTransform(1, 0, 0, 1, 0, 0); x.fillStyle = '#222'; x.fillRect(0, 0, vw, vh);
-        x.setTransform(sc, 0, 0, sc, -ox * sc, -oy * sc); x.imageSmoothingEnabled = sc < 2; x.drawImage(C0, 0, 0);
+        x.setTransform(sc, 0, 0, sc, -ox * sc, -oy * sc); x.imageSmoothingEnabled = sc < 2; x.drawImage(gray ? window.BMGray(C0) : C0, 0, 0);
         x.setTransform(1, 0, 0, 1, 0, 0);
+        if (hide) return;
+        // 1.29.0: тонка напівпрозора лінія, порожні кільця (видно край хоботка під точкою), номер збоку від точки.
         var line = mode === 'scale' ? pts : BO.curve(pts);
-        x.strokeStyle = mode === 'scale' ? '#1e88e5' : '#ffb300'; x.lineWidth = 2; x.beginPath(); line.forEach(function (q, j) { var s2 = S(q); x[j ? 'lineTo' : 'moveTo'](s2[0], s2[1]); }); x.stroke();
-        pts.forEach(function (q, j) { var s2 = S(q); x.beginPath(); x.arc(s2[0], s2[1], j === sel ? 11 : 9, 0, 7); x.fillStyle = j === sel ? 'rgba(255,179,0,.95)' : 'rgba(255,255,255,.9)'; x.fill();
-          x.lineWidth = 2; x.strokeStyle = '#111'; x.stroke(); x.fillStyle = '#111'; x.font = 'bold 12px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(mode === 'scale' ? (j ? 'Б' : 'А') : j + 1, s2[0], s2[1]); });
+        x.lineWidth = 3; x.strokeStyle = 'rgba(0,0,0,.35)'; x.beginPath(); line.forEach(function (q, j) { var s2 = S(q); x[j ? 'lineTo' : 'moveTo'](s2[0], s2[1]); }); x.stroke();
+        x.lineWidth = 1.3; x.strokeStyle = mode === 'scale' ? 'rgba(79,195,255,.85)' : 'rgba(255,225,77,.85)'; x.stroke();
+        var dir = line.length > 1 ? [line[line.length - 1][0] - line[0][0], line[line.length - 1][1] - line[0][1]] : [1, 0], dl = Math.hypot(dir[0], dir[1]) || 1, nx = -dir[1] / dl, ny = dir[0] / dl;
+        pts.forEach(function (q, j) { var s2 = S(q); if (window.BMMark) window.BMMark(x, s2[0], s2[1], j === sel ? 'sel' : '');
+          var t = mode === 'scale' ? (j ? 'Б' : 'А') : String(j + 1), off = j === sel ? 20 : 15, lx = s2[0] + nx * off, ly = s2[1] + ny * off;
+          x.font = '600 12px system-ui, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+          x.lineWidth = 3; x.strokeStyle = 'rgba(0,0,0,.75)'; x.strokeText(t, lx, ly); x.fillStyle = j === sel ? '#4fc3ff' : '#fff'; x.fillText(t, lx, ly); });
       };
       var loupe = function (q, at) {   // лупа: 3× навколо точки, у кутку подалі від пальця
         if (!q) { lp.hidden = true; return; } lp.hidden = false; var lx = lp.getContext('2d'), z = Math.max(3, sc * 3), r = 70;
         lp.style.left = (at[0] < vw / 2 ? vw - 150 : 10) + 'px'; lp.style.top = '10px';
-        lx.setTransform(1, 0, 0, 1, 0, 0); lx.fillStyle = '#222'; lx.fillRect(0, 0, 140, 140); lx.setTransform(z, 0, 0, z, r - q[0] * z, r - q[1] * z); lx.imageSmoothingEnabled = false; lx.drawImage(C0, 0, 0);
+        lx.setTransform(1, 0, 0, 1, 0, 0); lx.fillStyle = '#222'; lx.fillRect(0, 0, 140, 140); lx.setTransform(z, 0, 0, z, r - q[0] * z, r - q[1] * z); lx.imageSmoothingEnabled = false; lx.drawImage(gray ? window.BMGray(C0) : C0, 0, 0);
         lx.setTransform(1, 0, 0, 1, 0, 0); lx.strokeStyle = '#ffb300'; lx.lineWidth = 1.5; lx.beginPath(); lx.moveTo(r - 12, r); lx.lineTo(r + 12, r); lx.moveTo(r, r - 12); lx.lineTo(r, r + 12); lx.stroke();
       };
       var pos = function (e) { var b = cv.getBoundingClientRect(); return [(e.clientX - b.left) * vw / b.width, (e.clientY - b.top) * vh / b.height]; };
@@ -3829,6 +3897,9 @@
       document.addEventListener('keydown', key); window.addEventListener('hashchange', close);   // перехід на іншу сторінку чи «Назад» закриває редактор
       var mi = qs('#pe-mm', ov); if (mi) mi.addEventListener('input', calc);
       qs('#pe-no', ov).addEventListener('click', close);
+      var pg = qs('#pe-gray', ov), ph = qs('#pe-hide', ov); pg.checked = gray;
+      pg.addEventListener('change', function () { gray = pg.checked; lsSet('bm-gray', gray ? '1' : null); paint(); });
+      ph.addEventListener('change', function () { hide = ph.checked; paint(); });
       var dl = qs('#pe-del', ov); if (dl) dl.addEventListener('click', function () { objPut(o, p, null); o.sel = null; close(); onDone(o); });
       var au = qs('#pe-auto', ov); if (au) au.addEventListener('click', function () {
         if (mode === 'scale') { o.r = BO.rescale(o.r, null); objSync(o); }

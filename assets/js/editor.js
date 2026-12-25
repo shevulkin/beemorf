@@ -9,6 +9,29 @@
  * Координати точок зберігаються в пікселях оригіналу фото, вісь y донизу.
  */
 (function (root) {
+  /* Спільний вигляд точки (1.29.0) для редакторів крила й хоботка: тонке кільце з порожньою серединою,
+     темний обідок і світле кільце, тож місце під точкою видно і на світлому склі, і на темному хоботку.
+     kind: '' звичайна, 'sel' вибрана (більша, блакитна, з хрестиком із проміжком), 'bad' сумнівна (червона). */
+  root.BMMark = function (c, x, y, kind, size) {
+    var r = (kind === 'sel' ? 8 : 5.5) * (size || 1), col = kind === 'sel' ? '#4fc3ff' : kind === 'bad' ? '#ff5a4f' : '#ffe14d';
+    c.save(); c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2);
+    c.lineWidth = 3.2; c.strokeStyle = 'rgba(0,0,0,.7)'; c.stroke();
+    c.lineWidth = 1.6; c.strokeStyle = col; c.stroke();
+    if (kind === 'sel') {   // хрестик лише зовні кільця: центр лишається порожнім
+      c.lineWidth = 1.4; c.beginPath();
+      [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(function (d) { c.moveTo(x + d[0] * (r + 2), y + d[1] * (r + 2)); c.lineTo(x + d[0] * (r + 7), y + d[1] * (r + 7)); });
+      c.strokeStyle = 'rgba(0,0,0,.7)'; c.lineWidth = 3; c.stroke(); c.strokeStyle = col; c.lineWidth = 1.4; c.stroke();
+    }
+    c.restore();
+  };
+  /* Чорно-біла копія фото лише для показу; виміри й точки рахуються з оригіналу. Кешується на самому зображенні. */
+  root.BMGray = function (img) {
+    if (img._bmGray) return img._bmGray;
+    var w = img.naturalWidth || img.width, h = img.naturalHeight || img.height, cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    var x = cv.getContext('2d'); x.drawImage(img, 0, 0);
+    try { var d = x.getImageData(0, 0, w, h), a = d.data; for (var i = 0; i < a.length; i += 4) { var g = 0.299 * a[i] + 0.587 * a[i + 1] + 0.114 * a[i + 2]; a[i] = a[i + 1] = a[i + 2] = g; } x.putImageData(d, 0, 0); } catch (e) { return img; }
+    img._bmGray = cv; return cv;
+  };
   'use strict';
   var TAP_SLOP = 8, HIT = 22, MAX_SCALE = 40;
 
@@ -282,7 +305,7 @@
     c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     c.fillStyle = '#20201d'; c.fillRect(0, 0, this.w, this.h);
     c.imageSmoothingEnabled = this.scale < 2;
-    c.drawImage(this.img, this.ox, this.oy, this.img.naturalWidth * this.scale, this.img.naturalHeight * this.scale);
+    c.drawImage(this.gray ? root.BMGray(this.img) : this.img, this.ox, this.oy, this.img.naturalWidth * this.scale, this.img.naturalHeight * this.scale);
 
     var P = this.points, S = function (i) { return self.toScr(P[i - 1]); }, H = function () { for (var j = 0; j < arguments.length; j++) if (!P[arguments[j] - 1]) return false; return true; };
     function line(a, b, color, width, dash) {
@@ -290,10 +313,10 @@
       c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); c.stroke(); c.restore();
     }
     // Побудова: відрізки кубітального індексу
-    if (P.length >= 2 && H(1, 2)) line(S(1), S(2), '#00c2ff', 3);
-    if (P.length >= 4 && H(2, 4)) line(S(2), S(4), '#ffd400', 3);
+    if (!this.hidePts && P.length >= 2 && H(1, 2)) line(S(1), S(2), 'rgba(0,194,255,.75)', 1.5);
+    if (!this.hidePts && P.length >= 4 && H(2, 4)) line(S(2), S(4), 'rgba(255,212,0,.75)', 1.5);
     // Побудова дискоїдального зміщення
-    var res = this.showDs && P.length === BMWing.N ? BMWing.compute(P) : null;
+    var res = !this.hidePts && this.showDs && P.length === BMWing.N ? BMWing.compute(P) : null;
     if (res && res._ds) {
       var f = this.toScr(res._ds.from), t = this.toScr(res._ds.to), u = res._ds.u;
       var ext = 0.25;
@@ -302,26 +325,24 @@
       line([p3[0] + u[1] * L, p3[1] - u[0] * L], [p3[0] - u[1] * L, p3[1] + u[0] * L], 'rgba(255,90,90,.85)', 1.5, [6, 4]);
       line(p3, S(5), res.ds_sign > 0 ? '#3ddc84' : (res.ds_sign < 0 ? '#ff5a5a' : '#fff'), 2);
     }
-    // Точки: дрібні, сталого розміру на екрані за будь-якого наближення; хрестик показує, куди саме стала точка.
+    // Точки (1.29.0): порожнє кільце, крізь яке видно місце під точкою; світле кільце з темним обідком видно на будь-якому тлі.
     var scr = [];
     for (var i = 0; i < P.length; i++) scr.push(P[i] ? this.toScr(P[i]) : null);
+    if (this.hidePts) return;
+    // Крило вписане дрібно (телефон): кільця менші, щоб не злипалися; при наближенні - звичайні.
+    var md = Infinity;
+    for (i = 0; i < scr.length; i++) for (var j = i + 1; j < scr.length; j++) if (scr[i] && scr[j]) md = Math.min(md, Math.hypot(scr[i][0] - scr[j][0], scr[i][1] - scr[j][1]));
+    var sz = md === Infinity ? 1 : Math.max(0.55, Math.min(1, md / 22));
     for (i = 0; i < P.length; i++) {
       if (!scr[i]) continue;
       var s = scr[i], on = i === this.sel, bad = this.bad.indexOf(i) >= 0;
-      if (bad) { c.beginPath(); c.arc(s[0], s[1], 10, 0, Math.PI * 2); c.lineWidth = 2; c.strokeStyle = 'rgba(255,45,32,.9)'; c.stroke(); }
-      c.beginPath(); c.arc(s[0], s[1], on ? 6 : 3.6, 0, Math.PI * 2);
-      c.fillStyle = on ? '#0a84ff' : bad ? '#ff2d20' : '#ffd60a'; c.fill();
-      c.lineWidth = 1.2; c.strokeStyle = '#000'; c.stroke();
-      if (on) {
-        c.strokeStyle = '#fff'; c.lineWidth = 1;
-        c.beginPath(); c.moveTo(s[0] - 3, s[1]); c.lineTo(s[0] + 3, s[1]); c.moveTo(s[0], s[1] - 3); c.lineTo(s[0], s[1] + 3); c.stroke();
-      }
+      root.BMMark(c, s[0], s[1], on ? 'sel' : bad ? 'bad' : '', on ? Math.max(sz, 0.8) : sz);
     }
     if (this.showNums) {
       // Підписи розкладаємо так, щоб не накладались один на одний і на точки.
       c.font = '600 11px system-ui, sans-serif'; c.textBaseline = 'top'; c.textAlign = 'left';
       var boxes = [], hit = function (b) { var n = 0; boxes.forEach(function (o) { var w = Math.min(b[2], o[2]) - Math.max(b[0], o[0]), t = Math.min(b[3], o[3]) - Math.max(b[1], o[1]); if (w > 0 && t > 0) n += w * t; }); return n; };
-      scr.forEach(function (p) { if (p) boxes.push([p[0] - 5, p[1] - 5, p[0] + 5, p[1] + 5]); });
+      scr.forEach(function (p) { if (p) boxes.push([p[0] - 8, p[1] - 8, p[0] + 8, p[1] + 8]); });
       for (i = 0; i < scr.length; i++) {
         var p = scr[i]; if (!p) continue;
         var t = String(i + 1), w = c.measureText(t).width + 6, h = 14, best = null, bs = Infinity;
@@ -335,119 +356,6 @@
       c.textBaseline = 'middle'; c.textAlign = 'center';
     }
     if (this.calib) {
-      if (!inside) return;
-      this.calib.pts.push(ip);
-      this.draw();
-      if (this.calib.pts.length === 2) {
-        var c = this.calib; this.calib = null;
-        var px = Math.hypot(c.pts[0][0] - c.pts[1][0], c.pts[0][1] - c.pts[1][1]);
-        this.draw();
-        c.done(px);
-      }
-      return;
-    }
-    if (!this.editable) return;
-    var h = this.hit(x, y);
-    if (h >= 0) { this.sel = h; this.draw(); return; }
-    if (this.points.length < BMWing.N && inside) {
-      this.snapshot();
-      this.points.push(ip);
-      this.sel = this.points.length - 1;
-      this.draw(); this.emit();
-    }
-  };
-
-  Editor.prototype.undo = function () {
-    if (!this.history.length) return;
-    this.points = JSON.parse(this.history.pop());
-    this.sel = Math.min(this.sel, this.points.length - 1);
-    this.draw(); this.emit();
-  };
-  Editor.prototype.removeLast = function () {
-    if (!this.points.length) return;
-    this.snapshot(); this.points.pop(); this.sel = this.points.length - 1; this.draw(); this.emit();
-  };
-  Editor.prototype.clear = function () {
-    if (!this.points.length) return;
-    this.snapshot(); this.points = []; this.sel = -1; this.draw(); this.emit();
-  };
-  Editor.prototype.setPoints = function (pts) {
-    this.points = (pts || []).map(function (p) { return p ? [p[0], p[1]] : null; });
-    this.history = []; this.sel = -1; this.draw(); this.emit();
-  };
-  Editor.prototype.zoom = function (k) { this.zoomAt(this.w / 2, this.h / 2, this.scale * k); };
-  Editor.prototype.startCalibration = function (done) { this.calib = { pts: [], done: done }; this.draw(); };
-  Editor.prototype.cancelCalibration = function () { this.calib = null; this.draw(); };
-
-  Editor.prototype.showLoupe = function (sx, sy) {
-    var L = this.loupe, size = 132, z = Math.max(3, 6 / this.scale) * this.scale;   // лупа: не менше 3× від екрана
-    var dpr = this.dpr;
-    L.width = size * dpr; L.height = size * dpr;
-    L.style.width = size + 'px'; L.style.height = size + 'px';
-    // Лупу ставимо в кут, протилежний пальцю, щоб він її не закривав.
-    L.style.left = (sx < this.w / 2 ? this.w - size - 8 : 8) + 'px';
-    L.style.top = '8px';
-    L.style.display = 'block';
-    var c = L.getContext('2d');
-    c.setTransform(dpr, 0, 0, dpr, 0, 0);
-    c.clearRect(0, 0, size, size);
-    c.save();
-    c.beginPath(); c.arc(size / 2, size / 2, size / 2 - 2, 0, Math.PI * 2); c.clip();
-    c.fillStyle = '#fff'; c.fillRect(0, 0, size, size);
-    var ip = this.toImg(sx, sy);
-    c.imageSmoothingEnabled = false;
-    c.drawImage(this.img, size / 2 - ip[0] * z, size / 2 - ip[1] * z, this.img.naturalWidth * z, this.img.naturalHeight * z);
-    c.strokeStyle = 'rgba(220,0,0,.9)'; c.lineWidth = 1;
-    c.beginPath(); c.moveTo(size / 2, 6); c.lineTo(size / 2, size / 2 - 6); c.moveTo(size / 2, size / 2 + 6); c.lineTo(size / 2, size - 6);
-    c.moveTo(6, size / 2); c.lineTo(size / 2 - 6, size / 2); c.moveTo(size / 2 + 6, size / 2); c.lineTo(size - 6, size / 2); c.stroke();
-    c.restore();
-    c.strokeStyle = '#8a5a00'; c.lineWidth = 3;
-    c.beginPath(); c.arc(size / 2, size / 2, size / 2 - 2, 0, Math.PI * 2); c.stroke();
-  };
-  Editor.prototype.hideLoupe = function () { this.loupe.style.display = 'none'; };
-
-  Editor.prototype.draw = function () {
-    if (!this.ready) return;
-    var c = this.ctx, self = this;
-    c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    c.fillStyle = '#20201d'; c.fillRect(0, 0, this.w, this.h);
-    c.imageSmoothingEnabled = this.scale < 2;
-    c.drawImage(this.img, this.ox, this.oy, this.img.naturalWidth * this.scale, this.img.naturalHeight * this.scale);
-
-    var P = this.points, S = function (i) { return self.toScr(P[i - 1]); }, H = function () { for (var j = 0; j < arguments.length; j++) if (!P[arguments[j] - 1]) return false; return true; };
-    function line(a, b, color, width, dash) {
-      c.save(); c.strokeStyle = color; c.lineWidth = width; c.setLineDash(dash || []);
-      c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); c.stroke(); c.restore();
-    }
-    // Побудова: відрізки кубітального індексу
-    if (P.length >= 2 && H(1, 2)) line(S(1), S(2), '#00c2ff', 3);
-    if (P.length >= 4 && H(2, 4)) line(S(2), S(4), '#ffd400', 3);
-    // Побудова дискоїдального зміщення
-    var res = this.showDs && P.length === BMWing.N ? BMWing.compute(P) : null;
-    if (res && res._ds) {
-      var f = this.toScr(res._ds.from), t = this.toScr(res._ds.to), u = res._ds.u;
-      var ext = 0.25;
-      line([f[0] - (t[0] - f[0]) * ext, f[1] - (t[1] - f[1]) * ext], [t[0] + (t[0] - f[0]) * ext, t[1] + (t[1] - f[1]) * ext], 'rgba(255,255,255,.75)', 1.5, [6, 4]);
-      var p3 = S(3), L = 2000;
-      line([p3[0] + u[1] * L, p3[1] - u[0] * L], [p3[0] - u[1] * L, p3[1] + u[0] * L], 'rgba(255,90,90,.85)', 1.5, [6, 4]);
-      line(p3, S(5), res.ds_sign > 0 ? '#3ddc84' : (res.ds_sign < 0 ? '#ff5a5a' : '#fff'), 2);
-    }
-    // Точки
-    c.font = 'bold 12px system-ui, sans-serif'; c.textBaseline = 'middle'; c.textAlign = 'center';
-    for (var i = 0; i < P.length; i++) {
-      if (!P[i]) continue;
-      var s = this.toScr(P[i]), on = i === this.sel;
-      c.beginPath(); c.arc(s[0], s[1], on ? 7 : 5, 0, Math.PI * 2);
-      c.fillStyle = on ? '#ff3b30' : '#ffcc00'; c.fill();
-      c.lineWidth = 1.5; c.strokeStyle = '#000'; c.stroke();
-      // хрестик у центрі: видно, куди саме стала точка
-      c.strokeStyle = '#000'; c.lineWidth = 1;
-      c.beginPath(); c.moveTo(s[0] - 2, s[1]); c.lineTo(s[0] + 2, s[1]); c.moveTo(s[0], s[1] - 2); c.lineTo(s[0], s[1] + 2); c.stroke();
-      var lx = s[0] + 11, ly = s[1] - 11;
-      c.lineWidth = 3; c.strokeStyle = 'rgba(0,0,0,.85)'; c.strokeText(String(i + 1), lx, ly);
-      c.fillStyle = '#fff'; c.fillText(String(i + 1), lx, ly);
-    }
-    if (this.calib) {
       this.calib.pts.forEach(function (p) {
         var s = self.toScr(p);
         c.strokeStyle = '#00e5ff'; c.lineWidth = 2;
@@ -457,6 +365,8 @@
   };
 
   Editor.prototype.setNums = function (v) { this.showNums = !!v; this.draw(); };
+  Editor.prototype.setGray = function (v) { this.gray = !!v; this.draw(); };
+  Editor.prototype.setHide = function (v) { this.hidePts = !!v; this.draw(); };
 
   Editor.prototype.destroy = function () {
     window.removeEventListener('resize', this._onResize);
