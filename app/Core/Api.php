@@ -127,6 +127,7 @@ class Api
                 // Закритий тест: без схвалення відкриті лише вхід/вихід, свій профіль і запит на доступ.
                 if (!in_array($fn, self::OPEN, true)) Auth::requireAccess();
                 if ($fn === 'resultOpen') { self::resultOpen($mm[0]); return; }   // код посилання - рядок, не число
+                if (isset(Trail::WATCH[$fn]) && $method === 'POST') Trail::begin($fn, array_map('intval', $mm));   // «було / стало» для журналу
                 self::$fn(...array_map('intval', $mm));
                 return;
             }
@@ -1037,7 +1038,7 @@ class Api
         $u = Auth::real();
         if (Auth::testMode() && !str_starts_with($action, 'test.')) $details = '[тестовий режим: ' . Auth::user()['name'] . '] ' . (string)$details;
         DB::insert('audit_log', ['user_id' => $u['id'] ?? null, 'action' => $action, 'target' => $target,
-                                 'details' => $details, 'created_at' => now()]);
+                                 'details' => $details, 'app_ver' => Trail::ver(), 'created_at' => now()]);
     }
 
     private static function adminOverview(): void

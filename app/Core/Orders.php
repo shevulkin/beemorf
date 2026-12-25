@@ -241,6 +241,9 @@ class Orders
         unset($f);
         foreach ($fams as &$f) {
             $f['passport'] = self::docPassport($f['sample_id']);
+            // Для таблиці зразків (1.32.0): скільки крил з точками й бджіл з виміряним хоботком.
+            $f['n_wings'] = (int)DB::val('SELECT COUNT(DISTINCT bee_no) FROM wings WHERE sample_id = ? AND landmarks IS NOT NULL AND excluded = 0', [$f['sample_id']]);
+            $f['n_prob'] = (int)DB::val("SELECT COUNT(*) FROM bee_traits WHERE sample_id = ? AND JSON_EXTRACT(data, '$.proboscis') IS NOT NULL", [$f['sample_id']]);
             if ($isSci || $staff) $f['journal'] = self::journal($f['sample_id']);
         }
         unset($f);
@@ -831,8 +834,10 @@ class Orders
         $ids = array_column(Settings::uaNorms()['races'], 'id');
         if (!in_array($race, $ids, true)) throw new InvalidArgumentException('Невідома раса.');
         $f = self::family($o, $in['sample_id'] ?? 0);
+        $was = $f['compare'] ?: null;
         DB::query('UPDATE order_families SET compare = ? WHERE order_id = ? AND sample_id = ?', [$race, $id, $f['sample_id']]);
         if ($f['sample_id'] === (int)$o['sample_id']) DB::update('orders', ['compare' => $race], 'id = ?', [$id]);
+        if ($was !== $race) self::log($id, (int)$u['id'], 'compare', 'зразок ' . $f['code'] . ': раса порівняння ' . ($was ?: 'не задана') . ' → ' . $race);
         json_response(['ok' => true]);
     }
 
@@ -1046,7 +1051,8 @@ class Orders
             // Узяти собі можна лише вільне: умова scientist_id IS NULL у самому UPDATE, тож двоє одночасно не візьмуть.
             self::move($id, self::assignFrom($o), ['scientist_id' => $sc['id'],
                         'status' => in_array($o['status'], ['ordered', 'received'], true) ? 'in_work' : $o['status']], $self ? ' AND scientist_id IS NULL' : '');
-            self::log($id, (int)$u['id'], 'assigned', $sc['name'] . ((int)$sc['id'] === (int)$u['id'] ? ' (взяв собі)' : ''));
+            $prev = $o['scientist_id'] && (int)$o['scientist_id'] !== (int)$sc['id'] ? (string)DB::val('SELECT name FROM users WHERE id = ?', [$o['scientist_id']]) : '';
+            self::log($id, (int)$u['id'], 'assigned', $sc['name'] . ((int)$sc['id'] === (int)$u['id'] ? ' (взяв собі)' : '') . ($prev ? ' (було: ' . $prev . ')' : ''));
         });
         json_response(['ok' => true]);
     }
@@ -1117,7 +1123,7 @@ class Orders
         json_response(['ok' => true]);
     }
 
-    private const ACT_NAMES = ['part_approved' => 'Підтверджено частину', 'sample_assigned' => 'Виконавець зразка', 'scheduled' => 'Строк або план', 'released' => 'Виконавець відмовився', 'recode' => 'Номер змінено', 'link' => 'Посилання на результат', 'unlink' => 'Посилання відкликано', 'ordered' => 'Замовлено', 'visit_planned' => 'Заплановано виїзд', 'visit_moved' => 'Виїзд перенесено', 'folder' => 'Папка з фото', 'received' => 'Зразок отримано', 'unfit' => 'Зразок непридатний', 'assigned' => 'Призначено виконавця', 'submitted' => 'Надіслано на підтвердження', 'returned' => 'Повернуто на виправлення', 'approved' => 'Підтверджено', 'issued' => 'Видано клієнту', 'revised' => 'Розпочато нову версію', 'cancelled' => 'Скасовано'];
+    private const ACT_NAMES = ['compare' => 'Раса порівняння', 'part_approved' => 'Підтверджено частину', 'sample_assigned' => 'Виконавець зразка', 'scheduled' => 'Строк або план', 'released' => 'Виконавець відмовився', 'recode' => 'Номер змінено', 'link' => 'Посилання на результат', 'unlink' => 'Посилання відкликано', 'ordered' => 'Замовлено', 'visit_planned' => 'Заплановано виїзд', 'visit_moved' => 'Виїзд перенесено', 'folder' => 'Папка з фото', 'received' => 'Зразок отримано', 'unfit' => 'Зразок непридатний', 'assigned' => 'Призначено виконавця', 'submitted' => 'Надіслано на підтвердження', 'returned' => 'Повернуто на виправлення', 'approved' => 'Підтверджено', 'issued' => 'Видано клієнту', 'revised' => 'Розпочато нову версію', 'cancelled' => 'Скасовано'];
 
     /** Рядки «Звіту для перевірки». Лише працівникам лабораторії; телефону й адреси клієнта немає. Час - UTC сервера і за Києвом. */
     public static function auditRows(int $id): array
@@ -1126,6 +1132,8 @@ class Orders
         $o = self::load($id);
         if (!self::isLabStaff() || !self::visible($o, $u)) api_error('Замовлення не знайдено.', 404);
         $kv = function (?string $t) { if (!$t) return ['', '']; $d = new DateTimeImmutable($t, new DateTimeZone('UTC')); return [$d->format('Y-m-d H:i:s'), $d->setTimezone(new DateTimeZone('Europe/Kyiv'))->format('Y-m-d H:i:s')]; };
+        // audit_log пише час за Києвом (now()), order_log - UTC: показуємо обидва однаково.
+        $kvK = function (?string $t) { if (!$t) return ['', '']; $d = new DateTimeImmutable($t, new DateTimeZone('Europe/Kyiv')); return [$d->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s'), $d->format('Y-m-d H:i:s')]; };
         $name = fn($uid) => $uid ? (string)DB::val('SELECT name FROM users WHERE id = ?', [$uid]) : '';
         $client = $o['client_id'] ? $name($o['client_id']) : (string)$o['client_name'];
         $r = [['Звіт для перевірки', 'BeeMorf', 'сформовано (UTC)', gmdate('Y-m-d H:i:s'), 'ким', (string)$u['name']],
@@ -1141,6 +1149,12 @@ class Orders
             $sn = json_decode((string)$v['snapshot'], true); $pt = $sn['part'] ?? null;
             $r[] = [$v['ver'], (string)$v['author'], (string)$v['approver'], (string)$v['approved_at'], (string)$v['issued_at'], $pt ? $pt['n'] . ' з ' . $pt['total'] : 'усе'];
         }
+        // Зміни даних проб «було / стало» (Trail): виміри, точки крил, виключення, паспорт, висновок проби.
+        $sids = array_map('intval', array_column(DB::all('SELECT sample_id FROM order_families WHERE order_id = ?', [$id]), 'sample_id'));
+        $r[] = []; $r[] = ['ЗМІНИ ДАНИХ (було / стало)']; $r[] = ['Час (UTC)', 'Час (Київ)', 'Хто', 'Дія', 'Обʼєкт', 'Було', 'Стало', 'Версія програми'];
+        if ($sids) foreach (DB::all('SELECT a.created_at, a.action, a.target, a.old_val, a.new_val, a.app_ver, a.details, u.name FROM audit_log a LEFT JOIN users u ON u.id = a.user_id
+                                     WHERE a.sample_id IN (' . implode(',', $sids) . ') OR a.target = ? ORDER BY a.id', ['order:' . $id]) as $a)
+            $r[] = array_merge($kvK($a['created_at']), [(string)$a['name'] . ($a['details'] ? ' ' . $a['details'] : ''), (string)$a['action'], (string)$a['target'], (string)$a['old_val'], (string)$a['new_val'], (string)$a['app_ver']]);
         $r[] = []; $r[] = ['ЗРАЗКИ']; $r[] = ['Код', 'Міряв', 'Підтвердив зразок', 'Коли (UTC)', 'Крил з точками', 'Версії розпізнавання'];
         foreach (DB::all('SELECT f.sample_id, f.scientist_id, f.approved_by, f.approved_at, s.code FROM order_families f JOIN samples s ON s.id = f.sample_id WHERE f.order_id = ? ORDER BY f.sort', [$id]) as $f) {
             $n = (int)DB::val('SELECT COUNT(*) FROM wings WHERE sample_id = ? AND landmarks IS NOT NULL AND excluded = 0', [$f['sample_id']]);
@@ -1338,6 +1352,14 @@ class Orders
         if (!Auth::isAdmin()) api_error('Видаляти замовлення може лише адміністратор.', 403);
         $o = self::load($id);
         if ($o['status'] !== 'cancelled') throw new InvalidArgumentException('Видалити можна лише скасоване замовлення. Спершу натисніть «Скасувати замовлення».');
+        if (!$o['is_test'] && DB::val('SELECT 1 FROM order_versions WHERE order_id = ? AND issued_at IS NOT NULL', [$id])) throw new InvalidArgumentException('За цим замовленням уже видавали результат: його не видаляють.');
+        // Журнал лише доповнюється (1.32.0): перед видаленням увесь ланцюжок замовлення лишається в журналі перевірки.
+        $chain = ['order' => array_intersect_key($o, array_flip(['id', 'code', 'source', 'kind', 'status', 'client_name', 'scientist_id', 'created_at', 'updated_at', 'stage_at'])),
+                  'log' => DB::all('SELECT created_at, user_id, action, note FROM order_log WHERE order_id = ? ORDER BY id', [$id]),
+                  'versions' => DB::all('SELECT ver, author_id, approved_by, approved_at, issued_at FROM order_versions WHERE order_id = ?', [$id]),
+                  'samples' => DB::all('SELECT sample_id, scientist_id, approved_by FROM order_families WHERE order_id = ?', [$id])];
+        DB::insert('audit_log', ['user_id' => (int)$u['id'], 'action' => 'order.delete', 'target' => 'order:' . $id, 'details' => (string)$o['code'],
+                                 'old_val' => json_encode($chain, JSON_UNESCAPED_UNICODE), 'app_ver' => Trail::ver(), 'created_at' => now()]);
         DB::tx(function () use ($id) {
             DB::query('DELETE FROM order_log WHERE order_id = ?', [$id]);
             DB::query('DELETE FROM order_versions WHERE order_id = ?', [$id]);

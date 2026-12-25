@@ -3689,7 +3689,7 @@
   /* Скільки бджіл відібрати (Євген, 25.12.2026). Клієнтові - обʼєм, працівникові - кількість. Текст лише тут. */
   var SAMPLE_TIP_CLIENT = 'Насипте не менше половини чарки бджіл (25 мл) з одного вулика й висипте в окремий пакетик.';
   var SAMPLE_TIP_STAFF = 'Від кожного вулика потрібно не менше 30 бджіл, краще 50: частина крил може бути пошкоджена.';
-  var ORD_ACT = { part_approved: 'Підтверджено частину', sample_assigned: 'Виконавець зразка', scheduled: 'Строк або план', released: 'Виконавець відмовився', recode: 'Номер змінено', link: 'Посилання на результат', unlink: 'Посилання відкликано', ordered: 'Замовлено', visit_planned: 'Заплановано виїзд', visit_moved: 'Виїзд перенесено', folder: 'Папка з фото', received: 'Зразок отримано', unfit: 'Зразок непридатний', assigned: 'Призначено виконавця', submitted: 'Надіслано на підтвердження', returned: 'Повернуто на виправлення',
+  var ORD_ACT = { compare: 'Раса порівняння', part_approved: 'Підтверджено частину', sample_assigned: 'Виконавець зразка', scheduled: 'Строк або план', released: 'Виконавець відмовився', recode: 'Номер змінено', link: 'Посилання на результат', unlink: 'Посилання відкликано', ordered: 'Замовлено', visit_planned: 'Заплановано виїзд', visit_moved: 'Виїзд перенесено', folder: 'Папка з фото', received: 'Зразок отримано', unfit: 'Зразок непридатний', assigned: 'Призначено виконавця', submitted: 'Надіслано на підтвердження', returned: 'Повернуто на виправлення',
     approved: 'Підтверджено', issued: 'Видано клієнту', revised: 'Розпочато нову версію', cancelled: 'Скасовано' };
   function orderSteps(st, kind) {
     var steps = ['Замовлено'].concat(kind === 'visit' ? ['Виїзд', 'Бджіл відібрано'] : kind === 'post' ? ['Зразки отримано'] : [], ['Дослідження', 'На підтвердженні', 'Підтверджено', S.me && isStaff() ? 'Видано' : 'Видано вам']);
@@ -4111,8 +4111,10 @@
           return '<button type="button" class="chip' + (x.key === st.g ? ' on' : '') + '" data-mg="' + x.key + '">' + esc(x.title) + (reqIn ? ' •' : '') + '</button>'; }).join('') + '</div>';
       if (g.key === 'wing') {
         h += '<p class="small">Кубітальний індекс і дискоїдальне зміщення рахуються з 19 точок на фото крила кожної бджоли. Номер бджоли на фото = номер бджоли тут.</p>' +
-          '<div class="tbl-wrap"><table class="tbl meas-t"><thead><tr><th>Бджола</th><th>Крило</th></tr></thead><tbody>' +
-          Array.apply(null, { length: st.n }).map(function (_, i) { return '<tr><th>' + (i + 1) + '</th><td>' + wingTxt(i + 1) + '</td></tr>'; }).join('') + '</tbody></table></div>' +
+          // Сітка замість 30 рядків (1.32.0): номер бджоли, КІ і знак ДЗ; деталі - у підказці й на сторінці крил.
+          '<p class="small muted">У клітинці: бджола, КІ %, знак ДЗ. Наведіть чи натисніть, щоб побачити деталі.</p><div class="wgrid">' + Array.apply(null, { length: st.n }).map(function (_, i) { var ws = W[i + 1] || [], w = ws[0];
+            return '<div class="wg' + (!w ? ' none' : +w.excluded ? ' ex' : '') + '" title="' + esc(String(wingTxt(i + 1)).replace(/<[^>]+>/g, '')) + '"><b>' + (i + 1) + '</b>' +
+              (w ? ' ' + fmt(w.ci_alpatov, 1) + '<span class="small"> ' + ({ 1: '+', 0: '0', '-1': '−' }[w.ds_sign] || '?') + '</span>' : ' <span class="small muted">–</span>') + '</div>'; }).join('') + '</div>' +
           (can ? '<div class="meas-slide"><label class="btn sm primary"><input type="file" id="m-slide" accept="image/jpeg,image/png,image/webp" hidden>Фото скельця: крила й хоботки</label>' +
             '<p class="small muted">Одне фото: сайт сам знайде всі крила (К1, К2…) і хоботки (Х1, Х2…). Крила стануть бджолами по порядку, хоботки зʼявляться на вкладці «Хоботок».</p><div id="m-slst" class="small"></div></div>' : '') +
           (d.order.sample ? '<p class="small"><a class="btn sm" href="#/sample/' + d.order.sample.id + '/wings">' + (can ? 'Додати або виправити фото крил' : 'Відкрити фото крил') + '</a></p>' : '');
@@ -4904,6 +4906,116 @@
       BMApi.post('/orders/' + o.id + '/link/' + x.getAttribute('data-unlink') + '/revoke', {}).then(function () { toast('Відкликано'); again(); }).catch(fail);
     }); });
   }
+  /* Вікно поверх сторінки (1.32.0): переносить готовий блок у <dialog> і назад, тож обробники й введене не губляться.
+     Esc і «Назад» на телефоні закривають; вікно у вікні не відкриваємо. */
+  var OP_DLG = null;
+  function opPop(title, node) {
+    if (OP_DLG) OP_DLG.close();
+    var home = node.parentNode, mark = document.createComment('op');
+    home.insertBefore(mark, node);
+    var dl = document.createElement('dialog'); dl.className = 'op-dlg';
+    dl.innerHTML = '<div class="op-dlg-h"><b>' + esc(title) + '</b><button type="button" class="btn sm" data-dlgx aria-label="Закрити">✕</button></div><div class="op-dlg-b"></div>';
+    qs('.op-dlg-b', dl).appendChild(node); node.hidden = false; if (node.tagName === 'DETAILS') node.open = true;
+    qsa(':scope > details, :scope > .card > details', node).forEach(function (x) { x.open = true; });
+    $view.appendChild(dl); OP_DLG = dl; dl.showModal();
+    history.pushState({ dlg: 1 }, '');
+    var back = function () { if (OP_DLG === dl) dl.close(); };
+    window.addEventListener('popstate', back, { once: true });
+    dl.addEventListener('close', function () {
+      if (mark.parentNode) { mark.parentNode.insertBefore(node, mark); mark.remove(); node.hidden = true; }
+      dl.remove(); if (OP_DLG === dl) OP_DLG = null;
+      window.removeEventListener('popstate', back); if (history.state && history.state.dlg) history.back();
+    });
+    qs('[data-dlgx]', dl).addEventListener('click', function () { dl.close(); });
+    dl.addEventListener('click', function (e) { if (e.target === dl) dl.close(); });
+  }
+  /* Робоча сторінка замовлення для працівника (1.32.0): шапка в один рядок, ліворуч таблиця зразків, праворуч вибраний зразок
+     із вкладками; рідкісне - у «Ще» й вікнах. Перебудовуємо вже готову сторінку: усі кнопки й обробники ті самі. */
+  function opLayout(d, id, fi) {
+    var o = d.order, c = d.can, fams = d.families || [], v = $view;
+    var h1 = qs('h1', v); if (!h1) return;
+    var line = h1.nextElementSibling;
+    var store = document.createElement('div'); store.className = 'op-store'; store.hidden = true;
+    var pops = [];
+    var addPop = function (sel, title) { qsa(sel, v).forEach(function (n, i) { if (store.contains(n)) return; n.hidden = true; store.appendChild(n); if (i === 0) pops.push([title, n]); else pops[pops.length - 1].push(n); }); };
+    // Шапка
+    var prim = c.take ? ['#ord-take', 'Взяти собі'] : c.review ? ['#ord-ok', 'Підтвердити'] : c.issue ? ['#ord-issue', 'Видати'] : c.write ? ['@write', o.status === 'returned' ? 'Виправити висновок' : 'Висновок'] : c.receive ? ['@recv', 'Прийняти зразки'] : null;
+    var head = document.createElement('div'); head.className = 'op-head';
+    head.innerHTML = '<div class="op-t"><a href="#/orders" class="op-back" aria-label="До дошки">←</a><h1>' + esc(o.code || ('№ ' + o.id)) + '</h1>' +
+      '<span class="op-cl">' + esc(o.client_name || '') + '</span><span class="badge ' + (ORD_CLS[o.status] || '') + '">' + esc(d.statuses[o.status] || o.status) + '</span>' +
+      (o.sla ? slaHtml(o.sla) : '') + (o.scientist_name ? '<span class="small muted">виконує ' + esc(o.scientist_name) + '</span>' : '') + '</div>' +
+      '<div class="op-act">' + (prim ? '<button type="button" class="btn primary sm" id="op-prim">' + prim[1] + '</button>' : '') +
+      '<div class="op-more"><button type="button" class="btn sm" id="op-more" aria-haspopup="true" aria-expanded="false">Ще ▾</button><div class="op-menu" id="op-menu" hidden></div></div></div>';
+    h1.replaceWith(head); if (line && line.tagName === 'P') line.remove();
+    var steps = qs('.ord-steps', v); if (steps) steps.remove();
+    var back = qs('p.small > a[href="#/orders"]', v); if (back && back.parentNode.parentNode === v) back.parentNode.remove();
+    // У вікна
+    addPop('[data-op="facts"], .ord-dates, [data-op="client"]', 'Клієнт і дані');
+    addPop('[data-op="assign"]', 'Виконавець'); addPop('.ord-sched', 'Строк і план'); addPop('[data-op="plan"]', 'Виїзд');
+    addPop('.ord-folder', 'Папка з фото'); addPop('[data-op="fams"]', fams.length > 1 ? 'Склад і етикетки' : 'Зразок і етикетки');
+    addPop('#ord-docs', 'Документи'); addPop('.ord-hist', 'Історія і звіт для перевірки');
+    addPop('[data-op="revise"]', 'Нова версія висновку'); addPop('[data-op="repeat"]', 'Повторне дослідження');
+    addPop('[data-op="release"]', 'Відмовитися'); addPop('[data-op="cancel"]', 'Скасувати замовлення');
+    var take = qs('[data-op="take"]', v); if (take) { take.hidden = true; store.appendChild(take); }
+    var tabs = qs('.ord-famtabs', v); if (tabs) tabs.remove();
+    v.appendChild(store);
+    var menu = qs('#op-menu', head);
+    menu.innerHTML = pops.map(function (p, i) { return '<button type="button" data-opp="' + i + '">' + esc(p[0]) + '</button>'; }).join('');
+    qs('#op-more', head).addEventListener('click', function (e) { e.stopPropagation(); menu.hidden = !menu.hidden; this.setAttribute('aria-expanded', String(!menu.hidden)); });
+    document.addEventListener('click', function () { menu.hidden = true; }, { once: true });
+    qsa('[data-opp]', menu).forEach(function (b) { b.addEventListener('click', function () {
+      var p = pops[+b.getAttribute('data-opp')], box = document.createElement('div'); menu.hidden = true;
+      // кілька вузлів одного вікна - разом
+      p.slice(1).forEach(function (n) { box.appendChild(n); n.hidden = false; }); store.appendChild(box);
+      opPop(p[0], box);
+    }); });
+    // Сітка: таблиця зразків + панель вибраного
+    var meas = qs('#ord-meas', v), ft = qsa('[data-op="ftable"]', v), wr = qs('[data-op="write"]', v);
+    if (fams.length) {
+      var solo = !(meas || ft.length || wr);   // до взяття в роботу: лише таблиця зразків на всю ширину
+      var grid = document.createElement('div'); grid.className = 'op-grid' + (solo ? ' op-solo' : S.opOne ? ' op-one' : '');
+      var me = S.me && S.me.id;
+      var rows = fams.map(function (f, i) {
+        var who = f.sci_id ? f.sci_name : o.scientist_name, r = f.received || {};
+        return '<tr class="' + (i === fi ? 'on' : '') + '" data-opr="' + i + '"><th><button type="button" class="linkish" data-opr="' + i + '">' + (o.source === 'lab' ? o.id + '-' + f.sort : '№ ' + esc(f.colony || f.code)) + '</button></th>' +
+          '<td>' + esc(f.mark || f.colony || '') + (f.apiary ? '<br><span class="small muted">' + esc(f.apiary) + '</span>' : '') + '</td>' +
+          '<td class="small">' + esc(f.queen_ref || '') + '</td>' +
+          '<td class="small">' + (who ? '<span class="ob-ex">' + esc(initials(who)) + '</span>' : '–') + '</td>' +
+          '<td class="num' + (f.n_wings >= 30 ? ' ok-t' : '') + '">' + (f.n_wings || 0) + '</td><td class="num">' + (f.n_prob || 0) + '</td>' +
+          '<td class="small">' + (r.fit === 'no' ? '<span class="sla-late">непридатний</span>' : f.ok_by ? '<span class="ok-t">✓ ' + esc((f.ok_name || '').split(/\s+/)[0]) + '</span>' : f.n_wings >= 30 ? 'готово' : '') + '</td></tr>';
+      }).join('');
+      var cur = fams[fi] || {};
+      var tabsDef = [['meas', 'Виміри', meas], ['ft', 'Таблиця', ft.length ? ft : null], ['wr', 'Висновок', wr]].filter(function (t) { return t[2]; });
+      var tab = (S.opTab && tabsDef.some(function (t) { return t[0] === S.opTab; })) ? S.opTab : (tabsDef[0] || [''])[0];
+      grid.innerHTML = solo ? '<section class="op-list"><div class="op-lh"><b>Зразки: ' + fams.length + '</b> <span class="small muted">крил з точками / хоботків</span></div><div class="op-tw"><table class="tbl op-st"><thead><tr><th>Код</th><th>Напис</th><th>Матка</th><th>Хто</th><th class="num">Крил</th><th class="num">Хоб.</th><th>Стан</th></tr></thead><tbody>' + rows.replace(/ class="on"/, '') + '</tbody></table></div></section>' : '<section class="op-list"><div class="op-lh"><b>Зразки: ' + fams.length + '</b> <span class="small muted">крил з точками / хоботків</span></div><div class="op-tw"><table class="tbl op-st"><thead><tr><th>Код</th><th>Напис</th><th>Матка</th><th>Хто</th><th class="num">Крил</th><th class="num">Хоб.</th><th>Стан</th></tr></thead><tbody>' + rows + '</tbody></table></div></section>' +
+        '<section class="op-panel"><div class="op-ph"><button type="button" class="btn sm op-bk" id="op-bk">← Зразки</button><b>' + esc(o.source === 'lab' ? o.id + '-' + cur.sort : '№ ' + (cur.colony || '')) + '</b> <span class="small muted">' + esc(cur.mark || cur.code || '') + '</span>' + famWho(d, cur) +
+        '<span class="op-nav"><button type="button" class="btn sm" data-opn="-1"' + (fi <= 0 ? ' disabled' : '') + ' aria-label="Попередній зразок">‹</button><button type="button" class="btn sm" data-opn="1"' + (fi >= fams.length - 1 ? ' disabled' : '') + ' aria-label="Наступний зразок">Наступний ›</button></span></div>' +
+        '<div class="op-tabs" role="tablist">' + tabsDef.map(function (t) { return '<button type="button" role="tab" class="ob-tab' + (t[0] === tab ? ' on' : '') + '" aria-selected="' + (t[0] === tab) + '" data-opt="' + t[0] + '">' + t[1] + '</button>'; }).join('') + '</div><div class="op-body"></div></section>';
+      var anchor = meas || ft[0] || wr || store; anchor.parentNode.insertBefore(grid, anchor);
+      if (solo) { qsa('tr[data-opr], [data-opr]', grid).forEach(function (el) { el.style.cursor = 'default'; }); grid = null; }
+    }
+    if (grid) {
+      var body = qs('.op-body', grid);
+      tabsDef.forEach(function (t) { var box = document.createElement('div'); box.setAttribute('data-optb', t[0]); box.hidden = t[0] !== tab; [].concat(t[2]).forEach(function (n) { box.appendChild(n); }); body.appendChild(box); });
+      var pick = function (i) { S.ordFam = S.ordFam || {}; S.ordFam[id] = i; S.opOne = window.innerWidth < 1000; orderPage(id); };
+      qsa('[data-opr]', grid).forEach(function (el) { el.addEventListener('click', function (e) { e.stopPropagation(); pick(+el.getAttribute('data-opr')); }); });
+      qsa('[data-opn]', grid).forEach(function (b) { b.addEventListener('click', function () { pick(fi + +b.getAttribute('data-opn')); }); });
+      qs('#op-bk', grid).addEventListener('click', function () { S.opOne = false; grid.classList.remove('op-one'); });
+      qsa('[data-opt]', grid).forEach(function (b) { b.addEventListener('click', function () { S.opTab = b.getAttribute('data-opt');
+        qsa('[data-opt]', grid).forEach(function (x) { x.classList.toggle('on', x === b); x.setAttribute('aria-selected', String(x === b)); });
+        qsa('[data-optb]', grid).forEach(function (x) { x.hidden = x.getAttribute('data-optb') !== S.opTab; }); }); });
+      // famWho у шапці панелі - ті самі обробники, що й у списку
+      qsa('[data-fsci]', grid).forEach(function (x) { x.addEventListener('change', function () { BMApi.post('/orders/' + id + '/family/' + x.getAttribute('data-fsci') + '/assign', { scientist_id: +x.value || 0 }).then(function () { toast('Виконавця зразка змінено'); orderPage(id); }).catch(fail); }); });
+      qsa('[data-ftake]', grid).forEach(function (x) { x.addEventListener('click', function () { BMApi.post('/orders/' + id + '/family/' + x.getAttribute('data-ftake') + '/assign', { scientist_id: S.me.id }).then(function () { toast('Зразок ваш'); orderPage(id); }).catch(fail); }); });
+      qsa('[data-fgive]', grid).forEach(function (x) { x.addEventListener('click', function () { BMApi.post('/orders/' + id + '/family/' + x.getAttribute('data-fgive') + '/assign', { scientist_id: 0 }).then(function () { toast('Зразок повернуто головному'); orderPage(id); }).catch(fail); }); });
+    }
+    var pb = qs('#op-prim', head);
+    if (pb) pb.addEventListener('click', function () {
+      if (prim[0] === '@write') { var t = qs('[data-opt="wr"]'); if (t) t.click(); var ta = qs('#ord-text'); if (ta) { ta.scrollIntoView({ block: 'center' }); ta.focus(); } return; }
+      if (prim[0] === '@recv') { var rv = qs('#ord-recv'); if (rv) { rv.closest('details').open = true; rv.scrollIntoView({ block: 'center' }); } return; }
+      var b = qs(prim[0]); if (b) b.click(); else { var tk = qs('[data-op="take"] button'); if (tk) tk.click(); }
+    });
+  }
   function orderPage(id) {
     set('<p class="muted">Завантаження…</p>');
     BMApi.get('/orders/' + id).then(function (d) {
@@ -4912,16 +5024,16 @@
       var h = '<p class="small"><a href="' + (isStaff() ? '#/orders' : '#/cabinet') + '">← ' + (isStaff() ? 'Замовлення' : 'Кабінет') + '</a></p>' +
         '<h1>' + (o.source === 'lab' ? 'Замовлення ' : 'Дослідження ') + esc(o.code || ('№ ' + o.id)) + '</h1><p><span class="badge ' + (ORD_CLS[o.status] || '') + '">' + esc(st[o.status]) + '</span> ' +
         '<span class="small muted">' + (o.sample ? 'проба <a href="#/sample/' + o.sample.id + '">' + esc(o.sample.code) + '</a>' : 'пробу видалено') + ' · замовлено ' + esc(fmtDay(o.created_at)) + ' · ' + esc(o.kind_name || '') + '</span></p>' +
-        orderSteps(o.status, o.kind) + orderFacts(o) +
+        orderSteps(o.status, o.kind) + '<div data-op="facts">' + orderFacts(o) + '</div>' +
         // Дати й строк (1.31.0), київський час; строк бачать лише працівники.
         (staff ? '<p class="small ord-dates">Створено ' + esc(kyivWhen(o.created_at)) + (o.accepted_at ? ' · прийнято ' + esc(kyivWhen(o.accepted_at)) : '') +
           ' · змінено ' + esc(kyivWhen(o.updated_at)) + (o.last_by ? ' (' + esc(o.last_by) + ')' : '') +
           (o.plan_from ? ' · почати з ' + esc(fmtDay(o.plan_from)) : '') + (o.sla ? ' · ' + slaHtml(o.sla) + (o.sla_hours ? ' <span class="muted">(свій строк ' + o.sla_hours + ' год)</span>' : '') : '') + '</p>' : '') +
         (d.prev ? '<p class="small">Повторне дослідження до <a href="#/order/' + d.prev.id + '">' + esc(d.prev.code) + '</a>: у висновку буде порівняння з ним.</p>' : '') +
         ((d.next || []).length ? '<p class="small">Повторні дослідження: ' + d.next.map(function (n) { return '<a href="#/order/' + n.id + '">' + esc(n.code) + '</a>'; }).join(', ') + '</p>' : '') +
-        ordFamilies(d) + (o.source === 'lab' && staff ? labBlock(d) : '') +
-        (staff && o.source !== 'lab' ? '<p class="small">Клієнт: <b>' + esc(o.client_name || '') + '</b>' + (o.scientist_name ? ' · виконує: <b>' + esc(o.scientist_name) + '</b>' : ' · виконавця ще не призначено') + '</p>' : '') +
-        (o.note ? '<p class="small">Побажання клієнта: «' + esc(o.note) + '»</p>' : '');
+        '<div data-op="fams">' + ordFamilies(d) + '</div>' + (o.source === 'lab' && staff ? '<div data-op="client">' + labBlock(d) + '</div>' : '') +
+        (staff && o.source !== 'lab' ? '<p class="small" data-op="client">Клієнт: <b>' + esc(o.client_name || '') + '</b>' + (o.scientist_name ? ' · виконує: <b>' + esc(o.scientist_name) + '</b>' : ' · виконавця ще не призначено') + '</p>' : '') +
+        (o.note ? '<p class="small" data-op="client">Побажання клієнта: «' + esc(o.note) + '»</p>' : '');
       if (!staff) h += '<p class="small muted">' + esc({ ordered: o.kind === 'visit' ? 'Замовлення прийнято. Кафедра звʼяжеться з вами, щоб домовитися про виїзд.' : o.kind === 'post' ? 'Замовлення прийнято. Чекаємо на ваші зразки бджіл. ' + SAMPLE_TIP_CLIENT : 'Замовлення прийнято. Незабаром його візьме в роботу науковець.',
         visit_planned: 'Виїзд на пасіку заплановано, дата вище.', received: 'Бджіл отримано. Незабаром почнеться дослідження.',
         unfit: 'На жаль, зразок не придатний для дослідження, причина вище. Можна надіслати бджіл ще раз або скасувати замовлення.',
@@ -4929,7 +5041,7 @@
         returned: 'Висновок доопрацьовують.', review: 'Висновок готовий і чекає на підтвердження керівника.', approved: 'Висновок підтверджено, незабаром він зʼявиться тут.',
         issued: 'Висновок готовий, він нижче.', cancelled: 'Замовлення скасовано.' }[o.status] || '') + '</p>';
       if (o.return_note && (c.write || staff)) h += '<div class="callout">' + (o.status === 'returned' ? 'Повернуто на виправлення: ' : 'Причина нової версії: ') + esc(o.return_note) + '</div>';
-      if (c.plan) h += '<div class="card"><h3>' + (o.visit ? 'Перенести виїзд' : 'Запланувати виїзд на пасіку') + '</h3>' +
+      if (c.plan) h += '<div class="card" data-op="plan"><h3>' + (o.visit ? 'Перенести виїзд' : 'Запланувати виїзд на пасіку') + '</h3>' +
         '<div class="field"><label for="ord-vdate">Дата виїзду</label><input id="ord-vdate" type="date" value="' + esc((o.visit || {}).date || '') + '"></div>' +
         '<div class="field"><label for="ord-vwho">Хто їде</label><input id="ord-vwho" maxlength="200" value="' + esc((o.visit || {}).who || '') + '"></div>' +
         '<div class="field"><label for="ord-vnote">Примітка для клієнта (необовʼязково)</label><input id="ord-vnote" maxlength="1000"></div>' +
@@ -4946,9 +5058,9 @@
         '<div class="field"><label>Чи придатні для дослідження</label><label class="check"><input type="radio" name="ord-fit" value="yes" checked> так</label><label class="check"><input type="radio" name="ord-fit" value="no"> ні: зіпсовані, замало чи інша причина</label></div>' +
         '<div class="field"><label for="ord-rnote">Примітка</label><textarea id="ord-rnote" maxlength="1000"></textarea><div class="help">Якщо непридатні, напишіть чому: клієнт побачить це пояснення.</div></div>' +
         '<button class="btn primary" id="ord-recv">Зберегти</button></details>';
-      if (c.take && !c.assign) h += '<div class="card"><h3>Без виконавця</h3><p class="small">Можна взяти це дослідження собі.</p><button class="btn primary" id="ord-take">Взяти собі</button></div>';
-      if (c.write && o.status === 'in_work') h += '<details class="small ord-rel"><summary>Не можу виконати</summary><p>Замовлення знову стане вільним, виміри лишаться.</p><button class="btn sm" id="ord-release">Відмовитися від дослідження</button></details>';
-      if (c.assign) h += '<div class="card"><h3>' + (o.scientist_id ? 'Змінити виконавця' : 'Призначити виконавця') + '</h3><div class="field"><label for="ord-sci">Хто виконує</label><select id="ord-sci">' +
+      if (c.take && !c.assign) h += '<div class="card" data-op="take"><h3>Без виконавця</h3><p class="small">Можна взяти це дослідження собі.</p><button class="btn primary" id="ord-take">Взяти собі</button></div>';
+      if (c.write && o.status === 'in_work') h += '<details class="small ord-rel" data-op="release"><summary>Не можу виконати</summary><p>Замовлення знову стане вільним, виміри лишаться.</p><button class="btn sm" id="ord-release">Відмовитися від дослідження</button></details>';
+      if (c.assign) h += '<div class="card" data-op="assign"><h3>' + (o.scientist_id ? 'Змінити виконавця' : 'Призначити виконавця') + '</h3><div class="field"><label for="ord-sci">Хто виконує</label><select id="ord-sci">' +
         '<option value="">Оберіть…</option>' + (d.scientists || []).map(function (x) { return '<option value="' + x.id + '"' + (x.id == o.scientist_id ? ' selected' : '') + '>' + esc(x.name || ('№ ' + x.id)) + ' (' + esc(x.role_name) + ')</option>'; }).join('') +
         '</select><div class="help">Хто виконує, той не підтверджує: підтвердить інший керівник або адміністратор.</div></div><div class="btns"><button class="btn primary" id="ord-assign">Призначити</button>' +
         ((d.scientists || []).some(function (x) { return x.me && x.id != o.scientist_id; }) ? '<button class="btn" id="ord-self">Призначити себе</button>' : '') + '</div></div>';
@@ -4965,15 +5077,15 @@
       if (fams.length > 1 && (fam.measure || fam.table)) h += '<div class="ord-famtabs" role="tablist" aria-label="Сімʼя">' + fams.map(function (f, i) {
           return '<button type="button" role="tab" aria-selected="' + (i === fi) + '" class="chip' + (i === fi ? ' on' : '') + '" data-fam="' + i + '">Сімʼя № ' + esc(f.colony || '') + '</button>'; }).join('') + '</div>';
       if (fam.measure) h += '<div id="ord-meas"></div>';
-      if (fam.table && staff) h += '<div class="card"><h3>Таблиця висновку' + (fams.length > 1 ? ', сімʼя № ' + esc(fam.colony || '') : '') + '</h3>' +
+      if (fam.table && staff) h += '<div class="card" data-op="ftable"><h3>Таблиця висновку' + (fams.length > 1 ? ', сімʼя № ' + esc(fam.colony || '') : '') + '</h3>' +
         ordTable(fam.table, c.write, d.prev && d.prev.by_colony ? d.prev.by_colony[fam.colony_id] : null, d.prev && d.prev.code) +
         (c.write ? '<div class="btns"><button type="button" class="btn sm" id="ord-tpl">Вставити заготовку тексту</button></div>' : '') + '</div>';
       if (!fam.table && d.summary && (c.write || o.status === 'review') && staff) {
         var sm = d.summary;
-        h += '<div class="card"><h3>Показники проби зараз</h3><p class="small">Крил: <b>' + (sm.n_wings || 0) + '</b>' + (sm.ci_goetze_mean != null ? ' · КІ (Гетце): <b>' + fmt(sm.ci_goetze_mean, 2) + '</b>' : '') +
+        h += '<div class="card" data-op="ftable"><h3>Показники проби зараз</h3><p class="small">Крил: <b>' + (sm.n_wings || 0) + '</b>' + (sm.ci_goetze_mean != null ? ' · КІ (Гетце): <b>' + fmt(sm.ci_goetze_mean, 2) + '</b>' : '') +
           (sm.ci_alpatov_mean != null ? ' · КІ (Алпатов): <b>' + fmt(sm.ci_alpatov_mean, 1) + ' %</b>' : '') + '</p><p class="small"><a href="#/sample/' + (o.sample ? o.sample.id : 0) + '">Відкрити пробу: фото крил і точки</a></p></div>';
       }
-      if (c.write) h += '<div class="card"><h3>Висновок, версія ' + o.ver + '</h3><div class="field"><label for="ord-text">Текст висновку</label><textarea id="ord-text" rows="8" maxlength="20000">' + esc(o.text || '') + '</textarea>' +
+      if (c.write) h += '<div class="card" data-op="write"><h3>Висновок, версія ' + o.ver + '</h3><div class="field"><label for="ord-text">Текст висновку</label><textarea id="ord-text" rows="8" maxlength="20000">' + esc(o.text || '') + '</textarea>' +
         '<div class="help">Що виміряно, з якими нормами порівняно і до якої раси проба найближча. Не пишіть, що висновок відповідає наказу № 234/2015: для цього потрібні 30 бджіл і виміри під мікроскопом.</div></div>' +
         // Видача частинами (1.28.0): кілька зразків - можна надіслати готові, решту видати наступною версією.
         (fams.length > 1 ? '<fieldset class="ord-ready"><legend><b>Які зразки видати зараз</b></legend><p class="small muted">Решту видасте пізніше наступною версією.</p>' + fams.map(function (f) {
@@ -4990,17 +5102,17 @@
       h += (d.versions || []).map(function (v) { return orderDoc(v, d.disclaimer, o); }).join('');
       var lastV = (d.versions || [])[0], partV = lastV && lastV.snapshot && lastV.snapshot.part;
       if (c.revise && partV) h += '<div class="card"><h3>Видано частину: зразків ' + partV.n + ' з ' + partV.total + '</h3><p class="small">Коли решта буде готова, продовжіть: виміри збережено, нова версія охопить і ці зразки, і нові.</p><button class="btn primary" id="ord-next">Продовжити з рештою зразків</button></div>';
-      if (c.revise) h += '<details class="card"><summary>Потрібно виправити підтверджений висновок</summary><div class="field"><label for="ord-why">Чому потрібна нова версія</label><textarea id="ord-why" maxlength="1000"></textarea></div>' +
+      if (c.revise) h += '<details class="card" data-op="revise"><summary>Потрібно виправити підтверджений висновок</summary><div class="field"><label for="ord-why">Чому потрібна нова версія</label><textarea id="ord-why" maxlength="1000"></textarea></div>' +
         '<button class="btn" id="ord-revise">Почати нову версію</button><p class="small muted">Попередня версія лишиться як є. Нова знову пройде підтвердження.</p></details>';
-      if (c.repeat) h += '<details class="card"><summary><b>Замовити повторне дослідження</b> <span class="small muted">тих самих сімей</span></summary>' +
+      if (c.repeat) h += '<details class="card" data-op="repeat"><summary><b>Замовити повторне дослідження</b> <span class="small muted">тих самих сімей</span></summary>' +
         '<p class="small">Для кожної сімʼї буде нова проба, а попередній висновок лишиться як є. У новому висновку буде порівняння з ' + esc(o.code || '') + '.</p>' +
         '<div class="field"><label class="check"><input type="radio" name="rp-kind" value="visit" checked> Приїдьте на пасіку</label><label class="check"><input type="radio" name="rp-kind" value="post"> Надішлю поштою</label></div>' +
         '<div class="field"><label for="rp-addr">Адреса пасіки (для виїзду)</label><input id="rp-addr" maxlength="300" value="' + esc((o.request || {}).address || '') + '"></div>' +
         '<div class="field"><label for="rp-cont">Телефон (для виїзду)</label><input id="rp-cont" type="tel" maxlength="200" value="' + esc((o.request || {}).contact || '') + '"></div>' +
         '<div class="field"><label for="rp-note">Що вас цікавить (необовʼязково)</label><textarea id="rp-note" maxlength="1000"></textarea></div>' +
         '<button class="btn primary" id="rp-make">Замовити повторне</button><p class="small muted">Повтор за фото: створіть нову пробу в сімʼї, додайте фото й у замовленні вкажіть номер ' + esc(o.code || '') + '.</p></details>';
-      if (c.cancel) h += '<div class="btns"><button class="btn danger sm" id="ord-cancel">Скасувати замовлення</button></div>';
-      if (c.delete) h += '<div class="btns"><button class="btn danger sm" id="ord-del">Видалити замовлення</button></div><p class="small muted">Наприклад, тестове. Замовлення зникне разом з історією, у журналі адмінки лишиться запис.</p>';
+      if (c.cancel) h += '<div class="btns" data-op="cancel"><button class="btn danger sm" id="ord-cancel">Скасувати замовлення</button></div>';
+      if (c.delete) h += '<div class="btns" data-op="cancel"><button class="btn danger sm" id="ord-del">Видалити замовлення</button></div><p class="small muted">Наприклад, тестове. Замовлення зникне разом з історією, у журналі адмінки лишиться запис.</p>';
       if (o.status !== 'cancelled') h += '<div id="ord-docs"></div>';
       h += '<details class="card ord-hist"><summary><b>Історія</b> <span class="small muted">' + d.log.length + ' ' + plural(d.log.length, 'запис', 'записи', 'записів') + '</span></summary>' +
         (staff ? '<p class="small"><a href="' + BMApi.base + 'api/orders/' + id + '/audit" download>Звіт для перевірки (CSV)</a>: історія, версії, зразки, хто міряв і підтвердив. Записи не змінюються й не видаляються.</p>' : '') + '<ul class="ord-log">' + d.log.map(function (l) {
@@ -5009,6 +5121,7 @@
       set(h);
       if (qs('#ord-docs')) ordDocs(d, qs('#ord-docs'));
       if (fam.measure) measureBlock(qs('#ord-meas'), { measure: fam.measure, order: { sample: { id: fam.sample_id } } }, id, fam.sample_id);
+      if (staff) opLayout(d, id, fi);
       qsa('[data-fam]').forEach(function (b) { b.addEventListener('click', function () { S.ordFam = S.ordFam || {}; S.ordFam[id] = +b.getAttribute('data-fam'); orderPage(id); }); });
       var rs = qs('#ord-race'); if (rs) rs.addEventListener('change', function () { BMApi.post('/orders/' + id + '/compare', { sample_id: fam.sample_id, race: rs.value }).then(function () { orderPage(id); }).catch(fail); });
       var fa = qs('#fam-add'); if (fa) fa.addEventListener('click', function () { var v = qs('#fam-col').value; if (!v) { toast('Оберіть сімʼю', true); return; }
@@ -5492,7 +5605,7 @@
   function adminAudit(host) {
     BMApi.get('/admin/audit').then(function (d) {
       host.innerHTML = d.items.length ? '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Коли</th><th>Хто</th><th>Дія</th><th>Обʼєкт</th><th>Деталі</th></tr></thead><tbody>' +
-        d.items.map(function (a) { return '<tr><td>' + esc(a.created_at) + '</td><td>' + esc(a.email || '') + '</td><td>' + esc(a.action) + '</td><td>' + esc(a.target || '') + '</td><td style="white-space:normal">' + esc(a.details || '') + '</td></tr>'; }).join('') +
+        d.items.map(function (a) { return '<tr><td>' + esc(a.created_at) + '</td><td>' + esc(a.email || '') + '</td><td>' + esc(a.action) + '</td><td>' + esc(a.target || '') + '</td><td style="white-space:normal">' + esc(a.details || '') + (a.old_val || a.new_val ? '<details class="small"><summary>було / стало' + (a.app_ver ? ' · ' + esc(a.app_ver) : '') + '</summary><div class="aud-ov"><b>було:</b> ' + esc((a.old_val || '').slice(0, 1500)) + '<br><b>стало:</b> ' + esc((a.new_val || '').slice(0, 1500)) + '</div></details>' : '') + '</td></tr>'; }).join('') +
         '</tbody></table></div>' : '<div class="empty">Журнал порожній.</div>';
     }).catch(fail);
   }

@@ -962,3 +962,57 @@ tr[data-pl].sel td, li[data-pl].sel { background: rgba(21,101,192,.14); box-shad
 .ob-ex2 { margin-left: .15em; box-shadow: none; }
 @media (max-width: 560px) { .ob-dt { display: none; } }
 .sla-late { color: #c62828; font-weight: 600; }
+.aud-ov { word-break: break-all; max-width: 40rem; font-family: ui-monospace, monospace; font-size: .8rem; }
+/* Робоча сторінка замовлення (1.32.0): шапка, таблиця зразків ліворуч, вибраний зразок праворуч, вікна. */
+.op-head { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; justify-content: space-between; margin: .25rem 0 .6rem; }
+.op-t { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .7rem; min-width: 0; }
+.op-t h1 { font-size: 1.35rem; margin: 0; }
+.op-back { font-size: 1.3rem; text-decoration: none; min-width: 32px; }
+.op-cl { font-weight: 600; }
+.op-act { display: flex; gap: .4rem; align-items: center; }
+.op-more { position: relative; }
+.op-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 30; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-sm); box-shadow: 0 8px 24px rgba(0,0,0,.14); min-width: 240px; padding: .25rem; }
+.op-menu button { display: block; width: 100%; text-align: left; min-height: var(--tap); padding: .4rem .75rem; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; border-radius: 6px; }
+.op-menu button:hover, .op-menu button:focus-visible { background: var(--card-2); }
+.op-grid { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: .75rem; align-items: start; }
+.op-list, .op-panel { background: var(--card); border: 1px solid var(--line); border-radius: var(--r); min-width: 0; }
+.op-lh, .op-ph { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; padding: .5rem .75rem; border-bottom: 1px solid var(--line); }
+.op-tw { max-height: calc(100vh - 210px); overflow: auto; }
+.op-st { margin: 0; }
+.op-st thead th { position: sticky; top: 0; background: var(--card-2); z-index: 1; }
+.op-st td, .op-st th { padding: .3rem .45rem; }
+.op-st tr { cursor: pointer; }
+.op-st tr.on td, .op-st tr.on th { background: var(--accent-soft); }
+.op-st .num { text-align: right; font-variant-numeric: tabular-nums; }
+.op-st .linkish { font-weight: 700; min-height: 32px; }
+.op-nav { margin-left: auto; display: flex; gap: .3rem; }
+.op-bk { display: none; }
+.op-tabs { display: flex; flex-wrap: wrap; gap: .25rem; padding: .5rem .75rem 0; }
+.op-body { padding: .5rem .75rem .75rem; }
+.op-body > div > .card { border: 0; box-shadow: none; padding: 0; margin: 0 0 .5rem; background: transparent; }
+.op-body .meas .tbl-wrap { max-height: calc(100vh - 330px); overflow: auto; }
+.op-body .meas thead th { position: sticky; top: 0; background: var(--card-2); z-index: 1; }
+.wgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(78px, 1fr)); gap: .3rem; margin: .4rem 0; }
+.wg { border: 1px solid var(--line); border-radius: 8px; padding: .25rem .4rem; display: flex; flex-direction: column; line-height: 1.25; font-size: .9rem; }
+.wg b { font-size: .8rem; color: var(--muted); }
+.wg.none { opacity: .55; }
+.wg.ex { text-decoration: line-through; opacity: .7; }
+.op-dlg { border: 0; border-radius: var(--r); padding: 0; width: min(720px, calc(100vw - 1.5rem)); max-height: calc(100vh - 2rem); box-shadow: 0 16px 48px rgba(0,0,0,.25); }
+.op-dlg::backdrop { background: rgba(20,15,5,.45); }
+.op-dlg-h { position: sticky; top: 0; display: flex; justify-content: space-between; align-items: center; padding: .6rem .9rem; background: var(--card); border-bottom: 1px solid var(--line); z-index: 2; }
+.op-dlg-b { padding: .75rem .9rem; overflow: auto; }
+.op-dlg-b .card { box-shadow: none; }
+@media (max-width: 999px) {
+  .op-grid { grid-template-columns: minmax(0, 1fr); }
+  .op-grid.op-one .op-list { display: none; }
+  .op-grid:not(.op-one) .op-panel { display: none; }
+  .op-bk { display: inline-flex; }
+  .op-tw { max-height: none; }
+  .op-body .meas .tbl-wrap { max-height: 60vh; }
+}
+.wgrid { grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: .25rem; }
+.wg { flex-direction: row; align-items: baseline; gap: .1rem; padding: .2rem .4rem; white-space: nowrap; }
+.wg b { min-width: 1.6em; }
+.op-body .meas { padding: 0; border: 0; box-shadow: none; background: transparent; }
+.op-body .meas h3 { display: none; }
+.op-grid.op-solo { grid-template-columns: minmax(0, 1fr); } .op-solo .op-tw { max-height: calc(100vh - 200px); }

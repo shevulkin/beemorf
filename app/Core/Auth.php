@@ -156,6 +156,8 @@ class Auth
         $_SESSION['auth_started'] = $_SESSION['auth_seen'] = time();
         unset($_SESSION['csrf']);
         DB::update('users', ['last_login_at' => now()], 'id = ?', [$userId]);
+        // Вхід - у журнал для перевірки (1.32.0): лише хто й коли, без токенів і адреси.
+        try { DB::insert('audit_log', ['user_id' => $userId, 'action' => 'login', 'target' => null, 'details' => null, 'created_at' => now()]); } catch (Throwable $e) { error_log('login audit: ' . $e->getMessage()); }
         self::$loaded = false;
     }
 

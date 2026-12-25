@@ -10,7 +10,7 @@ declare(strict_types=1);
  */
 class Schema
 {
-    public const VERSION = 21;
+    public const VERSION = 22;
 
     public static function createAll(): void
     {
@@ -344,6 +344,12 @@ class Schema
         }
         self::addColumn('orders', 'sla_hours', "SMALLINT UNSIGNED NULL AFTER stage_at");
         self::addColumn('orders', 'plan_from', "DATE NULL AFTER sla_hours");   // «Почати роботу»: строк рахується від цієї дати
+        // v22 (1.32.0): журнал «було / стало» для перевірки - стара й нова значення, проба, версія програми. Лише нові колонки.
+        self::addColumn('audit_log', 'sample_id', "INT UNSIGNED NULL AFTER target");
+        self::addColumn('audit_log', 'old_val', "MEDIUMTEXT NULL AFTER details");
+        self::addColumn('audit_log', 'new_val', "MEDIUMTEXT NULL AFTER old_val");
+        self::addColumn('audit_log', 'app_ver', "VARCHAR(80) NULL AFTER new_val");
+        self::addIndex('audit_log', 'k_audit_sample', '(sample_id)');
         DB::query("REPLACE INTO meta (k, v) VALUES ('schema_version', ?)", [(string)self::VERSION]);
     }
 
