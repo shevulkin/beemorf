@@ -113,8 +113,12 @@ class Morph
         $s['ds_pos'] = $dsMan ? $pick('ds_pos', ['n' => 0, 'share' => null], 'share') : $pick('ds_pos', self::share($col($okW, 'ds_sign'), '+'), 'share');
         $s['ds_neg'] = $dsMan ? $pick('ds_neg', ['n' => 0, 'share' => null], 'share') : $pick('ds_neg', self::share($col($okW, 'ds_sign'), '-'), 'share');
         $s['wm5_curved'] = $pick('wm5_curved', self::share($col($okB, 'wm5_shape'), 'curved'), 'share');
+        // Лише язичок (п. 8.5.5) коротший за весь хоботок: з нормою хоботка не порівнюємо, показуємо окремо.
+        $full = array_values(array_filter($okB, fn($r) => ($r['proboscis_part'] ?? '') !== 'glossa'));
+        $gl = array_values(array_filter($okB, fn($r) => ($r['proboscis_part'] ?? '') === 'glossa'));
         foreach (['proboscis', 't3_transverse', 'hair_t5', 'body_mass_mg', 'wing_length', 'tomentum_index', 'tarsal_index'] as $k)
-            $s[$k] = $pick($k, self::stat($col($okB, $k)), 'num');
+            $s[$k] = $pick($k, self::stat($col($k === 'proboscis' ? $full : $okB, $k)), 'num');
+        if ($gl) $s['glossa'] = self::stat($col($gl, 'proboscis')) + ['from' => 'bees'];
         foreach (self::EXTRA as $k => $_) if (!isset($s[$k])) $s[$k] = self::stat($col($k === 'ci_a' || $k === 'ci_b' ? $okW : $okB, $k)) + ['from' => 'bees'];
         $s['colour'] = ['value' => $sheets['passport'][0]['owner_hair_shade'] ?? null];
         return $s;

@@ -2781,7 +2781,7 @@
   }
   function morphVerdict(m, s, id) {
     if (!m || !m.verdict || !m.verdict.length) return '';
-    var oldRule = m.old_rule ? '<p class="small callout">Пораховано за старим правилом (' + esc((m.calc_at || '').slice(0, 10)) + '). Відтоді змінилось, що входить у висновок: автоматичне дискоїдальне зміщення тепер лише показуємо «попередньо». Перерахунок запускає адміністратор.</p>' : '';
+    var oldRule = m.old_rule ? '<p class="small callout">Пораховано за старим правилом (' + esc((m.calc_at || '').slice(0, 10)) + '). Відтоді змінились правила висновку за методичкою 09 (дискоїдальне зміщення, лише язичок, виключені крила). Перерахунок запускає адміністратор.</p>' : '';
     var ua = m.verdict.filter(function (x) { return x.races.some(function (r) { return r.group !== 'intl'; }); });
     var intl = m.verdict.filter(function (x) { return x.races.every(function (r) { return r.group === 'intl'; }); });
     var bad = function (r) { return r.checks.filter(function (c) { return c.ok === false; }).map(function (c) { return c.label; }); };
@@ -3955,7 +3955,7 @@
       var it = d.items || []; if (!it.length) return;
       var el = document.createElement('div'); el.className = 'card'; el.id = 'vd-card';
       el.innerHTML = '<h3>Підсумки проб за старим правилом: ' + it.length + '</h3>' +
-        '<p class="small">Змінилось, що входить у висновок про расу: автоматичне дискоїдальне зміщення тепер лише показуємо з позначкою «попередньо», у висновок воно не входить. Внесене вручну враховується, як і раніше. ' +
+        '<p class="small">Змінилось, що входить у висновок про расу (методичка 09): автоматичне дискоїдальне зміщення лише показуємо «попередньо», внесене вручну враховується; вимір «лише язичок» не порівнюємо з нормою хоботка; виключене крило більше не прибирає інші ознаки бджоли; індекси томентуму й тарзальний рахуються з промірів. ' +
         'У цих проб підсумок за новим правилом буде інший. Доки ви не натиснете «Перерахувати», лишається старий з позначкою «пораховано за старим правилом». Тексти виданих і збережених офіційних висновків не змінюються.</p>' +
         '<div class="tbl-wrap"><table class="tbl small"><tr><th>Проба</th><th>Пораховано</th><th>Було</th><th>Стане</th></tr>' + it.map(function (x) {
           return '<tr><td>' + esc(x.code || '#' + x.id) + '</td><td>' + esc((x.calc_at || '').slice(0, 10)) + '</td><td>' + x.was.map(esc).join('<br>') + '</td><td>' + x.will.map(esc).join('<br>') + '</td></tr>'; }).join('') + '</table></div>' +
