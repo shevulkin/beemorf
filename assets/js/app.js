@@ -3484,11 +3484,12 @@
     var lw = Math.max(2, cv.width / 400);
     if (o.r.ruler && o.r.ruler.line) { x.strokeStyle = '#1e88e5'; x.lineWidth = lw; x.beginPath(); x.moveTo(o.r.ruler.line[0][0] * k, o.r.ruler.line[0][1] * k); x.lineTo(o.r.ruler.line[1][0] * k, o.r.ruler.line[1][1] * k); x.stroke(); }
     o.P.forEach(function (p) {
-      var ok = p.status === 'ok' && p.lengthMm != null, col = ok ? '#2e7d32' : '#e65100', b = p.box;
+      var ok = p.status === 'ok' && p.lengthMm != null, col = ok ? '#2e7d32' : '#e65100', b = p.box || [p.cx - 20, p.cy - 20, p.cx + 20, p.cy + 20];
       x.strokeStyle = col; x.lineWidth = lw;
       if (p.poly && p.poly.length === 4) { x.beginPath(); p.poly.forEach(function (q, j) { x[j ? 'lineTo' : 'moveTo'](q[0] * k, q[1] * k); }); x.closePath(); x.stroke(); }
       else x.strokeRect(b[0] * k, b[1] * k, (b[2] - b[0]) * k, (b[3] - b[1]) * k);
-      if (p.path && p.path.length > 1) { x.beginPath(); p.path.forEach(function (q, j) { x[j ? 'lineTo' : 'moveTo'](q[0] * k, q[1] * k); }); x.stroke(); }
+      var ln = p.manual && p.points && window.BMObjects ? window.BMObjects.curve(p.points) : p.path;
+      if (ln && ln.length > 1) { x.beginPath(); ln.forEach(function (q, j) { x[j ? 'lineTo' : 'moveTo'](q[0] * k, q[1] * k); }); x.stroke(); }
       // Номер на білій підкладці біля верхнього лівого кута, щоб читався на будь-якому тлі.
       var fs = Math.max(14, cv.width / 50), tx = b[0] * k, ty = Math.max(fs + 2, b[1] * k - 4), w = x.measureText ? 0 : 0;
       x.font = 'bold ' + fs + 'px sans-serif'; w = x.measureText(p.label).width;
@@ -3497,12 +3498,138 @@
     });
     return cv.toDataURL('image/jpeg', 0.85);
   }
+  /* Ручна правка точок хоботка (objects.js 0.4.0). Перетягування мишею чи пальцем, лупа під пальцем, стрілки клавіатури.
+     Точка 1 - основа підборіддя, 5 - край ложечки; довжина перераховується одразу (BMObjects.edit, без повторного аналізу).
+     Масштаб можна задати двома точками на лінійці. Координати - у пікселях фото, яке бачив модуль (o.canvas). */
+  var objLib = null;
+  function needObjects() {
+    if (window.BMObjects && window.BMObjects.edit) return Promise.resolve(window.BMObjects);
+    if (objLib) return objLib;
+    objLib = new Promise(function (res, rej) {
+      var sc = document.createElement('script'); sc.src = document.body.getAttribute('data-objects');
+      sc.onload = function () { window.BMObjects && window.BMObjects.edit ? res(window.BMObjects) : rej(new Error('Модуль хоботків застарий.')); };
+      sc.onerror = function () { objLib = null; rej(new Error('Модуль хоботків не завантажився.')); }; document.head.appendChild(sc);
+    });
+    return objLib;
+  }
+  function objSync(o) {   // список хоботків з відповіді модуля, за номером
+    o.P = (o.r.objects || []).filter(function (q) { return q.kind === 'proboscis'; }).sort(function (a, b) { return (a.n || 0) - (b.n || 0); });
+    o.P.forEach(function (q) { if (q.cx == null && q.box) { q.cx = (q.box[0] + q.box[2]) / 2; q.cy = (q.box[1] + q.box[3]) / 2; } if (q.boxLengthPx == null && q.box) q.boxLengthPx = Math.max(q.box[2] - q.box[0], q.box[3] - q.box[1]); });
+  }
+  function objPut(o, old, nw) {
+    var i = o.r.objects.indexOf(old);
+    if (nw && nw.bee == null && old && old.bee != null) nw.bee = old.bee;
+    if (i >= 0) { if (nw) o.r.objects[i] = nw; else o.r.objects.splice(i, 1); } else if (nw) o.r.objects.push(nw);
+    objSync(o);
+  }
+  function objLenTxt(q) { return q && q.lengthMm != null && (q.status === 'ok' || q.status === 'range') ? fmt(q.lengthMm, q.digits === 2 ? 2 : 1) + ' мм ± ' + fmt(Math.max(q.digits === 2 ? 0.01 : 0.1, q.errMm || 0), q.digits === 2 ? 2 : 1) + ' мм' : q && q.lengthPx ? 'масштабу немає, ' + Math.round(q.lengthPx) + ' пікс.' : '–'; }
+  /* mode: 'pts' (точки хоботка p; p = null - новий хоботок) або 'scale' (дві точки на лінійці). onDone(o) після «Готово». */
+  function objEditor(o, p, mode, onDone) {
+    needObjects().then(function (BO) {
+      var C0 = o.canvas, W = C0.width, H = C0.height, orig = p, cur = p, moved = false;
+      var pts;
+      if (mode === 'scale') pts = o.r.scale && o.r.scale.points ? o.r.scale.points.map(function (q) { return q.slice(); }) : [[W * 0.4, H * 0.5], [W * 0.6, H * 0.5]];
+      else if (p && p.points) pts = p.points.map(function (q) { return q.slice(); });
+      else { var L = Math.min(W, H) * 0.25; pts = [0, 1, 2, 3, 4].map(function (i) { return [W / 2 - L / 2 + L * i / 4, H / 2]; }); }
+      var mm = String((o.r.scale && o.r.scale.mm) || 10).replace('.', ',');
+      var ov = document.createElement('div'); ov.className = 'pe-ov'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true');
+      ov.innerHTML = '<div class="pe-box"><div class="pe-head"><b>' + (mode === 'scale' ? 'Масштаб за лінійкою' : esc(p ? p.label : 'Новий хоботок') + ': точки') + '</b>' +
+        '<span class="pe-zoom"><button type="button" class="btn sm" data-z="-1" aria-label="Зменшити">−</button><button type="button" class="btn sm" data-z="1" aria-label="Збільшити">+</button></span></div>' +
+        '<p class="small pe-hint">' + (mode === 'scale' ? 'Поставте дві точки на рисках лінійки й укажіть відстань між ними.' : 'Перетягніть точки: <b>1</b> - основа підборіддя, <b>5</b> - край ложечки, між ними - уздовж хоботка. Стрілки рухають вибрану точку.') + '</p>' +
+        '<div class="pe-view"><canvas></canvas><canvas class="pe-loupe" width="140" height="140" hidden></canvas></div>' +
+        '<p class="pe-info" aria-live="polite"></p>' +
+        (mode === 'scale' ? '<div class="field pe-mm"><label for="pe-mm">Відстань між точками, мм</label><input id="pe-mm" inputmode="decimal" value="' + esc(mm) + '"></div>' : '') +
+        '<div class="btns"><button type="button" class="btn primary" id="pe-ok">Готово</button>' +
+        (mode === 'scale' ? (o.r.scaleAuto !== undefined ? '<button type="button" class="btn" id="pe-auto">Повернути автоматичний масштаб</button>' : '')
+          : (p && p.manual ? '<button type="button" class="btn" id="pe-auto">Повернути автоматичні</button>' : '')) +
+        '<button type="button" class="btn" id="pe-no">Скасувати</button></div></div>';
+      document.body.appendChild(ov);
+      var cv = qs('.pe-view canvas', ov), lp = qs('.pe-loupe', ov), info = qs('.pe-info', ov), x = cv.getContext('2d');
+      var vw, vh, sc, ox, oy, sel = mode === 'scale' ? 0 : 4, drag = null;
+      var fit = function () {
+        vw = cv.width = Math.min(ov.clientWidth - 24, 1000); vh = cv.height = Math.max(240, Math.min(window.innerHeight * 0.6, 720));
+        var xs = pts.map(function (q) { return q[0]; }), ys = pts.map(function (q) { return q[1]; });
+        var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs), y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys), pad = Math.max(40, (x1 - x0 + y1 - y0) * 0.25);
+        sc = Math.min(vw / (x1 - x0 + 2 * pad), vh / (y1 - y0 + 2 * pad), 8); ox = (x0 + x1) / 2 - vw / 2 / sc; oy = (y0 + y1) / 2 - vh / 2 / sc;
+      };
+      var S = function (q) { return [(q[0] - ox) * sc, (q[1] - oy) * sc]; };
+      var errPx = function () { return Math.max(1, 2 / sc); };
+      var calc = function () {
+        if (mode === 'scale') { var d = Math.hypot(pts[0][0] - pts[1][0], pts[0][1] - pts[1][1]), v = parseFloat(String(qs('#pe-mm', ov).value).replace(',', '.'));
+          info.textContent = v > 0 ? 'Масштаб: ' + fmt(d / v, 1) + ' пікселів на мм' : 'Укажіть відстань у мм.'; return; }
+        if (!moved && p) { info.innerHTML = 'Зараз: <b>' + esc(objLenTxt(p)) + '</b>' + (p.manual ? ' (виправлено вручну)' : ' (автоматично)'); return; }
+        var r = BO.edit(o.r, orig, pts, { pointErrPx: errPx() });
+        if (r.error) { info.textContent = r.error === 'too_short' ? 'Точки надто близько одна до одної.' : 'Не вдалося порахувати: ' + r.error; cur = null; return; }
+        cur = r; info.innerHTML = 'Довжина: <b>' + esc(objLenTxt(r)) + '</b>' + (r.status === 'range' ? ' <span class="bad-t">поза звичними межами</span>' : '') + (r.comparable === false ? ' <span class="muted">(не для норм)</span>' : '');
+      };
+      var paint = function () {
+        x.setTransform(1, 0, 0, 1, 0, 0); x.fillStyle = '#222'; x.fillRect(0, 0, vw, vh);
+        x.setTransform(sc, 0, 0, sc, -ox * sc, -oy * sc); x.imageSmoothingEnabled = sc < 2; x.drawImage(C0, 0, 0);
+        x.setTransform(1, 0, 0, 1, 0, 0);
+        var line = mode === 'scale' ? pts : BO.curve(pts);
+        x.strokeStyle = mode === 'scale' ? '#1e88e5' : '#ffb300'; x.lineWidth = 2; x.beginPath(); line.forEach(function (q, j) { var s2 = S(q); x[j ? 'lineTo' : 'moveTo'](s2[0], s2[1]); }); x.stroke();
+        pts.forEach(function (q, j) { var s2 = S(q); x.beginPath(); x.arc(s2[0], s2[1], j === sel ? 11 : 9, 0, 7); x.fillStyle = j === sel ? 'rgba(255,179,0,.95)' : 'rgba(255,255,255,.9)'; x.fill();
+          x.lineWidth = 2; x.strokeStyle = '#111'; x.stroke(); x.fillStyle = '#111'; x.font = 'bold 12px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(mode === 'scale' ? (j ? 'Б' : 'А') : j + 1, s2[0], s2[1]); });
+      };
+      var loupe = function (q, at) {   // лупа: 3× навколо точки, у кутку подалі від пальця
+        if (!q) { lp.hidden = true; return; } lp.hidden = false; var lx = lp.getContext('2d'), z = Math.max(3, sc * 3), r = 70;
+        lp.style.left = (at[0] < vw / 2 ? vw - 150 : 10) + 'px'; lp.style.top = '10px';
+        lx.setTransform(1, 0, 0, 1, 0, 0); lx.fillStyle = '#222'; lx.fillRect(0, 0, 140, 140); lx.setTransform(z, 0, 0, z, r - q[0] * z, r - q[1] * z); lx.imageSmoothingEnabled = false; lx.drawImage(C0, 0, 0);
+        lx.setTransform(1, 0, 0, 1, 0, 0); lx.strokeStyle = '#ffb300'; lx.lineWidth = 1.5; lx.beginPath(); lx.moveTo(r - 12, r); lx.lineTo(r + 12, r); lx.moveTo(r, r - 12); lx.lineTo(r, r + 12); lx.stroke();
+      };
+      var pos = function (e) { var b = cv.getBoundingClientRect(); return [(e.clientX - b.left) * vw / b.width, (e.clientY - b.top) * vh / b.height]; };
+      cv.addEventListener('pointerdown', function (e) {
+        var m = pos(e), best = -1, bd = e.pointerType === 'touch' ? 30 : 18;
+        pts.forEach(function (q, j) { var s2 = S(q), d = Math.hypot(s2[0] - m[0], s2[1] - m[1]); if (d < bd) { bd = d; best = j; } });
+        cv.setPointerCapture(e.pointerId);
+        if (best >= 0) { sel = best; drag = { pt: best, dx: S(pts[best])[0] - m[0], dy: S(pts[best])[1] - m[1] }; loupe(pts[best], m); }
+        else drag = { pan: true, m: m, ox: ox, oy: oy };
+        paint(); e.preventDefault();
+      });
+      cv.addEventListener('pointermove', function (e) {
+        if (!drag) return; var m = pos(e);
+        if (drag.pan) { ox = drag.ox - (m[0] - drag.m[0]) / sc; oy = drag.oy - (m[1] - drag.m[1]) / sc; paint(); return; }
+        var q = [Math.max(0, Math.min(W - 1, (m[0] + drag.dx) / sc + ox)), Math.max(0, Math.min(H - 1, (m[1] + drag.dy) / sc + oy))];
+        pts[drag.pt] = q; moved = true; paint(); loupe(q, m); calc();
+      });
+      var up = function () { drag = null; loupe(null); }; cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+      cv.addEventListener('wheel', function (e) { e.preventDefault(); var m = pos(e), k = e.deltaY < 0 ? 1.25 : 0.8, wx = m[0] / sc + ox, wy = m[1] / sc + oy; sc = Math.max(0.05, Math.min(16, sc * k)); ox = wx - m[0] / sc; oy = wy - m[1] / sc; paint(); }, { passive: false });
+      qsa('[data-z]', ov).forEach(function (b) { b.addEventListener('click', function () { var k = +b.getAttribute('data-z') > 0 ? 1.4 : 0.7, cx2 = vw / 2 / sc + ox, cy2 = vh / 2 / sc + oy; sc = Math.max(0.05, Math.min(16, sc * k)); ox = cx2 - vw / 2 / sc; oy = cy2 - vh / 2 / sc; paint(); }); });
+      var key = function (e) {
+        if (e.key === 'Escape') return close();
+        var d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]; if (!d || /INPUT/.test((e.target || {}).tagName)) return;
+        e.preventDefault(); var st = (e.shiftKey ? 5 : 1) / Math.max(1, sc); pts[sel] = [pts[sel][0] + d[0] * st, pts[sel][1] + d[1] * st]; moved = true; paint(); calc();
+      };
+      var close = function () { document.removeEventListener('keydown', key); ov.remove(); };
+      document.addEventListener('keydown', key);
+      var mi = qs('#pe-mm', ov); if (mi) mi.addEventListener('input', calc);
+      qs('#pe-no', ov).addEventListener('click', close);
+      var au = qs('#pe-auto', ov); if (au) au.addEventListener('click', function () {
+        if (mode === 'scale') { o.r = BO.rescale(o.r, null); objSync(o); }
+        else objPut(o, p, BO.reset(o.r, p));
+        close(); onDone(o);
+      });
+      qs('#pe-ok', ov).addEventListener('click', function () {
+        if (mode === 'scale') {
+          var v = parseFloat(String(mi.value).replace(',', '.')), Sc = BO.scaleFromPoints(pts[0], pts[1], v, { width: W, height: H, pointErrPx: errPx() });
+          if (!Sc || Sc.error) return toast(Sc && Sc.error === 'mm_required' ? 'Укажіть відстань між точками в мм.' : 'Не вдалося задати масштаб.', true);
+          o.r = BO.rescale(o.r, Sc); objSync(o); close(); onDone(o); return;
+        }
+        if (!moved && p) { close(); return; }
+        if (!cur) return toast('Точки стоять неправильно: див. підказку під фото.', true);
+        objPut(o, orig, cur); close(); onDone(o);
+      });
+      fit(); paint(); calc(); cv.focus && cv.focus();
+    }).catch(function (e) { toast(e.message, true); });
+  }
   /* Окремий розділ «Хоботок» (1.25.0, пробна версія): фото препарату зі шкалою або огляд, одразу результат без дослідження.
      Той самий модуль objects.js, що й у вимірах дослідження: номери Х1, Х2…, рівень якості, експорт CSV. Фото не надсилається. */
   var PB = { om: 'labium', tick: '0,1', scale: null, obj: null, file: '' };
   function pbQual(p) {
-    if (p.status === 'ok' && p.lengthMm != null && p.comparable === true) return { lv: 'reliable', text: 'Довжину виміряно за шкалою, похибка ±' + fmt(p.errMm, p.digits === 2 ? 2 : 1) + ' мм.' };
-    if (p.status === 'ok' && p.lengthMm != null) return { lv: 'quick', text: 'Видима частина хоботка на огляді, з нормами не порівнюємо.' };
+    var hand = p.manual ? ' Точки виправлено вручну.' : '';
+    if (p.status === 'range' && p.lengthMm != null) return { lv: 'quick', text: 'Довжина поза звичними межами, перевірте точки й масштаб.' + hand };
+    if (p.status === 'ok' && p.lengthMm != null && p.comparable === true) return { lv: 'reliable', text: 'Довжину виміряно за шкалою, похибка ±' + fmt(p.errMm, p.digits === 2 ? 2 : 1) + ' мм.' + hand };
+    if (p.status === 'ok' && p.lengthMm != null) return { lv: 'quick', text: (p.partial ? 'Хоботок обрізаний або кінчик закритий, з нормами не порівнюємо.' : 'Видима частина хоботка на огляді, з нормами не порівнюємо.') + hand };
     var w = OBJ_WHY[p.status]; return { lv: 'none', text: w ? w.charAt(0).toUpperCase() + w.slice(1) + '.' : 'Довжину не виміряно.' };
   }
   function proboscisPage() {
@@ -3525,13 +3652,16 @@
       else if (o && o.error) h += '<div class="card"><p class="bad-t">Не вдалося обробити фото: ' + esc(o.error) + '</p></div>';
       else if (o && o.r && o.r.error) h += '<div class="card"><p class="bad-t">' + esc(OBJ_ERR[o.r.error] || o.r.error) + '.</p></div>';
       else if (o && o.r) {
-        var r = o.r, ppm = o.scale ? o.scale.pxPerMm : r.ruler ? r.ruler.pxPerMm / o.k : 0, cnt = { reliable: 0, quick: 0, none: 0 };
+        var r = o.r, hs = r.scale && r.scale.manual, ppm = hs ? r.scale.pxPerMm : o.scale ? o.scale.pxPerMm : r.ruler ? r.ruler.pxPerMm / o.k : 0, cnt = { reliable: 0, quick: 0, none: 0 };
         o.P.forEach(function (p) { cnt[pbQual(p).lv]++; });
         h += '<div class="card"><h3>' + esc(PB.file) + '</h3><p><img class="meas-obj-img" src="' + o.img + '" alt="Знайдені хоботки з номерами"></p>' +
-          '<p class="small">' + (o.scale ? 'Масштаб за шкалою: ' + fmt(ppm, 1) + ' пікселів на мм.' : r.ruler ? 'Масштаб за лінійкою: ' + fmt(ppm, 1) + ' пікселів фото на мм.' : '<b>Шкали чи лінійки не знайдено</b>, тому довжину в міліметрах не рахуємо.') + '</p>' +
+          '<p class="small">' + (hs ? 'Масштаб задано вручну за лінійкою: ' + fmt(ppm, 1) + ' пікселів на мм.' : o.scale ? 'Масштаб за шкалою: ' + fmt(ppm, 1) + ' пікселів на мм.' : r.ruler ? 'Масштаб за лінійкою: ' + fmt(ppm, 1) + ' пікселів фото на мм.' : '<b>Шкали чи лінійки не знайдено</b>, тому довжину в міліметрах не рахуємо.') +
+            ' <button type="button" class="btn sm" id="pb-scale-ed">' + (hs || ppm ? 'Виправити масштаб' : 'Задати масштаб за лінійкою') + '</button></p>' +
           (o.P.length ? '<p class="small">' + ['reliable', 'quick', 'none'].map(function (k) { return qBadge({ lv: k }) + ' ' + cnt[k]; }).join(' &nbsp; ') + '</p>' +
-            '<div class="tbl-wrap"><table class="tbl"><tr><th>№</th><th>Довжина</th><th>Якість</th><th>Чому</th></tr>' + o.P.map(function (p) { var q = pbQual(p);
-              return '<tr><td><b class="obj-lb">' + esc(p.label) + '</b></td><td>' + (p.lengthMm != null && p.status === 'ok' ? '<b>' + objLen(p) : '–') + '</td><td>' + qBadge(q) + '</td><td class="small">' + esc(q.text) + '</td></tr>'; }).join('') + '</table></div>' +
+            '<div class="tbl-wrap"><table class="tbl"><tr><th>№</th><th>Довжина</th><th>Якість</th><th>Чому</th><th></th></tr>' + o.P.map(function (p, i) { var q = pbQual(p);
+              return '<tr><td><b class="obj-lb">' + esc(p.label) + '</b></td><td>' + (p.lengthMm != null && (p.status === 'ok' || p.status === 'range') ? '<b>' + objLen(p) : '–') + (p.manual ? '<br><span class="badge">вручну</span>' : '') + '</td><td>' + qBadge(q) + '</td><td class="small">' + esc(q.text) + '</td>' +
+                '<td><button type="button" class="btn sm" data-pe="' + i + '">✎ Точки</button></td></tr>'; }).join('') + '</table></div>' +
+            '<div class="btns"><button type="button" class="btn sm" id="pb-add">+ Додати хоботок, якого не знайдено</button></div>' +
             '<p class="small muted">Номери: рядами згори вниз, у ряду зліва направо; на тому самому фото номери ті самі за кожного аналізу. У висновок про расу йдуть лише «Надійно» виміряні хоботки, коли їх внесено в дослідження (Замовлення → дослідження → Хоботок).</p>' +
             '<div class="btns"><button class="btn sm" id="pb-csv">Вивантажити CSV</button></div>'
             : '<p class="small">Хоботків на фото не знайдено. Потрібне кольорове фото, хоботки окремо один від одного.</p>') + '</div>';
@@ -3548,10 +3678,16 @@
         objectsDetect(f, lab ? { prep: 'labium', scaleFile: PB.scale, tickMm: PB.scale ? tick : 1 } : {})
           .then(function (o) { if (!o.r.error) o.img = objectsPreview(o); PB.obj = o; }, function (e) { PB.obj = { error: e.message }; }).then(draw);
       });
+      var redo = function (o) { o.img = objectsPreview(o); draw(); };
+      qsa('[data-pe]').forEach(function (b) { b.addEventListener('click', function () { objEditor(PB.obj, PB.obj.P[+b.getAttribute('data-pe')], 'pts', redo); }); });
+      var pa = qs('#pb-add'); if (pa) pa.addEventListener('click', function () { objEditor(PB.obj, null, 'pts', redo); });
+      var pse = qs('#pb-scale-ed'); if (pse) pse.addEventListener('click', function () { objEditor(PB.obj, null, 'scale', redo); });
       var cs = qs('#pb-csv'); if (cs) cs.addEventListener('click', function () {
         var q = function (v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; }, o = PB.obj;
-        var rows = [['файл', 'номер', 'режим', 'довжина_мм', 'похибка_мм', 'знаків', 'якість', 'quality', 'чому', 'cx_пікс', 'cy_пікс', 'версія_модуля'].map(q).join(',')].concat(o.P.map(function (p) { var qq = pbQual(p);
-          return [PB.file, p.label, PB.om === 'labium' ? 'препарат' : 'огляд', p.status === 'ok' ? p.lengthMm : '', p.errMm, p.digits, QLV[qq.lv][0], qq.lv, qq.text, Math.round(p.cx / o.k), Math.round(p.cy / o.k), o.r.version || ''].map(q).join(','); }));
+        var pt = function (a) { return a ? a.map(function (z) { return Math.round(z[0] / o.k) + ' ' + Math.round(z[1] / o.k); }).join('; ') : ''; };
+        var rows = [['файл', 'номер', 'режим', 'довжина_мм', 'похибка_мм', 'знаків', 'якість', 'quality', 'чому', 'точки_вручну', 'автоматично_мм', 'точки_пікс', 'масштаб_вручну', 'cx_пікс', 'cy_пікс', 'версія_модуля'].map(q).join(',')].concat(o.P.map(function (p) { var qq = pbQual(p);
+          return [PB.file, p.label, PB.om === 'labium' ? 'препарат' : 'огляд', p.status === 'ok' || p.status === 'range' ? p.lengthMm : '', p.errMm, p.digits, QLV[qq.lv][0], qq.lv, qq.text, p.manual ? 'так' : 'ні', p.auto ? p.auto.lengthMm : '', pt(p.points),
+            o.r.scale && o.r.scale.manual ? 'так' : 'ні', Math.round(p.cx / o.k), Math.round(p.cy / o.k), o.r.version || ''].map(q).join(','); }));
         download(PB.file.replace(/\.\w+$/, '') + '-khobotky.csv', 'text/csv', '\ufeff' + rows.join('\n') + '\n');
       });
     };
@@ -3647,6 +3783,10 @@
           .then(function (o) { if (!o.r.error) { objRelabel(o); o.img = objectsPreview(o); } st.obj = o; }, function (e) { st.obj = { error: e.message }; }).then(draw);
       });
       var oi = qs('#m-objin', host); if (oi) oi.addEventListener('click', objInsert);
+      var mredo = function (o) { o.img = objectsPreview(o); draw(); };
+      qsa('[data-me]', host).forEach(function (b) { b.addEventListener('click', function () { objEditor(st.obj, st.obj.P[+b.getAttribute('data-me')], 'pts', mredo); }); });
+      var ma = qs('#m-objadd', host); if (ma) ma.addEventListener('click', function () { objEditor(st.obj, null, 'pts', mredo); });
+      var ms = qs('#m-objsc', host); if (ms) ms.addEventListener('click', function () { objEditor(st.obj, null, 'scale', mredo); });
       qsa('[data-mb]', host).forEach(function (el) { el.addEventListener('change', function () { save(el); }); });
     };
     // У ознаку «довжина хоботка» (з неї рахується висновок) вносимо лише виміри, які можна порівнювати з нормами (comparable).
@@ -3675,7 +3815,9 @@
         if (!o.P.length) h += '<p class="small">Хоботків на фото не знайдено. Потрібне кольорове фото, хоботки окремо один від одного.</p>';
         else h += '<ul class="small meas-obj-l">' + o.P.map(function (p) {
           return '<li><b class="obj-lb">' + esc(p.label) + '</b> ' + (p.bee ? '<span class="muted">(було внесено в бджолу ' + p.bee + ')</span> ' : '') + (p.status === 'ok' && p.lengthMm != null ? '<b>' + objLen(p) + (p.comparable ? '' : ' <span class="muted">(видима частина, не для норм)</span>')
-            : p.status === 'ok' ? 'знайдено, але без шкали довжину не виміряно' : esc(OBJ_WHY[p.status] || 'довжину не міряно')) + (p.count > 1 ? ' (щонайменше ' + p.count + ')' : '') + '</li>'; }).join('') + '</ul>';
+            : p.status === 'ok' ? 'знайдено, але без шкали довжину не виміряно' : esc(OBJ_WHY[p.status] || 'довжину не міряно')) + (p.count > 1 ? ' (щонайменше ' + p.count + ')' : '') +
+            (p.manual ? ' <span class="badge">вручну</span>' : '') + ' <button type="button" class="btn sm" data-me="' + o.P.indexOf(p) + '">✎ Точки</button></li>'; }).join('') + '</ul>' +
+          '<div class="btns"><button type="button" class="btn sm" id="m-objadd">+ Хоботок, якого не знайдено</button><button type="button" class="btn sm" id="m-objsc">Масштаб за лінійкою</button></div>';
         h += '<p class="small muted">Пробна версія: справжніх знімків під мікроскопом ще не перевіряли. Звірте значення, перш ніж вносити.</p>';
         if (ok.length) h += '<button type="button" class="btn sm primary" id="m-objin">Внести ' + ok.length + ' ' + plural(ok.length, 'значення', 'значення', 'значень') + (ok.some(function (p) { return p.bee; }) ? ' (повторні - у ті самі бджоли)' : ok.length === 1 ? ' в бджолу ' + st.bee : ' в бджіл, починаючи з ' + st.bee) + '</button>';
         else if (o.P.some(function (p) { return p.status === 'ok' && p.lengthMm != null; })) h += '<p class="small">У бджіл ці значення не вносяться: їх не можна порівнювати з нормами рас.</p>';
@@ -3713,10 +3855,13 @@
         var bee = p.to, d = p.digits === 2 ? 100 : 10, v = Math.round(p.lengthMm * d) / d;
         if (bee > st.n) st.n = bee;
         // Опис джерела: номер, центр і довжина рамки в пікселях оригіналу фото, похибка, відбиток фото. Самого фото на сервері немає.
-        var ref = [p.label, Math.round(p.cx / o.k), Math.round(p.cy / o.k), Math.round(p.boxLengthPx / o.k), p.errMm, o.sha || ''];
+        // 7-й і 8-й елементи (1.26.0): точки виправлено вручну (1/0) і самі 5 точок у пікселях оригіналу фото.
+        var ref = [p.label, Math.round(p.cx / o.k), Math.round(p.cy / o.k), Math.round(p.boxLengthPx / o.k), p.errMm, o.sha || '', p.manual ? 1 : 0,
+          p.manual && p.points ? p.points.map(function (z) { return [Math.round(z[0] / o.k), Math.round(z[1] / o.k)]; }) : null];
+        if (o.r.scale && o.r.scale.manual) ppm = o.r.scale.pxPerMm / o.k;
         BMApi.post('/orders/' + orderId + '/measure', { sample_id: sid, bee: bee, values: { proboscis: v },
-          src: { proboscis: { m: 'auto', ver: 'objects.js ' + (o.r.version || '') + ' ' + (o.r.prep || ''), mmpx: ppm ? +(1 / ppm).toFixed(6) : 0, ref: ref } } })
-          .then(function (r) { B[bee] = r.data; p.bee = bee; done.push(p.label + ' → бджола ' + bee); }, function (e) { toast(p.label + ', бджола ' + bee + ': ' + e.message, true); })
+          src: { proboscis: { m: 'auto', ver: 'objects.js ' + (o.r.version || '') + ' ' + (o.r.prep || '') + (p.manual || (o.r.scale && o.r.scale.manual) ? ' вручну' : ''), mmpx: ppm ? +(1 / ppm).toFixed(6) : 0, ref: ref } } }, { queue: true, label: 'хоботок ' + p.label + ', бджола ' + bee })
+          .then(function (r) { B[bee] = r.queued ? Object.assign(B[bee] || {}, { proboscis: v }) : r.data; p.bee = bee; done.push(p.label + ' → бджола ' + bee + (r.queued ? ' (чекає надсилання)' : '')); }, function (e) { toast(p.label + ', бджола ' + bee + ': ' + e.message, true); })
           .then(function () { if (--left === 0) { draw(); var s2 = qs('#m-state', host); if (s2) s2.textContent = 'Внесено з фото: ' + done.sort(function (x, y) { return parseInt(x.slice(1), 10) - parseInt(y.slice(1), 10); }).join(', ') + '.'; } });
       });
       if (state) state.textContent = 'Зберігаю…';

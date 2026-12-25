@@ -714,3 +714,15 @@ body.test-on .top { top: var(--tbh, 0px); }
 .meas-obj-l { list-style: none; padding-left: 0; }
 .meas-obj-l li { margin: .15rem 0; }
 .obj-lb { display: inline-block; min-width: 2.4em; }
+
+/* Редактор точок хоботка (1.26.0) */
+.pe-ov { position: fixed; inset: 0; z-index: 60; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; padding: .5rem; }
+.pe-box { background: var(--card); color: var(--ink); border-radius: var(--r); padding: .8rem; width: min(1024px, 100%); max-height: 100%; overflow: auto; box-shadow: var(--shadow-lg); }
+.pe-head { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
+.pe-zoom .btn { min-width: var(--tap); }
+.pe-view { position: relative; margin: .4rem 0; }
+.pe-view canvas { display: block; width: 100%; border-radius: var(--r-sm); touch-action: none; cursor: crosshair; }
+.pe-view .pe-loupe { position: absolute; width: 140px; height: 140px; border-radius: 50%; border: 2px solid #ffb300; pointer-events: none; }
+.pe-hint, .pe-info { margin: .3rem 0; }
+.pe-mm { max-width: 16rem; }
+@media (max-width: 700px) { .pe-ov { padding: 0; } .pe-box { border-radius: 0; height: 100%; } }
