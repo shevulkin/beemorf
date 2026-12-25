@@ -134,6 +134,7 @@ class Api
             'google' => GoogleAuth::configured(),
             'test' => $test, 'can_test' => $canTest,
             'notice' => Settings::get('notice'), 'orders_on' => Orders::enabled(),
+            'offline_days' => max(0, min(30, (int)(Settings::get('offline_days') ?? '3'))),
             'stats_on' => Settings::get('stats_enabled') !== '0', 'raw_on' => Settings::get('raw_enabled') !== '0',
             'algo_ver' => Wing::algoVersion(), 'norms_ver' => Settings::normsVersion(), 'versions' => Wing::versions(),
             'ua_norms' => Settings::uaNorms(),

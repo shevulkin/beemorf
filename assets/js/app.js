@@ -731,7 +731,7 @@
      (пошук крила, точки, перевірка) приходять від модуля BMAuto через onProgress, якщо він їх повідомляє;
      інакше шкала рухається за оцінкою часу (≈1,3 с на мегапіксель) і перескакує, коли етап справді завершено. */
   var STAGES = { load: ['Завантаження фото', 0, 8], prep: ['Підготовка зображення', 8, 14], search: ['Пошук крила', 14, 40],
-    landmarks: ['Розстановка точок', 40, 58], retry: ['Шукаю крило під іншим кутом', 58, 74],
+    landmarks: ['Розстановка точок', 40, 58], retry: ['Шукаю крило під іншим кутом', 58, 74], rotate: ['Шукаю крило під іншим кутом', 58, 74],
     check: ['Перевірка крила', 74, 78], many: ['Розпізнавання кількох крил', 0, 100], nn: ['Пошук нейромережею', 78, 92], classify: ['Класифікація', 92, 100] };
   function setStage(it, st, f) {
     var g = STAGES[st] || STAGES.search;
@@ -803,6 +803,30 @@
   }
   /* Кілька крил на одному фото (auto.js 2.2, detectMany): кожне знайдене крило стає окремим рядком
      «назва · крило k»; координати - у пікселях усього фото. Скасування зупиняє фоновий потік, фото лишається як було. */
+  /* Карта скельця: рамки й номери К1, К2… на самому фото, ті самі, що в списку (виміряні - зелені, невиміряні - червоні). */
+  function mapsBlock() {
+    var ks = Object.keys(Q.maps || {}).filter(function (id) { return Q.items.some(function (x) { return x.manyOf === +id; }); });
+    return ks.map(function (id) { var m = Q.maps[id];
+      return '<div class="card q-mapc"><h3>Номери крил на фото ' + esc(m.file) + '</h3><canvas class="q-map" data-m="' + id + '"></canvas>' +
+        '<p class="small muted">Нумерація: рядами згори вниз, у ряду зліва направо. На тому самому фото номери ті самі за кожного аналізу. Зелена рамка - виміряно, червона - не виміряно (причина в списку).</p></div>'; }).join('');
+  }
+  function drawMap(cv) {
+    var m = (Q.maps || {})[cv.getAttribute('data-m')]; if (!m) return;
+    loadImage(m.src).then(function (img) {
+      var W = Math.min(900, (cv.parentNode && cv.parentNode.clientWidth) || 900), k = W / img.naturalWidth;
+      cv.width = W; cv.height = Math.round(img.naturalHeight * k);
+      var x = cv.getContext('2d'); x.drawImage(img, 0, 0, cv.width, cv.height);
+      var fs = Math.max(13, Math.round(W / 45));
+      m.cands.forEach(function (c) {
+        var ok = c.status === 'measured';
+        x.strokeStyle = ok ? '#15803d' : '#dc2626'; x.lineWidth = 2; x.beginPath();
+        c.poly.forEach(function (p, i) { if (i) x.lineTo(p[0] * k, p[1] * k); else x.moveTo(p[0] * k, p[1] * k); }); x.closePath(); x.stroke();
+        x.font = 'bold ' + fs + 'px sans-serif'; var t = c.label, tw = x.measureText(t).width, cx = c.cx * k, cy = c.cy * k;
+        x.fillStyle = 'rgba(255,255,255,.9)'; x.fillRect(cx - tw / 2 - 4, cy - fs / 2 - 3, tw + 8, fs + 6);
+        x.fillStyle = ok ? '#14532d' : '#991b1b'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(t, cx, cy);
+      });
+    }).catch(function () {});
+  }
   function runMany(it) {
     if (nRun || manyBusy || !autoAvailable() || !window.BMAuto.detectMany) return;
     manyBusy = true;
@@ -814,7 +838,7 @@
       var x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0);
       var dd = x.getImageData(0, 0, c.width, c.height); c.width = c.height = 0;
       return detectManyData(dd, function (stage, f, i, n) {
-        if (stage === 'wing' && n) { it.stageTxt = 'Крило ' + Math.min(i, n) + ' з ' + n; it.pct = Math.max(it.pct || 0, 100 * (f || 0)); paintProg(it); }
+        if (stage === 'wing' && n) { it.stageTxt = 'Обробляю ділянку ' + Math.min(i, n) + ' з ' + n; it.pct = Math.max(it.pct || 0, 100 * (f || 0)); paintProg(it); }
       });
     }).then(function (res) {
       done();
@@ -822,18 +846,30 @@
       var mi = (res && res.info) || {};
       if (!ws.length && mi.wingLikeNotMeasured && mi.reasonText) { it.st = keep.st; it.pct = 100; it.multi = false; render(); run(); return toast(mi.reasonText, true); }
       if (!ws.length && keep.st === 'need') { it.st = keep.st; it.pct = 100; render(); run(); return toast('Окремих крил на фото розпізнати не вдалося.', true); }
-      if (ws.length < 2 && keep.st !== 'need') { it.st = keep.st; it.pct = 100; it.multi = false; render(); run(); return toast('Знайдено лише одне крило. Якщо крил більше, розкладіть їх так, щоб вони не торкались.'); }
+      // Сталі номери К1, К2… (auto.js 4.2): виміряні й невиміряні крила скельця, рядами згори вниз, у ряду зліва направо.
+      var cands = (mi.candidates || []).filter(function (c) { return c.kind === 'wing' && c.status !== 'other'; });
+      var nm = cands.filter(function (c) { return c.status === 'not_measurable'; });
+      if (ws.length < 2 && !nm.length && keep.st !== 'need') { it.st = keep.st; it.pct = 100; it.multi = false; render(); run(); return toast('Знайдено лише одне крило. Якщо крил більше, розкладіть їх так, щоб вони не торкались.'); }
+      ws = ws.slice().sort(function (a, b) { return (a.n || 1e9) - (b.n || 1e9); });
+      Q.maps = Q.maps || {};
+      Q.maps[it.id] = { src: it.src, file: it.file, w: it.w, h: it.h, cands: cands, rule: mi.numbering || null };
       var at = Q.items.indexOf(it), rows = ws.map(function (w, k) {
-        var info = w.info || {}, n = {
-          id: ++Q.seq, file: it.file + ' · крило ' + (k + 1), rel: it.rel, src: it.src, hash: it.hash, w: it.w, h: it.h, manyOf: it.id,
+        var info = w.info || {}, lab = w.label || ('К' + (k + 1)), cd = cands.filter(function (c) { return c.label === lab; })[0] || null, n = {
+          id: ++Q.seq, file: it.file + ' · ' + lab, wlabel: lab, cand: cd ? { cx: cd.cx, cy: cd.cy, lengthPx: cd.lengthPx } : null, rel: it.rel, src: it.src, hash: it.hash, w: it.w, h: it.h, manyOf: it.id,
           landmarks: w.landmarks.map(function (p) { return p ? [+(+p[0]).toFixed(2), +(+p[1]).toFixed(2)] : null; }),
           asp: info.aspectFix || null, st: w.reliable ? 'ok' : 'check', info: info, warn: info.warning || '', pct: 100,
           atyp: (info.issues || []).indexOf('atypical') >= 0, ciWeak: info.ciReliable === false, ciNote: info.ciNote || '', raceNote: info.raceNote || '' };
         n.noRace = w.raceOk === false && !n.atyp;
         calc(n); return n;
       });
+      // Невиміряні крила теж у списку, зі своїм номером і причиною.
+      nm.forEach(function (c) {
+        rows.push({ id: ++Q.seq, file: it.file + ' · ' + c.label, wlabel: c.label, cand: { cx: c.cx, cy: c.cy, lengthPx: c.lengthPx }, rel: it.rel, src: it.src, hash: it.hash, w: it.w, h: it.h, manyOf: it.id,
+          landmarks: null, st: 'need', pct: 100, info: { code: 'not_measurable', reasonCode: c.reasonCode, reasonText: c.reasonText, quality: 'none', qualityText: c.reasonText } });
+      });
+      rows.sort(function (a, b) { return (parseInt((a.wlabel || '').slice(1), 10) || 1e9) - (parseInt((b.wlabel || '').slice(1), 10) || 1e9); });
       Q.items.splice.apply(Q.items, [at, 1].concat(rows));
-      render(); run(); toast('Знайдено крил: ' + ws.length);
+      render(); run(); toast('Крил на фото: ' + (ws.length + nm.length) + (nm.length ? ', виміряно ' + ws.length : ''));
     }).catch(function (e) {
       done(); it.st = keep.st; it.pct = 100; render(); run();
       if (!(e && e.message === 'cancel')) toast('Не вдалося розпізнати кілька крил на цьому фото.');
@@ -1672,13 +1708,14 @@
       (single() ? '<label for="q-file" class="btn sm primary">Інше фото</label>' :
       '<label for="q-file" class="btn sm primary">' + L('+ Додати фото', '+ Add photos') + '</label><label for="q-dir" class="btn sm">' + L('+ Папка', '+ Folder') + '</label>') +
       '<button class="btn sm" id="q-opts-t">' + L('Масштаб і код', 'Scale and code') + '</button><button class="btn sm danger" id="q-clear">' + L('Очистити', 'Clear') + '</button></div></div>' +
-      progress() + summary(done) + resTable(done) + qWhen(done) + statsBox() +
+      progress() + summary(done) + resTable(done) + mapsBlock() + qWhen(done) + statsBox() +
       (single() ? '<div class="card"><p class="small">' + esc(SINGLE_NOTE) + ' <a href="' + loginHref() + '">Увійти й попросити доступ</a></p></div>' : '') +
       (done.length && !single() ? '<div class="card q-exp"><b>' + L('Вивантажити:', 'Download:') + '</b> ' +
         '<button class="btn sm primary" id="q-xlsx">' + L('Excel за методикою', 'Excel (methodology template)') + '</button>' +
         '<button class="btn sm" id="q-csv">' + L('Координати CSV', 'Coordinates CSV') + '</button><button class="btn sm" id="q-tps">' + L('Координати TPS', 'Coordinates TPS') + '</button>' +
         '<span class="small muted">' + L('Excel: аркуші шаблону методики 09 і класифікація. CSV: формат бази крил Європи (Oleksa 2023). TPS: IdentiFly, tpsDig, MorphoJ.',
           'Excel: sheets of the BeeMorf methodology 09 template plus classification. CSV: format of the European wing database (Oleksa et al. 2023). TPS: IdentiFly, tpsDig, MorphoJ.') + '</span></div>' : '');
+    qsa('canvas.q-map', host).forEach(drawMap);
     Q.items.forEach(function (it) {
       var m = qs('canvas.q-mini[data-t="' + it.id + '"]', host); if (m) figure(m, it, 96);
       var f = qs('canvas.q-fig[data-t="' + it.id + '"]', host); if (f) figure(f, it, 420);
@@ -1723,7 +1760,7 @@
     b('q-clear', function () {
       if (!window.confirm(L('Прибрати всі крила зі сторінки?', 'Remove all wings from the page?'))) return;
       Q.items.forEach(function (x) { if (!x.demo) URL.revokeObjectURL(x.src); });
-      Q.items = []; Q.run = null; Q.statSig = null; Q.at = null; qs('#q-edit').innerHTML = ''; render();
+      Q.items = []; Q.maps = {}; Q.run = null; Q.statSig = null; Q.at = null; qs('#q-edit').innerHTML = ''; render();
     });
   }
 
@@ -2036,6 +2073,11 @@
     });
     var out = [sheetRows('body', body), sheetRows('wings_data', wdata), sheetRows('wings_coords', coords), sheetRows('conclusion', concl)];
     if (cls.length) out.push(sheetRows('7_класифікація', cls));
+    // Якість кожного фото (і невиміряних): рівень, причина й чек вимог тими самими словами, що на екрані.
+    var qrows = Q.items.filter(function (x) { return !x.demo && x.st !== 'stop'; }).map(function (x) { var q = qual(x);
+      return { 'файл': x.file, 'номер на фото': x.wlabel || '', 'якість': QLV[q.lv][0], 'quality': q.lv, 'чому': q.text || '',
+        'у середнє й висновок': q.lv === 'reliable' && !x.excl ? 'так' : 'ні', 'чек фото': (q.checks || []).map(chkLine).join('; ') }; });
+    if (qrows.length) out.push(sheetRows('8_якість', qrows));
     return out;
   }
   function openFix(id) {
@@ -3847,8 +3889,9 @@
       '<label class="check"><input type="radio" name="ui_mode" value="simple"' + (u.ui_mode !== 'full' ? ' checked' : '') + '> Простий: основні поля й пояснення результату</label>' +
       '<label class="check"><input type="radio" name="ui_mode" value="full"' + (u.ui_mode === 'full' ? ' checked' : '') + '> Повний: усі поля методики, вимірювання тіла, ДНК, висновок</label></div>' +
       '<div class="btns"><button class="btn primary">Зберегти</button></div></form>' +
-      installBlock() +
+      installBlock() + '<div class="card">' + offReadyHtml() + '</div>' +
       '<div class="btns"><a class="btn" href="' + PUB('help') + '">Довідка</a><button class="btn danger" id="out">Вийти</button></div>');
+    offCheck();
     bindInstall();
     qs('#pf').addEventListener('submit', function (e) {
       e.preventDefault();
@@ -3864,7 +3907,7 @@
     if ((OUTN || OUTREJ) && !window.confirm('На цьому пристрої є ненадіслані зміни (' + (OUTN + OUTREJ) + '). Вихід їх зітре. Спершу натисніть «Зберегти файлом» у смузі вгорі або дочекайтеся надсилання. Все одно вийти?')) { history.back(); return; }
     window.onbeforeunload = null;
     try { Object.keys(localStorage).forEach(function (k) { if (k.indexOf('bm-ordtext-') === 0) localStorage.removeItem(k); }); } catch (e) {}   // незбережені тексти висновків не лишаються на чужому пристрої
-    try { localStorage.removeItem('bm-me'); } catch (e) {}
+    try { localStorage.removeItem('bm-me'); localStorage.removeItem('bm-me-at'); localStorage.removeItem('bm-offready'); } catch (e) {}
     BMApi.clear();   // збережене для роботи без мережі не лишається на пристрої
     BMApi.post('/auth/logout').then(function () { S.me = null; S.norms = null; S.access = !S.closed; go(''); toast('Ви вийшли'); })
       .catch(function (e) { if (e && e.status === 401) { S.me = null; go(''); } else fail(e); });
@@ -4442,13 +4485,41 @@
   /* Після входу, коли браузер вільний, заздалегідь завантажуємо все для роботи без мережі: моделі розпізнавання,
      модулі й сторінку швидкого розрахунку. Службовий процес збереже їх у кеші. Раз за відкриття сайту. */
   var WARMED = false;
+  /* «Готово до роботи без інтернету» (1.25.0): перевіряємо, що в кеші пристрою є сайт, розпізнавання й моделі,
+     і просимо браузер не стирати їх самому (постійне сховище). Стан видно в Профілі й на сторінці «Крило». */
+  var OFFREADY = null;
+  function offCheck() {
+    if (!window.caches) return Promise.resolve(null);
+    var need = [/assets\/data\/wing_model/, /assets\/js\/auto\.js/, /\/quick$/, /assets\/js\/app\.js/];
+    return caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.open(k).then(function (c) { return c.keys(); }); })); }).then(function (a) {
+      var urls = [].concat.apply([], a).map(function (r) { return r.url; });
+      var ok = need.every(function (re) { return urls.some(function (u) { return re.test(u); }); });
+      var per = navigator.storage && navigator.storage.persist ? navigator.storage.persist().catch(function () { return false; }) : Promise.resolve(false);
+      return per.then(function (p) {
+        OFFREADY = { ok: ok, persist: !!p, site: (S.versions || {}).site || '', rec: window.BMAuto && BMAuto.version || (S.versions || {}).recognition || '' };
+        try { if (ok) localStorage.setItem('bm-offready', JSON.stringify(OFFREADY)); } catch (e) {}
+        var el = document.getElementById('offready'); if (el) el.outerHTML = offReadyHtml();
+        return OFFREADY;
+      });
+    }).catch(function () { return null; });
+  }
+  function offReadyHtml() {
+    var r = OFFREADY; if (!r) { try { r = JSON.parse(localStorage.getItem('bm-offready') || 'null'); } catch (e) {} }
+    if (!r) return '<p class="small muted" id="offready">Робота без інтернету: готуємо (завантажуємо розпізнавання на пристрій)…</p>';
+    return r.ok ? '<p class="small ok-t" id="offready">✓ Готово до роботи без інтернету: сайт ' + esc(r.site) + ', розпізнавання ' + esc(r.rec) + '.' +
+        (r.persist ? '' : ' <span class="muted">Браузер може сам очистити пам\u02bcять: встановіть сайт на головний екран і не очищайте дані браузера.</span>') + (OUTN ? ' Ненадісланих змін: ' + OUTN + '.' : '') + '</p>'
+      : '<p class="small bad-t" id="offready">Робота без інтернету ще не готова: відкрийте сторінку «Крило» з інтернетом і дочекайтеся завантаження.</p>';
+  }
   function warmOffline() {
     if (WARMED || !('serviceWorker' in navigator)) return; WARMED = true;
     var b = document.body, m = b.getAttribute('data-model') || '', abs = function (u) { return new URL(u, location.href).href; };
     var urls = [m, m.replace(/wing_model\.json/, 'wing_nn.json'), m.replace(/wing_model\.json/, 'wing_ref.json'), b.getAttribute('data-worker'), b.getAttribute('data-objworker'), b.getAttribute('data-objects'), BMApi.base + 'quick']
       .filter(Boolean).map(abs);
     var scr = document.querySelector('script[src*="auto.js"]'); if (scr) urls.push(abs(scr.getAttribute('src')));
-    var go = function () { navigator.serviceWorker.ready.then(function () { urls.forEach(function (u, i) { setTimeout(function () { fetch(u, { credentials: 'same-origin', mode: /\/quick$/.test(u) ? 'same-origin' : 'cors' }).catch(function () {}); }, i * 300); }); }); };
+    var go = function () { navigator.serviceWorker.ready.then(function () {
+      return Promise.all(urls.map(function (u, i) { return new Promise(function (r) { setTimeout(r, i * 300); }).then(function () {
+        return fetch(u, { credentials: 'same-origin', mode: /\/quick$/.test(u) ? 'same-origin' : 'cors' }).then(function (x) { return x.ok; }, function () { return false; }); }); }));
+    }).then(offCheck); };
     if (window.requestIdleCallback) requestIdleCallback(go, { timeout: 8000 }); else setTimeout(go, 3000);
   }
   /* Смуга «Немає звʼязку» і лічильник змін у черзі. Коли мережа повертається, перевіряємо вхід і надсилаємо чергу. */
@@ -4497,6 +4568,8 @@
       S.offline = true; return c;
     }).then(function (d) {
       BMApi.setUser(d.user ? d.user.id : 0);
+      if (d.user) { BMApi.setOffline(d.offline_days, !S.offline); if (!S.offline) BMApi.dropOthers(d.user.id); }
+      else if (!S.offline) BMApi.dropOthers(-1);   // строк входу минув: копії сторінок стираємо, черга лишається
       if (!S.offline && d.user && d.access !== false) warmOffline();
       if (d.expired) toast('Сесію закрито через перерву в роботі або закінчення строку входу. Увійдіть ще раз.', true);
       S.me = d.user; S.google = d.google; S.limits = d.limits || {}; S.notice = d.notice; S.ordersOn = !!d.orders_on; S.norms = d.ua_norms || null; S.statsOn = d.stats_on !== false; S.rawOn = d.raw_on !== false; S.algoVer = d.algo_ver || ''; S.closed = !!d.closed; S.access = d.access !== false; S.guestSingle = !!d.guest_single; S.accPending = d.access_pending || 0; S.normsVer = d.norms_ver || ''; S.versions = d.versions || {};

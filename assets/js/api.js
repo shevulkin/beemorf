@@ -57,8 +57,24 @@
     }); });
   }
   var NOCACHE = /^\/(me|auth|test|admin\/|stats)/;
-  function cacheGet(p) { return uid ? tx('get', 'readonly', function (st) { return st.get(uid + '|' + p); }).catch(function () { return null; }) : Promise.resolve(null); }
-  function cachePut(p, data) { if (uid && !NOCACHE.test(p)) tx('get', 'readwrite', function (st) { st.put({ at: Date.now(), data: data }, uid + '|' + p); }).catch(function () {}); }
+  /* Замовлення на пристрої (сайт 1.25.0): без контактів і адреси клієнта і лише offDays днів від останнього входу з мережею
+     (налаштування адміністратора offline_days, типово 3). Потім без мережі не показуємо; «Крило» й черга працюють далі. */
+  var ORD = /^\/orders(\/|$|\?)/, PII = { contact: 1, address: 1, phone: 1, email: 1, customer_email: 1, customer_phone: 1, customer_name: 1, owner_email: 1, owner_phone: 1 };
+  var offDays = 3, meAt = 0;
+  function stripPii(v) {
+    if (Array.isArray(v)) return v.map(stripPii);
+    if (v && typeof v === 'object') { var o = {}; Object.keys(v).forEach(function (k) { if (!PII[k]) o[k] = stripPii(v[k]); }); return o; }
+    return v;
+  }
+  function ordHidden(p) { return ORD.test(p) && (!offDays || !meAt || Date.now() - meAt > offDays * 864e5); }
+  function cacheGet(p) { return uid && !ordHidden(p) ? tx('get', 'readonly', function (st) { return st.get(uid + '|' + p); }).catch(function () { return null; }) : Promise.resolve(null); }
+  function cachePut(p, data) {
+    if (!uid || NOCACHE.test(p) || (ORD.test(p) && !offDays)) return;
+    var d = ORD.test(p) ? stripPii(data) : data;
+    tx('get', 'readwrite', function (st) { st.put({ at: Date.now(), data: d }, uid + '|' + p); }).catch(function () {});
+  }
+  // Застарілі копії замовлень стираємо з пристрою зовсім, а не лише ховаємо.
+  function dropOrders() { return tx('get', 'readwrite', function (st) { var r = st.openCursor(); r.onsuccess = function () { var c = r.result; if (!c) return; if (/^\d+\|\/orders/.test(c.key)) c.delete(); c.continue(); }; }).catch(function () {}); }
   // Без входу (строк минув) зміст черги не показуємо, лише кількість: щоб людина знала, що треба увійти, і нічого не губилось.
   function waitCount() { return uid ? Promise.resolve(0) : tx('out', 'readonly', function (st) { return st.count(); }).catch(function () { return 0; }); }
   function emit() { Promise.all([outCount(), rejCount(), waitCount()]).then(function (c) { try { root.dispatchEvent(new CustomEvent('bm-outbox', { detail: { n: c[0], rej: c[1], wait: c[2] } })); } catch (e) {} }); }
@@ -142,6 +158,14 @@
       });
     },
     setUser: function (id) { uid = +id || 0; emit(); if (uid) flush(); },
+    /* Вхід підтверджено сервером (з мережею): запам'ятовуємо час і строк для копій замовлень. Без мережі - лише читаємо. */
+    setOffline: function (days, confirmedNow) {
+      offDays = days == null ? 3 : +days;
+      try { if (confirmedNow) localStorage.setItem('bm-me-at', String(Date.now())); meAt = +(localStorage.getItem('bm-me-at') || 0); } catch (e) { meAt = confirmedNow ? Date.now() : 0; }
+      if (!offDays || (meAt && Date.now() - meAt > offDays * 864e5)) dropOrders();
+    },
+    /* Інший користувач увійшов на цьому пристрої: копії сторінок попереднього стираємо (черга лишається до його входу). */
+    dropOthers: function (keepUid) { return tx('get', 'readwrite', function (st) { var r = st.openCursor(); r.onsuccess = function () { var c = r.result; if (!c) return; if (String(c.key).split('|')[0] !== String(keepUid)) c.delete(); c.continue(); }; }).catch(function () {}); },
     flush: flush,
     outCount: outCount,
     rejCount: rejCount,
