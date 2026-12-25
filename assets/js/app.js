@@ -857,11 +857,12 @@
       done();
       var ws = (res && res.wings) || [];
       var mi = (res && res.info) || {};
-      if (!ws.length && mi.wingLikeNotMeasured && mi.reasonText) { it.st = keep.st; it.pct = 100; it.multi = false; render(); run(); return toast(mi.reasonText, true); }
-      if (!ws.length && keep.st === 'need') { it.st = keep.st; it.pct = 100; render(); run(); return toast('Окремих крил на фото розпізнати не вдалося.', true); }
       // Сталі номери К1, К2… (auto.js 4.2): виміряні й невиміряні крила скельця, рядами згори вниз, у ряду зліва направо.
+      // Якщо жодне крило не виміряно, але ділянки знайдено, показуємо їх на карті з номерами й причинами, а не лише повідомлення.
       var cands = (mi.candidates || []).filter(function (c) { return c.kind === 'wing' && c.status !== 'other'; });
       var nm = cands.filter(function (c) { return c.status === 'not_measurable'; });
+      if (!ws.length && !nm.length && mi.wingLikeNotMeasured && mi.reasonText) { it.st = keep.st; it.pct = 100; it.multi = false; render(); run(); return toast(mi.reasonText, true); }
+      if (!ws.length && !nm.length && keep.st === 'need') { it.st = keep.st; it.pct = 100; render(); run(); return toast('Окремих крил на фото розпізнати не вдалося.', true); }
       if (ws.length < 2 && !nm.length && keep.st !== 'need') { it.st = keep.st; it.pct = 100; it.multi = false; render(); run(); return toast('Знайдено лише одне крило. Якщо крил більше, розкладіть їх так, щоб вони не торкались.'); }
       ws = ws.slice().sort(function (a, b) { return (a.n || 1e9) - (b.n || 1e9); });
       Q.maps = Q.maps || {};
