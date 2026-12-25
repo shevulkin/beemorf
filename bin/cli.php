@@ -9,6 +9,7 @@ declare(strict_types=1);
  *   php bin/cli.php grant <пошта> <роль>    роль: amateur | pro | expert | admin
  *                                           (якщо людини ще немає, вона додається і отримає роль при першому вході через Google)
  *   php bin/cli.php login-link <пошта>      одноразове посилання входу на 15 хв
+ *   php bin/cli.php verdict-diff            які проби отримають інший підсумок за поточними правилами (лише читає)
  *   php bin/cli.php recompute               перерахувати індекси всіх крил і середні проб із сирих точок
  *                                           (після зміни формул чи норм; сирі дані не змінюються)
  *                                           (поки Google не налаштовано, або для аварійного доступу)
@@ -58,6 +59,12 @@ try {
             echo "$email → $role (id $id)\n";
             break;
 
+        case 'verdict-diff':
+            // Лише читає: які проби за новим правилом висновку (Morph::RULE) отримають інший підсумок.
+            $items = Morph::ruleDiff();
+            foreach ($items as $d) echo ($d['code'] ?: '#' . $d['id']) . ': ' . implode('; ', $d['was']) . '  →  ' . implode('; ', $d['will']) . "\n";
+            echo 'Проб зі зміненим підсумком: ' . count($items) . "\n";
+            break;
         case 'recompute':
             // Сирі дані (точки, розміри, масштаб) - джерело правди. Усе похідне в wings і summary_cache - лише кеш.
             $n = 0; $last = 0;

@@ -13,10 +13,13 @@
    status хоботка: ok | touching (кілька торкаються, довжину не міряно) | cut (обрізаний краєм фото) | bent (зігнутий)
                    | tip_hidden (кінчик закритий) | background (строкатий фон) | range (довжина поза 3,5–8,5 мм). Довжину брати лише для ok.
    status крила: candidate — рамку підтверджує auto.js.
+   Номери: кожен хоботок (виміряний і ні) має n, label 'Х1', 'Х2'… (кирилична Х), poly (4 кути повернутої рамки), cx, cy, angleDeg, boxLengthPx.
+     Порядок: ряди згори вниз (центр ближче за половину медіанної вертикальної висоти рамок до першого в ряду), у ряду зліва направо.
+     Купка, що торкається (count > 1), має один номер. Те саме між версіями: центри ближче за половину boxLengthPx.
    path[0] — кінчик, останній — основа. */
 (function (root, factory) { if (typeof module === 'object' && module.exports) module.exports = factory(); else root.BMObjects = factory(); })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
-  var VERSION = '0.2.0', WORK = 1600;
+  var VERSION = '0.3.0', WORK = 1600;
 
   /* ---------- базові операції ---------- */
   function planes(id, work) { // зменшення усередненням до WORK по довшому боці; три канали Float32
@@ -70,7 +73,7 @@
     var t = 0.5 * Math.atan2(2 * b, a - c), ux = Math.cos(t), uy = Math.sin(t), l0 = 1e9, l1 = -1e9, s0 = 1e9, s1 = -1e9, X0 = 1e9, X1 = 0, Y0 = 1e9, Y1 = 0;
     for (i = 0; i < n; i++) { var xx = px[i] % w, yy = Math.floor(px[i] / w); x = xx - mx; y = yy - my; var l = x * ux + y * uy, s = -x * uy + y * ux;
       if (l < l0) l0 = l; if (l > l1) l1 = l; if (s < s0) s0 = s; if (s > s1) s1 = s; if (xx < X0) X0 = xx; if (xx > X1) X1 = xx; if (yy < Y0) Y0 = yy; if (yy > Y1) Y1 = yy; }
-    return { n: n, x: mx, y: my, t: t, ux: ux, uy: uy, len: l1 - l0 + 1, wid: s1 - s0 + 1, box: [X0, Y0, X1, Y1], a: a / n, c: c / n };
+    return { n: n, x: mx, y: my, t: t, ux: ux, uy: uy, len: l1 - l0 + 1, wid: s1 - s0 + 1, box: [X0, Y0, X1, Y1], poly: [[l0, s0], [l1, s0], [l1, s1], [l0, s1]].map(function (q) { return [mx + q[0] * ux - q[1] * uy, my + q[0] * uy + q[1] * ux]; }), a: a / n, c: c / n };
   }
 
   /* ---------- лінійка ---------- */
@@ -145,6 +148,15 @@
         var p = x * nx + y * ny, a = c[2], b = c[1], cc = c[0] - p, D = b * b - 4 * a * cc, kk = Math.abs(a) < 1e-9 ? -cc / b : D < 0 ? kmax / 2 : (-b + Math.sqrt(D)) / (2 * a);
         kk = Math.max(0, Math.min(kmax, kk)); return b + 2 * a * kk; } };
   }
+
+  /* ---------- сталі номери ---------- */
+  function place(r, s, f) { r.poly = s.poly.map(function (p) { return [+((p[0] + 0.5) * f).toFixed(1), +((p[1] + 0.5) * f).toFixed(1)]; });
+    r.cx = +((r.poly[0][0] + r.poly[2][0]) / 2).toFixed(1); r.cy = +((r.poly[0][1] + r.poly[2][1]) / 2).toFixed(1); r.angleDeg = r.angle; r.boxLengthPx = +(s.len * f).toFixed(1); return r; }
+  function number(list) { // те саме правило, що для крил в auto.js: ряди згори вниз, у ряду зліва направо
+    if (!list.length) return list; var ht = med(list.map(function (o) { var y = o.poly.map(function (p) { return p[1]; }); return Math.max.apply(null, y) - Math.min.apply(null, y); })), rows = [];
+    list.slice().sort(function (a, b) { return a.cy - b.cy || a.cx - b.cx; }).forEach(function (o) { var r = rows[rows.length - 1]; if (r && o.cy - r[0].cy < ht / 2) r.push(o); else rows.push([o]); });
+    var out = []; rows.forEach(function (r) { r.sort(function (a, b) { return a.cx - b.cx; }).forEach(function (o) { out.push(o); }); });
+    out.forEach(function (o, i) { o.n = i + 1; o.label = '\u0425' + (i + 1); }); return out; }
 
   /* ---------- темрява й об'єкти ---------- */
   function densities(pl) { // оптична густина кожного каналу відносно фону
@@ -272,7 +284,7 @@
     D = boxBlur(D, w, h, 1); var m0 = med(D), dv = new Float32Array(N); for (i = 0; i < N; i++) dv[i] = Math.abs(D[i] - m0); var th = Math.max(0.1, m0 + 6 * med(dv)), b = new Uint8Array(N); for (i = 0; i < N; i++) b[i] = D[i] > th ? 1 : 0;
     if (src === 'ruler' && S) { var A = S.line[0], Z = S.line[1], ll = Math.hypot(Z[0] - A[0], Z[1] - A[1]), nx = -(Z[1] - A[1]) / ll, ny = (Z[0] - A[0]) / ll, half = 2.5 * S.pxPerMm; for (i = 0; i < N; i++) if (Math.abs(((i % w) * f - A[0]) * nx + (Math.floor(i / w) * f - A[1]) * ny) < half) b[i] = 0; }
     var objs = comps(b, w, h).list.filter(function (p) { return p.length > 150; }).map(function (p) { return { p: p, s: shape(p, w) }; }).filter(function (o) { return o.s.len > 60 && o.s.len / o.s.wid > 2.2; }).map(function (o) {
-      var s = o.s, r = { kind: 'proboscis', prep: 'labium', box: s.box.map(function (v) { return Math.round(v * f); }), angle: +(s.t * 180 / Math.PI).toFixed(1), conf: 0.6, status: 'ok', count: 1, lengthPx: null, lengthMm: null, errMm: null, digits: 1, comparable: false, path: null };
+      var s = o.s, r = { kind: 'proboscis', prep: 'labium', box: s.box.map(function (v) { return Math.round(v * f); }), angle: +(s.t * 180 / Math.PI).toFixed(1), conf: 0.6, status: 'ok', count: 1, lengthPx: null, lengthMm: null, errMm: null, digits: 1, comparable: false, path: null }; place(r, s, f);
       if (s.box[0] < 2 || s.box[1] < 2 || s.box[2] > w - 3 || s.box[3] > h - 3) { r.status = 'cut'; return r; }
       var bx = s.box[0] - 3, by = s.box[1] - 3, W = s.box[2] - bx + 4, H = s.box[3] - by + 4, m = new Uint8Array(W * H); o.p.forEach(function (p) { var x = p % w; m[((p - x) / w - by) * W + x - bx] = 1; });
       function far(src) { var g = dijkstra(m, W, H, [src]), k = src; for (var i = 0; i < m.length; i++) if (m[i] && g.D[i] < Infinity && g.D[i] > g.D[k]) k = i; return k; }
@@ -296,7 +308,7 @@
       if (S) { var rel = src === 'ruler' ? Math.hypot(S.relErr, 0.01) : Math.hypot(S.relErr, S.scaleTol || 0.001), ep = Math.hypot(0.25 * T0.width + 0.5, 0.25 * B0.width + 0.5);
         r.lengthMm = +(len / S.pxPerMm).toFixed(3); r.errMm = +Math.hypot(ep / S.pxPerMm, rel * len / S.pxPerMm).toFixed(3); r.digits = r.errMm <= 0.05 ? 2 : 1; if (r.status === 'ok' && (r.lengthMm < 4.5 || r.lengthMm > 8.5)) r.status = 'range'; r.comparable = r.status === 'ok' && r.errMm <= 0.1; }
       return r; });
-    return { version: VERSION, ms: Date.now() - t0, prep: 'labium', width: id.width, height: id.height, scaleSource: S ? src : null, ruler: src === 'ruler' && S ? { pxPerMm: S.pxPerMm, ticks: S.ticks, confirmed: S.confirmed, tilt: S.tilt, line: S.line } : null, objects: objs };
+    return { version: VERSION, ms: Date.now() - t0, prep: 'labium', width: id.width, height: id.height, scaleSource: S ? src : null, ruler: src === 'ruler' && S ? { pxPerMm: S.pxPerMm, ticks: S.ticks, confirmed: S.confirmed, tilt: S.tilt, line: S.line } : null, objects: number(objs) };
   }
 
   function detect(id, opts) {
@@ -329,7 +341,7 @@
     out.forEach(function (o) { if (o.big.length !== 1) return; var k = lobes(o.big[0], w); if (mA && o.big[0].length > 1.6 * mA) k = Math.max(k, 2); o.nCore = k; });
     var busy = 0; for (i = 0; i < N; i++) busy += dk[i]; busy /= N;
     var objects = out.map(function (o) {
-      var r = { kind: 'proboscis', prep: 'whole', comparable: false, digits: 1, box: o.s.box.map(function (v) { return Math.round(v * f); }), angle: +(o.s.t * 180 / Math.PI).toFixed(1), status: 'ok', count: Math.max(o.big.length, o.nCore || 1), lengthPx: null, lengthMm: null, errMm: null, path: null, _F: o.F };
+      var r = { kind: 'proboscis', prep: 'whole', comparable: false, digits: 1, box: o.s.box.map(function (v) { return Math.round(v * f); }), angle: +(o.s.t * 180 / Math.PI).toFixed(1), status: 'ok', count: Math.max(o.big.length, o.nCore || 1), lengthPx: null, lengthMm: null, errMm: null, path: null, _F: o.F }; place(r, o.s, f);
       if (o.edge) { r.status = 'cut'; return r; }
       if (r.count > 1) { r.status = 'touching'; return r; }
       var m = measure(o.px, o.big[0], w, h, raw);
@@ -340,6 +352,7 @@
       if (ruler) { var mid = m.path[m.path.length >> 1], sc = ruler.at(mid[0], mid[1]); r.lengthMm = +(m.len / sc).toFixed(2); r.errMm = +Math.hypot(5 / sc, 0.02 * m.len / sc).toFixed(2); if (r.status === 'ok' && (r.lengthMm < 3.5 || r.lengthMm > 8.5)) r.status = 'range'; }
       return r;
     });
+    objects = number(objects);
     var tk = new Uint8Array(N); out.forEach(function (o) { var b = o.s.box; for (var y = Math.max(0, b[1] - 8); y <= Math.min(h - 1, b[3] + 8); y++) for (var x = Math.max(0, b[0] - 8); x <= Math.min(w - 1, b[2] + 8); x++) tk[y * w + x] = 1; });
     wings(pl, d, tk, rm).forEach(function (s) { objects.push({ kind: 'wing', box: s.box.map(function (v) { return Math.round(v * 2 * f); }), angle: +(s.t * 180 / Math.PI).toFixed(1), status: 'candidate', _F: s }); });
     if (busy > 0.07) objects.forEach(function (o) { if (o.kind === 'proboscis' && o.status === 'ok') o.status = 'background'; });

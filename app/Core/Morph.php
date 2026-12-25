@@ -32,6 +32,8 @@ class Morph
         's3_length' => ['label' => 'Довжина S3', 'unit' => 'мм', 'd' => 3], 's3_width' => ['label' => 'Ширина S3', 'unit' => 'мм', 'd' => 3],
     ];
     /** Що можна ввести вручну як підсумок проби: ключ => kind. */
+    /** Автоматичне дискоїдальне зміщення у висновок про расу не входить (рішення 25.12.2026, див. CHANGELOG). */
+    public const DS_VERDICT = false;
     public const MANUAL = ['ci_alpatov' => 'num', 'ci_goetze' => 'num', 'ds_pos' => 'share', 'ds_neg' => 'share',
         'proboscis' => 'num', 't3_transverse' => 'num', 'wm5_curved' => 'share', 'hair_t5' => 'num',
         'body_mass_mg' => 'num', 'wing_length' => 'num', 'tomentum_index' => 'num', 'tarsal_index' => 'num'];
@@ -105,11 +107,18 @@ class Morph
         $s = [];
         $s['ci_alpatov'] = $pick('ci_alpatov', self::stat($col($okW, 'ci_alpatov')), 'num');
         $s['ci_goetze'] = $pick('ci_goetze', self::stat($col($okW, 'ci_goetze')), 'num');
-        $s['ds_pos'] = $pick('ds_pos', self::share($col($okW, 'ds_sign'), '+'), 'share');
-        $s['ds_neg'] = $pick('ds_neg', self::share($col($okW, 'ds_sign'), '-'), 'share');
+        // Дискоїдальне зміщення: внесене вручну (мікроскоп) має перевагу й іде у висновок. Автоматичне з крил показуємо
+        // з позначкою «попередньо», але у висновок про расу не беремо, доки не вибрано вершину кута й межу нуля (DS_VERDICT).
+        $dsMan = !empty($manual['ds_pos']) || !empty($manual['ds_neg']);
+        $s['ds_pos'] = $dsMan ? $pick('ds_pos', ['n' => 0, 'share' => null], 'share') : $pick('ds_pos', self::share($col($okW, 'ds_sign'), '+'), 'share');
+        $s['ds_neg'] = $dsMan ? $pick('ds_neg', ['n' => 0, 'share' => null], 'share') : $pick('ds_neg', self::share($col($okW, 'ds_sign'), '-'), 'share');
         $s['wm5_curved'] = $pick('wm5_curved', self::share($col($okB, 'wm5_shape'), 'curved'), 'share');
+        // Лише язичок (п. 8.5.5) коротший за весь хоботок: з нормою хоботка не порівнюємо, показуємо окремо.
+        $full = array_values(array_filter($okB, fn($r) => ($r['proboscis_part'] ?? '') !== 'glossa'));
+        $gl = array_values(array_filter($okB, fn($r) => ($r['proboscis_part'] ?? '') === 'glossa'));
         foreach (['proboscis', 't3_transverse', 'hair_t5', 'body_mass_mg', 'wing_length', 'tomentum_index', 'tarsal_index'] as $k)
-            $s[$k] = $pick($k, self::stat($col($okB, $k)), 'num');
+            $s[$k] = $pick($k, self::stat($col($k === 'proboscis' ? $full : $okB, $k)), 'num');
+        if ($gl) $s['glossa'] = self::stat($col($gl, 'proboscis')) + ['from' => 'bees'];
         foreach (self::EXTRA as $k => $_) if (!isset($s[$k])) $s[$k] = self::stat($col($k === 'ci_a' || $k === 'ci_b' ? $okW : $okB, $k)) + ['from' => 'bees'];
         $s['colour'] = ['value' => $sheets['passport'][0]['owner_hair_shade'] ?? null];
         return $s;
@@ -183,6 +192,11 @@ class Morph
                         if ($x = self::normText('neg', $g, 0, '%')) $parts[] = (($g['neg_min'] ?? 0) >= 100 ? 'тільки −' : '− ' . $x);
                         $norm = implode('; ', $parts);
                         $vt = $pos === null ? '…' : '+ ' . self::fmt($pos, 0) . ' %, − ' . self::fmt($neg, 0) . ' %';
+                        if ($pos !== null && !self::DS_VERDICT && ($st['ds_pos']['from'] ?? '') === 'bees') {
+                            // Автоматичне ДЗ: показуємо, але не зараховуємо ні в «відповідає», ні в «бракує».
+                            $checks[] = ['trait' => $tk, 'label' => $t['label'], 'must' => false, 'value' => $vt . ' (автоматично, попередньо)', 'norm' => $norm, 'ok' => null, 'pre' => true];
+                            continue;
+                        }
                     } elseif ($t['kind'] === 'cat') {
                         if (empty($g['colour'])) continue;
                         $val = $st['colour']['value'] ?? null;
@@ -233,14 +247,65 @@ class Morph
     }
 
     /** Повертає збережений результат або рахує й зберігає його (списки й звіти читають готове поле). */
+    /** Правило висновку. Змінили, що входить у висновок (як ДЗ 25.12.2026), - змінюйте RULE: старі підсумки позначаться, а
+        адміністратор побачить «було → стане» і сам натисне «Перерахувати» (Адміністрування → Огляд). */
+    public const RULE = '2026-12-25-ds';
+
+    /** Короткий підпис вердикту для порівняння: джерело | раса: k/n. */
+    public static function sig(array $verdict): array
+    {
+        $o = [];
+        foreach ($verdict as $src) foreach ($src['races'] as $r) $o[] = $src['name'] . ' | ' . $r['name'] . ': ' . $r['k'] . ' з ' . $r['n'];
+        return $o;
+    }
+
+    private static function save(int $sampleId, array $r): array
+    {
+        $r['norms_ver'] = Settings::normsVersion();
+        $r['calc_at'] = gmdate('Y-m-d\\TH:i:s\\Z');
+        $r['rule'] = self::RULE;
+        DB::query('UPDATE samples SET summary_cache = ?, norms_ver = ? WHERE id = ?', [json_encode($r, JSON_UNESCAPED_UNICODE), $r['norms_ver'], $sampleId]);
+        return $r;
+    }
+
     public static function cached(int $sampleId, ?string $cache, array $sheets, array $manual): array
     {
         $c = $cache ? json_decode($cache, true) : null;
-        if (is_array($c) && isset($c['stats'])) return $c;
+        if (is_array($c) && isset($c['stats']) && ($c['rule'] ?? '') === self::RULE) return $c;
         $r = self::forSample($sheets, $manual);
-        $r['norms_ver'] = Settings::normsVersion();
-        $r['calc_at'] = gmdate('Y-m-d\\TH:i:s\\Z');
-        DB::query('UPDATE samples SET summary_cache = ?, norms_ver = ? WHERE id = ?', [json_encode($r, JSON_UNESCAPED_UNICODE), $r['norms_ver'], $sampleId]);
-        return $r;
+        if (!is_array($c) || !isset($c['stats'])) return self::save($sampleId, $r);
+        // Підсумок пораховано за старим правилом. Висновок той самий - тихо оновлюємо; інший - лишаємо старий з позначкою,
+        // доки адміністратор не перерахує (самі не перераховуємо).
+        if (self::sig($c['verdict'] ?? []) === self::sig($r['verdict'])) return self::save($sampleId, $r);
+        return $c + ['old_rule' => true];
+    }
+
+    /** Проби, чий збережений підсумок за новим правилом був би іншим. Лише читає. */
+    public static function ruleDiff(): array
+    {
+        $out = [];
+        foreach (DB::all("SELECT id, code, summary_cache, morph_manual FROM samples WHERE summary_cache IS NOT NULL AND summary_cache NOT LIKE ?", ['%"rule":"' . self::RULE . '"%']) as $s) {
+            $c = json_decode((string)$s['summary_cache'], true);
+            if (!is_array($c) || !isset($c['verdict'])) continue;
+            $r = self::forSample(Forms::sampleSheets((int)$s['id']), json_decode((string)($s['morph_manual'] ?? ''), true) ?: []);
+            $a = self::sig($c['verdict']); $b = self::sig($r['verdict']);
+            if ($a === $b) continue;
+            $out[] = ['id' => (int)$s['id'], 'code' => $s['code'], 'calc_at' => $c['calc_at'] ?? null,
+                      'was' => array_values(array_diff($a, $b)), 'will' => array_values(array_diff($b, $a)), 'new' => $r, 'old' => $c];
+        }
+        return $out;
+    }
+
+    /** Перерахунок за новим правилом (кнопка адміністратора). Старий підсумок з датою - у журнал дій. */
+    public static function recomputeRule(): int
+    {
+        $n = 0;
+        foreach (self::ruleDiff() as $d) {
+            Api::audit('verdict.recompute', 'sample ' . ($d['code'] ?: '#' . $d['id']), json_encode(['rule' => self::RULE, 'old_calc_at' => $d['calc_at'],
+                'old' => $d['was'], 'new' => $d['will'], 'old_verdict' => $d['old']['verdict'] ?? null], JSON_UNESCAPED_UNICODE));
+            self::save($d['id'], $d['new']);
+            $n++;
+        }
+        return $n;
     }
 }

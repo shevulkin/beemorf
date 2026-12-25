@@ -468,7 +468,7 @@ class Orders
     private static function minBees(): int { return self::MIN_BEES; }
     public const REQUIRED = ['proboscis', 't3_transverse', 't3_longitudinal', 'wm5_shape'];
     public const GROUPS = [
-        ['key' => 'proboscis', 'title' => 'Хоботок', 'fields' => ['proboscis']],
+        ['key' => 'proboscis', 'title' => 'Хоботок', 'fields' => ['proboscis', 'proboscis_part']],
         ['key' => 'terg', 'title' => 'Тергіти', 'fields' => ['t3_transverse', 't3_longitudinal', 't4_longitudinal']],
         ['key' => 'wax', 'title' => 'Воскові дзеркальця', 'fields' => ['wm5_shape', 's3_length', 's3_width', 'wm_length', 'wm_width', 'wm_distance']],
         ['key' => 'hair', 'title' => 'Томентум, волоски, пігментація', 'fields' => ['tomentum_a', 'tomentum_b', 'hair_t5', 'pigment_class']],

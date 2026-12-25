@@ -158,8 +158,16 @@ class Forms
                 'ds_sign' => $w['ds_sign'] === null ? null : ['-1' => '-', '0' => '0', '1' => '+'][(string)$w['ds_sign']],
                 'ds_angle' => $w['ds_angle'],
             ] : [];
-            if ($w && $w['excluded']) $wv['excluded'] = 'yes';
-            $res['body'][] = $row('body', $wv + ($traits[$b] ?? []) + ['sample' => $s['code'], 'bee' => $b]);
+            // Виключене крило (п. 11.4): не аналізуємо лише крило; інші ознаки цієї бджоли лишаються в середніх.
+            if ($w && $w['excluded']) { foreach (['ci_a', 'ci_b', 'ci_goetze', 'ci_alpatov', 'ds_sign', 'ds_angle'] as $k) $wv[$k] = null; $wv['wing_excluded'] = true; }
+            $tr = $traits[$b] ?? [];
+            // Індекси тіла з промірів, якщо їх не вписано вручну (методичка 09): томентуму a / b, тарзальний W / L · 100 %.
+            $num = fn($k) => isset($tr[$k]) && is_numeric($tr[$k]) ? (float)$tr[$k] : null;
+            if (($tr['tomentum_index'] ?? '') === '' && $num('tomentum_a') !== null && $num('tomentum_b')) $tr['tomentum_index'] = round($num('tomentum_a') / $num('tomentum_b'), 3);
+            if (($tr['tarsal_index'] ?? '') === '' && $num('metatarsus_w') !== null && $num('metatarsus_l')) $tr['tarsal_index'] = round(100 * $num('metatarsus_w') / $num('metatarsus_l'), 1);
+            $r1 = $row('body', $wv + $tr + ['sample' => $s['code'], 'bee' => $b]);
+            if (!empty($wv['wing_excluded'])) $r1['notes'] = trim('крило виключено' . (($r1['notes'] ?? '') !== '' ? '; ' . $r1['notes'] : ''));
+            $res['body'][] = $r1;
         }
 
         // Аркуші 3 і 4 - формат відкритої бази Oleksa et al. 2023 (Zenodo).
@@ -188,7 +196,8 @@ class Forms
         }
 
         // Аркуш 6: обчислені середні й частки + ручні поля висновку.
-        $body = $res['body'];
+        // Як у Morph::stats: виключені бджоли (excluded = yes) не входять ні в n, ні в середні.
+        $body = array_values(array_filter($res['body'], fn($r) => ($r['excluded'] ?? 'no') !== 'yes'));
         $mean = function (string $k) use ($body) {
             $v = array_values(array_filter(array_column($body, $k), fn($x) => $x !== null && $x !== ''));
             return $v ? round(array_sum($v) / count($v), 3) : null;
@@ -209,7 +218,7 @@ class Forms
             'ci_alpatov_mean' => $meanW('ci_alpatov'), 'ci_goetze_mean' => $meanW('ci_goetze'),
             'ds_pos_share' => $share('ds_sign', '+', $okW), 'ds_neg_share' => $share('ds_sign', '-', $okW),
             'wm5_curved_share' => $share('wm5_shape', 'curved', $body),
-            'proboscis_mean' => $mean('proboscis'), 't3_transverse_mean' => $mean('t3_transverse'),
+            'proboscis_mean' => (function () use ($body) { $v = array_values(array_filter(array_map(fn($r) => ($r['proboscis_part'] ?? '') === 'glossa' ? null : ($r['proboscis'] ?? null), $body), fn($x) => $x !== null && $x !== '')); return $v ? round(array_sum($v) / count($v), 3) : null; })(), 't3_transverse_mean' => $mean('t3_transverse'),
             'tomentum_index_mean' => $mean('tomentum_index'), 'hair_t5_mean' => $mean('hair_t5'),
             'sampled_on' => $s['date'] ?: substr((string)$s['created_at'], 0, 10),
             'analyzed_at' => ($t = max(array_merge([''], array_filter(array_column($wings, 'lm_at'))))) ? substr($t, 0, 16) : null,
