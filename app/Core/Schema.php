@@ -10,7 +10,7 @@ declare(strict_types=1);
  */
 class Schema
 {
-    public const VERSION = 20;
+    public const VERSION = 21;
 
     public static function createAll(): void
     {
@@ -331,6 +331,19 @@ class Schema
         self::addColumn('wings', 'frame', "JSON NULL AFTER rel_path");
         // v20: видача частинами - які зразки замовлення входять у поточну версію результату; NULL - усі.
         self::addColumn('orders', 'ready', "JSON NULL AFTER text");
+        // v21 (1.31.0): виконавець і підтвердження окремого зразка; хто підтвердив висновок; коли замовлення ввійшло в етап (строки).
+        // Лише нові колонки з NULL: старі замовлення працюють як раніше (зразки - у виконавця замовлення).
+        self::addColumn('order_families', 'scientist_id', "INT UNSIGNED NULL AFTER compare");
+        self::addColumn('order_families', 'approved_by', "INT UNSIGNED NULL AFTER scientist_id");
+        self::addColumn('order_families', 'approved_at', "DATETIME NULL AFTER approved_by");
+        self::addColumn('orders', 'text_ok_by', "INT UNSIGNED NULL AFTER ready");
+        // Строк замовлення: від прийому (stage_at - коли прийнято) до повної видачі; sla_hours - свій строк для окремого замовлення.
+        if (!self::hasColumn('orders', 'stage_at')) {
+            self::addColumn('orders', 'stage_at', "DATETIME NULL AFTER updated_at");
+            DB::query("UPDATE orders SET stage_at = created_at WHERE stage_at IS NULL AND status NOT IN ('ordered','visit_planned')");
+        }
+        self::addColumn('orders', 'sla_hours', "SMALLINT UNSIGNED NULL AFTER stage_at");
+        self::addColumn('orders', 'plan_from', "DATE NULL AFTER sla_hours");   // «Почати роботу»: строк рахується від цієї дати
         DB::query("REPLACE INTO meta (k, v) VALUES ('schema_version', ?)", [(string)self::VERSION]);
     }
 

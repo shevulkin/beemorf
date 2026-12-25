@@ -61,6 +61,9 @@ class Api
         ['GET',  '/orders/(\d+)',               'orderGet'],
         ['POST', '/orders/(\d+)/assign',        'orderAssign'],
         ['POST', '/orders/(\d+)/release',       'orderRelease'],
+        ['POST', '/orders/(\d+)/schedule',      'orderSchedule'],
+        ['GET',  '/orders/(\d+)/audit',         'orderAudit'],
+        ['POST', '/orders/(\d+)/family/(\d+)/assign', 'orderSampleAssign'],
         ['POST', '/orders/(\d+)/draft',         'orderDraft'],
         ['POST', '/orders/(\d+)/submit',        'orderSubmit'],
         ['POST', '/orders/(\d+)/review',        'orderReview'],
@@ -496,6 +499,16 @@ class Api
     private static function orderGet(int $id): void { Orders::get($id); }
     private static function orderAssign(int $id): void { Orders::assign($id); }
     private static function orderRelease(int $id): void { Orders::release($id); }
+    private static function orderSchedule(int $id): void { Orders::schedule($id); }
+    /** «Звіт для перевірки» (1.31.0): одне замовлення з усім ланцюжком у CSV - історія, версії, зразки, хто міряв і підтвердив, версії розпізнавання. */
+    private static function orderAudit(int $id): void
+    {
+        $rows = Orders::auditRows($id);
+        // Захист від формул у Excel: значення на = + - @ починаємо з апострофа.
+        $rows = array_map(fn($r) => array_map(fn($v) => is_string($v) && $v !== '' && strpbrk($v[0], '=+-@') !== false ? "'" . $v : $v, $r), $rows);
+        self::download('audit-' . preg_replace('/[^A-Za-z0-9-]/', '', (string)($rows[1][1] ?? $id)) . '.csv', 'text/csv', self::csv($rows));
+    }
+    private static function orderSampleAssign(int $id, int $sid): void { Orders::sampleAssign($id, $sid); }
     private static function orderDraft(int $id): void { Orders::draft($id); }
     private static function orderSubmit(int $id): void { Orders::submit($id); }
     private static function orderReview(int $id): void { Orders::review($id); }

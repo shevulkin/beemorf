@@ -66,6 +66,8 @@ class Orders
     {
         $in = implode(',', array_fill(0, count($from), '?'));
         $sets = []; $p = [];
+        // Строк замовлення (1.31.0): відлік з моменту прийому, один раз; між етапами не скидається.
+        if (in_array($data['status'] ?? '', ['received', 'unfit', 'in_work'], true)) { $sets[] = '`stage_at` = COALESCE(stage_at, ?)'; $p[] = self::utc(); }
         foreach ($data + ['updated_at' => self::utc()] as $k => $v) { $sets[] = "`$k` = ?"; $p[] = $v; }
         $n = DB::query('UPDATE orders SET ' . implode(', ', $sets) . " WHERE id = ? AND status IN ($in)" . $extra, array_merge($p, [$id], $from))->rowCount();
         if ($n !== 1 && $extra !== '' && DB::val('SELECT scientist_id FROM orders WHERE id = ?', [$id])) throw new InvalidArgumentException('Це замовлення щойно взяв інший виконавець. Оновіть сторінку.');
@@ -111,9 +113,10 @@ class Orders
     public static function list(): void
     {
         $u = Auth::require();
-        $sql = "SELECT o.id, o.code, o.source, o.kind, o.status, o.ver, o.created_at, o.updated_at, o.client_id, o.scientist_id, s.code AS sample_code,
+        $sql = "SELECT o.id, o.code, o.source, o.kind, o.status, o.ver, o.created_at, o.updated_at, o.stage_at, o.sla_hours, o.plan_from, o.client_id, o.scientist_id, s.code AS sample_code,
                        COALESCE(c.name, o.client_name) AS client_name, sc.name AS scientist_name, (SELECT COUNT(*) FROM order_families f WHERE f.order_id = o.id) AS n_fam,
-                       (SELECT COUNT(*) FROM order_families f WHERE f.order_id = o.id AND (SELECT COUNT(*) FROM wings w WHERE w.sample_id = f.sample_id AND w.landmarks IS NOT NULL AND w.excluded = 0) >= " . self::MIN_BEES . ") AS n_ready
+                       (SELECT COUNT(*) FROM order_families f WHERE f.order_id = o.id AND (SELECT COUNT(*) FROM wings w WHERE w.sample_id = f.sample_id AND w.landmarks IS NOT NULL AND w.excluded = 0) >= " . self::MIN_BEES . ") AS n_ready,
+                       (SELECT lu.name FROM order_log l LEFT JOIN users lu ON lu.id = l.user_id WHERE l.order_id = o.id ORDER BY l.id DESC LIMIT 1) AS last_by
                 FROM orders o LEFT JOIN samples s ON s.id = o.sample_id LEFT JOIN users c ON c.id = o.client_id
                 LEFT JOIN users sc ON sc.id = o.scientist_id";
         $ord = "ORDER BY FIELD(o.status,'ordered','received','review','returned','in_work','approved','issued','cancelled'), o.id DESC LIMIT 500";
@@ -125,6 +128,24 @@ class Orders
             if ($i['role'] === 'client') unset($i['client_name']);
         }
         unset($i);
+        // Для працівників: строк етапу й виконавці окремих зразків (ініціали на дошці), чиє підтвердження потрібне.
+        if (self::isLabStaff() && $items) {
+            $ids = array_map(fn($x) => (int)$x['id'], $items);
+            $fx = [];
+            foreach (DB::all('SELECT f.order_id, f.sample_id, f.scientist_id, f.approved_by, u.name FROM order_families f LEFT JOIN users u ON u.id = f.scientist_id
+                              WHERE f.order_id IN (' . implode(',', $ids) . ')') as $r) $fx[(int)$r['order_id']][] = $r;
+            foreach ($items as &$it) {
+                $it['sla'] = Sla::left($it);
+                $names = [];
+                foreach ($fx[(int)$it['id']] ?? [] as $r) if ($r['scientist_id'] && (int)$r['scientist_id'] !== (int)$it['scientist_id']) $names[(int)$r['scientist_id']] = (string)$r['name'];
+                $it['helpers'] = array_values($names);
+                if ($it['status'] === 'review') {
+                    $o = self::load((int)$it['id']);
+                    $it['can_ok'] = self::canApproveSome($o, $u, $fx[(int)$it['id']] ?? []);
+                }
+            }
+            unset($it);
+        }
         json_response(['ok' => true, 'items' => $items, 'statuses' => self::STATUS, 'enabled' => self::enabled(), 'can_order' => self::canOrder(), 'can_lab' => self::isLabStaff(),
                        'me' => (int)$u['id'], 'perms' => Perm::mine($u)]);
     }
@@ -164,6 +185,11 @@ class Orders
                 'received' => json_decode((string)$o['received'], true), 'status' => $o['status'], 'ver' => (int)$o['ver'], 'note' => $o['note'],
                 'created_at' => $o['created_at'], 'updated_at' => $o['updated_at'], 'sample' => $s, 'source' => $o['source'] ?? 'cabinet',
                 'ready' => !empty($o['ready']) ? array_map('intval', (array)json_decode((string)$o['ready'], true)) : null];
+        if ($staff || $isSci) {   // строк і план бачать лише працівники
+            $lb = DB::row('SELECT l.created_at, u.name FROM order_log l LEFT JOIN users u ON u.id = l.user_id WHERE l.order_id = ? ORDER BY l.id DESC LIMIT 1', [$id]);
+            $out += ['sla' => Sla::left($o), 'accepted_at' => $o['stage_at'], 'plan_from' => $o['plan_from'], 'sla_hours' => $o['sla_hours'] !== null ? (int)$o['sla_hours'] : null,
+                     'sla_default' => (int)Sla::conf()['total'], 'last_by' => $lb['name'] ?? null, 'text_ok_by' => $o['text_ok_by'] ? (int)$o['text_ok_by'] : null];
+        }
         if (!$isClient || $staff || $isSci) {
             $out += ['photo_folder' => $o['photo_folder'] ?? null, 'text' => $o['text'], 'return_note' => $o['return_note'], 'scientist_id' => $o['scientist_id'] ? (int)$o['scientist_id'] : null,
                      'scientist_name' => $o['scientist_id'] ? DB::val('SELECT name FROM users WHERE id = ?', [$o['scientist_id']]) : null,
@@ -178,13 +204,20 @@ class Orders
             'plan'    => Perm::can('orders_receive') && $o['kind'] === 'visit' && in_array($o['status'], ['ordered', 'visit_planned'], true),
             'receive' => Perm::can('orders_receive') && !$lab && in_array($o['status'], self::receiveFrom($o), true),
             'write'   => $isSci && in_array($o['status'], ['in_work', 'returned'], true),
-            'review'  => Perm::can('orders_review') && $o['status'] === 'review' && !$isSci && !$isClient,
+            'review'  => $o['status'] === 'review' && self::canApproveSome($o, $u, self::families($o)),
+            'sample_assign' => Perm::can('orders_assign') && in_array($o['status'], ['received', 'in_work', 'returned'], true),
+            'sample_take' => !$isClient && $o['scientist_id'] && Perm::can('orders_take') && self::canExecute((string)$u['role']) && in_array($o['status'], ['in_work', 'returned'], true),
             'issue'   => Perm::can('orders_issue') && $o['status'] === 'approved',
             'revise'  => (Perm::can('orders_review') || $isSci) && in_array($o['status'], ['approved', 'issued'], true),
         ];
         $resp = ['ok' => true, 'order' => $out, 'versions' => $vers, 'log' => $log, 'can' => $can,
                  'statuses' => self::STATUS, 'disclaimer' => self::DISCLAIMER,
-                 'own_work' => $staff && $isSci && $o['status'] === 'review'];
+                 'own_work' => $staff && $isSci && $o['status'] === 'review' && !$can['review']];
+        if (Perm::can('orders_assign') && !in_array($o['status'], ['issued', 'cancelled'], true)) {
+            $can['schedule'] = true; $resp['can']['schedule'] = true;
+            $resp['planned'] = DB::all("SELECT o.id, o.plan_from, COALESCE(sc.name, '') AS who FROM orders o LEFT JOIN users sc ON sc.id = o.scientist_id
+                                        WHERE o.plan_from IS NOT NULL AND o.plan_from >= CURDATE() - INTERVAL 7 DAY AND o.status NOT IN ('issued','cancelled') AND o.id <> ? AND " . self::worldSql() . ' LIMIT 300', [$id]);
+        }
         if ($can['assign']) {
             $resp['scientists'] = array_values(array_filter(DB::all("SELECT id, name, role FROM users WHERE role IN ('scientist','expert','admin') AND blocked = 0 AND id <> ? AND is_test = " . (Auth::testMode() ? 1 : 0) . " ORDER BY name", [(int)$o['client_id']]),
                 fn($x) => self::canExecute((string)$x['role'])));
@@ -392,7 +425,7 @@ class Orders
                     'note' => $allBad ? 'Усі зразки непридатні.' : null, 'parcel' => $t($in['parcel'] ?? '', 60) ?: null,
                     // Як потрапили зразки (відібрали самі, надіслали, принесли) і хто відібрав (методика 09, 6.5.1, паспорт проби). Необовʼязкові.
                     'how' => in_array($in['how'] ?? '', ['self', 'post', 'brought'], true) ? $in['how'] : null, 'sampled_by' => $t($in['sampled_by'] ?? '', 120) ?: null];
-            $id = DB::insert('orders', ['client_id' => null, 'client_name' => $name, 'client_contact' => $contact ?: null, 'client_origin' => $t($in['client_origin'] ?? '', 190) ?: null,
+            $id = DB::insert('orders', ['client_id' => null, 'stage_at' => self::utc(), 'client_name' => $name, 'client_contact' => $contact ?: null, 'client_origin' => $t($in['client_origin'] ?? '', 190) ?: null,
                                         'source' => 'lab', 'is_test' => $test, 'sample_id' => 0, 'kind' => 'post', 'status' => $allBad ? 'unfit' : 'received',
                                         'note' => $t($in['note'] ?? '', 1000) ?: null, 'received' => json_encode($rec, JSON_UNESCAPED_UNICODE),
                                         'ver' => 1, 'created_at' => self::utc(), 'updated_at' => self::utc()]);
@@ -515,22 +548,41 @@ class Orders
         json_response(['ok' => true, 'items' => array_values($out)]);
     }
 
+    /**
+     * Пошук по всіх замовленнях, поточних і архівних (1.31.0): номер, код зразка, напис з пакета, клієнт, телефон, пасіка, номер матки.
+     * Фільтр: рік створення й стан (closed = видані й скасовані). Видані й скасовані з дошки зникають, але тут лишаються назавжди.
+     */
     public static function archive(): void
     {
-        Auth::require();
+        $u = Auth::require();
         if (!self::isLabStaff()) api_error('Архів бачить команда кафедри.', 403);
         $q = trim(mb_substr((string)($_GET['q'] ?? ''), 0, 100));
-        $w = ["o.status = 'issued'", self::worldSql()]; $p = [];
-        if ($q !== '') { $w[] = '(o.code LIKE ? OR COALESCE(c.name, o.client_name) LIKE ? OR o.client_contact LIKE ?)'; array_push($p, "%$q%", "%$q%", "%$q%"); }
+        $st = (string)($_GET['status'] ?? 'closed');
+        $w = [self::worldSql()]; $p = [];
+        if (!Perm::can('orders_view')) $w[] = "(o.source = 'lab' OR o.scientist_id = " . (int)$u['id'] . ")";
+        if ($st === 'closed') $w[] = "o.status IN ('issued','cancelled')";
+        elseif ($st === 'open') $w[] = "o.status NOT IN ('issued','cancelled')";
+        elseif (isset(self::STATUS[$st])) { $w[] = 'o.status = ?'; $p[] = $st; }
+        $y = (int)($_GET['year'] ?? 0);
+        if ($y >= 2020 && $y <= 2100) { $w[] = 'YEAR(o.created_at) = ?'; $p[] = $y; }
         foreach (['from' => '>=', 'to' => '<='] as $k => $op) {
             $d = (string)($_GET[$k] ?? '');
-            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $d)) { $w[] = "DATE(v.issued_at) $op ?"; $p[] = $d; }
+            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $d)) { $w[] = "DATE(o.created_at) $op ?"; $p[] = $d; }
         }
-        $items = DB::all("SELECT o.id, o.code, o.source, COALESCE(c.name, o.client_name) AS client_name, MAX(v.issued_at) AS issued_at,
+        if ($q !== '') {
+            $l = '%' . addcslashes($q, '%_\\') . '%';
+            $w[] = "(o.code LIKE ? OR COALESCE(c.name, o.client_name) LIKE ? OR o.client_contact LIKE ? OR EXISTS (
+                      SELECT 1 FROM order_families f JOIN samples s2 ON s2.id = f.sample_id LEFT JOIN colonies c2 ON c2.id = s2.colony_id LEFT JOIN apiaries a2 ON a2.id = c2.apiary_id
+                      WHERE f.order_id = o.id AND (s2.code LIKE ? OR s2.client_mark LIKE ? OR s2.site LIKE ? OR a2.name LIKE ? OR s2.queen_ref LIKE ? OR CONCAT(o.id, '-', f.sort) = ?)))";
+            array_push($p, $l, $l, $l, $l, $l, $l, $l, $l, $q);
+        }
+        $items = DB::all("SELECT o.id, o.code, o.source, o.status, o.created_at, o.updated_at, COALESCE(c.name, o.client_name) AS client_name, sc.name AS scientist_name,
+                                 (SELECT MAX(v.issued_at) FROM order_versions v WHERE v.order_id = o.id) AS issued_at,
                                  (SELECT COUNT(*) FROM order_families f WHERE f.order_id = o.id) AS n_fam
-                          FROM orders o JOIN order_versions v ON v.order_id = o.id AND v.issued_at IS NOT NULL LEFT JOIN users c ON c.id = o.client_id
-                          WHERE " . implode(' AND ', $w) . " GROUP BY o.id ORDER BY issued_at DESC LIMIT 300", $p);
-        json_response(['ok' => true, 'items' => $items]);
+                          FROM orders o LEFT JOIN users c ON c.id = o.client_id LEFT JOIN users sc ON sc.id = o.scientist_id
+                          WHERE " . implode(' AND ', $w) . " ORDER BY o.updated_at DESC LIMIT 300", $p);
+        $years = array_map('intval', array_column(DB::all('SELECT DISTINCT YEAR(created_at) AS y FROM orders o WHERE ' . self::worldSql() . ' ORDER BY y DESC'), 'y'));
+        json_response(['ok' => true, 'items' => $items, 'statuses' => self::STATUS, 'years' => $years]);
     }
 
     /** Що клієнт пише про виїзд чи зразки поштою. */
@@ -579,13 +631,15 @@ class Orders
     /** Сімʼї замовлення з пробами. Для старих записів без order_families - основна проба. */
     private static function families(array $o): array
     {
-        $rows = DB::all('SELECT f.sample_id, f.sort, f.received, f.compare, s.code, s.purpose, s.colony_id, COALESCE(c.code, s.client_mark) AS colony, s.client_mark AS mark,
+        $rows = DB::all('SELECT f.sample_id, f.sort, f.received, f.compare, f.scientist_id AS sci_id, su.name AS sci_name, f.approved_by AS ok_by, ou.name AS ok_name, s.code, s.purpose, s.colony_id, COALESCE(c.code, s.client_mark) AS colony, s.client_mark AS mark,
                                 s.queen_ref, s.queen_year, COALESCE(a.name, s.site) AS apiary, s.site_address, s.date AS sampled_on, s.queen_norm
                          FROM order_families f JOIN samples s ON s.id = f.sample_id LEFT JOIN colonies c ON c.id = s.colony_id LEFT JOIN apiaries a ON a.id = c.apiary_id
+                              LEFT JOIN users su ON su.id = f.scientist_id LEFT JOIN users ou ON ou.id = f.approved_by
                          WHERE f.order_id = ? ORDER BY f.sort, f.id', [$o['id']]);
         if (!$rows) $rows = DB::all('SELECT s.id AS sample_id, 1 AS sort, NULL AS received, NULL AS compare, s.code, s.purpose, s.colony_id, c.code AS colony, a.name AS apiary
                                      FROM samples s LEFT JOIN colonies c ON c.id = s.colony_id LEFT JOIN apiaries a ON a.id = c.apiary_id WHERE s.id = ?', [$o['sample_id']]);
         foreach ($rows as &$r) {
+            $r['sci_id'] = isset($r['sci_id']) ? (int)$r['sci_id'] ?: null : null; $r['ok_by'] = isset($r['ok_by']) ? (int)$r['ok_by'] ?: null : null;
             $r['sample_id'] = (int)$r['sample_id']; $r['colony_id'] = $r['colony_id'] !== null ? (int)$r['colony_id'] : null;
             $r['received'] = json_decode((string)$r['received'], true);
             if (!$r['received'] && $r['sample_id'] === (int)$o['sample_id']) $r['received'] = json_decode((string)$o['received'], true);
@@ -1004,6 +1058,128 @@ class Orders
         return $o;
     }
 
+    /* ── Виконавці й підтвердження окремих зразків (1.31.0) ──
+       Головний виконавець замовлення (orders.scientist_id) пише висновок і надсилає на підтвердження. Окремі зразки можна віддати іншим:
+       order_families.scientist_id; порожньо - зразок у головного. Підтверджують за зразками: кожен зразок - той, хто має право й сам його не міряв;
+       висновок - той, хто його не писав. Замовлення готове до видачі, коли підтверджено всі зразки (частини, яку видають) і висновок. */
+    private static function measurer(array $o, array $f): int { return (int)(($f['sci_id'] ?? $f['scientist_id'] ?? null) ?: $o['scientist_id']); }
+    private static function scope(array $o): ?array { $r = json_decode((string)($o['ready'] ?? ''), true); return is_array($r) && $r ? array_map('intval', $r) : null; }
+
+    /** Що ця людина може підтвердити в замовленні на підтвердженні: [зразки], чи висновок. $fams - рядки з sample_id, scientist_id|sci_id, approved_by|ok_by. */
+    private static function approvable(array $o, array $u, array $fams): array
+    {
+        if (!Perm::can('orders_review', $u) || (int)$o['client_id'] === (int)$u['id'] || $o['status'] !== 'review') return [[], false];
+        $sc = self::scope($o); $me = (int)$u['id']; $out = [];
+        foreach ($fams as $f) {
+            if ($sc && !in_array((int)$f['sample_id'], $sc, true)) continue;
+            if (($f['ok_by'] ?? $f['approved_by'] ?? null) || self::measurer($o, $f) === $me) continue;
+            $out[] = (int)$f['sample_id'];
+        }
+        return [$out, !$o['text_ok_by'] && (int)$o['scientist_id'] !== $me];
+    }
+    private static function canApproveSome(array $o, array $u, array $fams): bool { [$s, $t] = self::approvable($o, $u, $fams); return $s || $t; }
+    private static function clearApprovals(int $id): void
+    {
+        DB::query('UPDATE order_families SET approved_by = NULL, approved_at = NULL WHERE order_id = ?', [$id]);
+        DB::query('UPDATE orders SET text_ok_by = NULL WHERE id = ?', [$id]);
+    }
+
+    /** Призначити зразок (право orders_assign) або взяти вільний зразок собі (orders_take); 0 - повернути головному / відмовитися від свого. */
+    public static function sampleAssign(int $id, int $sid): void
+    {
+        $u = Auth::require();
+        $o = self::load($id); $me = (int)$u['id'];
+        if (!in_array($o['status'], ['received', 'in_work', 'returned'], true)) throw new InvalidArgumentException('Зразки розподіляють, поки дослідження в роботі.');
+        $f = DB::row('SELECT f.*, s.code FROM order_families f JOIN samples s ON s.id = f.sample_id WHERE f.order_id = ? AND f.sample_id = ?', [$id, $sid]) ?? api_error('Зразок не знайдено.', 404);
+        $to = (int)(input()['scientist_id'] ?? 0);
+        $assign = Perm::can('orders_assign');
+        if ($to === 0) {
+            if (!$assign && (int)$f['scientist_id'] !== $me) api_error('Повернути зразок може його виконавець, Керівник або адміністратор.', 403);
+            $cond = $assign ? '' : ' AND scientist_id = ' . $me;
+        } else {
+            $sc = DB::row("SELECT id, name, role FROM users WHERE id = ? AND blocked = 0", [$to]);
+            if (!$sc || !self::canExecute((string)$sc['role'])) throw new InvalidArgumentException('Оберіть працівника лабораторії.');
+            if ((int)$o['client_id'] === $to) throw new InvalidArgumentException('Клієнт не може досліджувати власне замовлення.');
+            if (!$assign) {
+                if ($to !== $me || !Perm::can('orders_take') || !self::canExecute((string)$u['role'])) api_error('Немає права призначати виконавця.', 403);
+                if (!$o['scientist_id']) throw new InvalidArgumentException('Спершу візьміть замовлення: зразки ділить головний виконавець.');
+            }
+            $cond = $assign ? '' : ' AND scientist_id IS NULL';   // узяти собі - лише вільний; двоє одночасно не візьмуть
+        }
+        DB::tx(function () use ($id, $sid, $to, $cond, $u, $f, $o) {
+            $n = DB::query('UPDATE order_families SET scientist_id = ?, approved_by = NULL, approved_at = NULL WHERE order_id = ? AND sample_id = ?' . $cond,
+                           [$to ?: null, $id, $sid])->rowCount();
+            if ($n !== 1 && $cond !== '') throw new InvalidArgumentException('Цей зразок щойно взяв інший виконавець. Оновіть сторінку.');
+            $nm = $to ? (string)DB::val('SELECT name FROM users WHERE id = ?', [$to]) : '';
+            self::log($id, (int)$u['id'], 'sample_assigned', 'зразок ' . $f['code'] . ': ' . ($to ? $nm . ($to === (int)$u['id'] ? ' (взяв собі)' : '') : 'повернуто головному виконавцю'));
+            DB::query('UPDATE orders SET updated_at = ? WHERE id = ?', [self::utc(), $id]);
+        });
+        json_response(['ok' => true]);
+    }
+
+    private const ACT_NAMES = ['part_approved' => 'Підтверджено частину', 'sample_assigned' => 'Виконавець зразка', 'scheduled' => 'Строк або план', 'released' => 'Виконавець відмовився', 'recode' => 'Номер змінено', 'link' => 'Посилання на результат', 'unlink' => 'Посилання відкликано', 'ordered' => 'Замовлено', 'visit_planned' => 'Заплановано виїзд', 'visit_moved' => 'Виїзд перенесено', 'folder' => 'Папка з фото', 'received' => 'Зразок отримано', 'unfit' => 'Зразок непридатний', 'assigned' => 'Призначено виконавця', 'submitted' => 'Надіслано на підтвердження', 'returned' => 'Повернуто на виправлення', 'approved' => 'Підтверджено', 'issued' => 'Видано клієнту', 'revised' => 'Розпочато нову версію', 'cancelled' => 'Скасовано'];
+
+    /** Рядки «Звіту для перевірки». Лише працівникам лабораторії; телефону й адреси клієнта немає. Час - UTC сервера і за Києвом. */
+    public static function auditRows(int $id): array
+    {
+        $u = Auth::require();
+        $o = self::load($id);
+        if (!self::isLabStaff() || !self::visible($o, $u)) api_error('Замовлення не знайдено.', 404);
+        $kv = function (?string $t) { if (!$t) return ['', '']; $d = new DateTimeImmutable($t, new DateTimeZone('UTC')); return [$d->format('Y-m-d H:i:s'), $d->setTimezone(new DateTimeZone('Europe/Kyiv'))->format('Y-m-d H:i:s')]; };
+        $name = fn($uid) => $uid ? (string)DB::val('SELECT name FROM users WHERE id = ?', [$uid]) : '';
+        $client = $o['client_id'] ? $name($o['client_id']) : (string)$o['client_name'];
+        $r = [['Звіт для перевірки', 'BeeMorf', 'сформовано (UTC)', gmdate('Y-m-d H:i:s'), 'ким', (string)$u['name']],
+              ['Замовлення', $o['code'], 'стан', self::STATUS[$o['status']] ?? $o['status'], 'клієнт', $client],
+              array_merge(['Створено (UTC / Київ)'], $kv($o['created_at'])), array_merge(['Прийнято (UTC / Київ)'], $kv($o['stage_at'])),
+              array_merge(['Остання зміна (UTC / Київ)'], $kv($o['updated_at'])),
+              ['Головний виконавець', $name($o['scientist_id']), 'строк, роб. год', $o['sla_hours'] ?? Sla::conf()['total'], 'почати роботу', $o['plan_from'] ?? ''], [],
+              ['ІСТОРІЯ'], ['Час (UTC)', 'Час (Київ)', 'Хто', 'Роль', 'Дія', 'Подробиці']];
+        foreach (DB::all('SELECT l.created_at, l.action, l.note, u.name, u.role FROM order_log l LEFT JOIN users u ON u.id = l.user_id WHERE l.order_id = ? ORDER BY l.id', [$id]) as $l)
+            $r[] = array_merge($kv($l['created_at']), [(string)$l['name'], $l['role'] ? Auth::roleName($l['role']) : '', self::ACT_NAMES[$l['action']] ?? (string)$l['action'], (string)$l['note']]);
+        $r[] = []; $r[] = ['ВЕРСІЇ ВИСНОВКУ']; $r[] = ['Версія', 'Автор', 'Підтвердив', 'Підтверджено (UTC)', 'Видано (UTC)', 'Частина'];
+        foreach (DB::all('SELECT v.ver, v.snapshot, v.approved_at, v.issued_at, a.name AS author, p.name AS approver FROM order_versions v LEFT JOIN users a ON a.id = v.author_id LEFT JOIN users p ON p.id = v.approved_by WHERE v.order_id = ? ORDER BY v.ver', [$id]) as $v) {
+            $sn = json_decode((string)$v['snapshot'], true); $pt = $sn['part'] ?? null;
+            $r[] = [$v['ver'], (string)$v['author'], (string)$v['approver'], (string)$v['approved_at'], (string)$v['issued_at'], $pt ? $pt['n'] . ' з ' . $pt['total'] : 'усе'];
+        }
+        $r[] = []; $r[] = ['ЗРАЗКИ']; $r[] = ['Код', 'Міряв', 'Підтвердив зразок', 'Коли (UTC)', 'Крил з точками', 'Версії розпізнавання'];
+        foreach (DB::all('SELECT f.sample_id, f.scientist_id, f.approved_by, f.approved_at, s.code FROM order_families f JOIN samples s ON s.id = f.sample_id WHERE f.order_id = ? ORDER BY f.sort', [$id]) as $f) {
+            $n = (int)DB::val('SELECT COUNT(*) FROM wings WHERE sample_id = ? AND landmarks IS NOT NULL AND excluded = 0', [$f['sample_id']]);
+            $alg = implode(', ', array_column(DB::all('SELECT DISTINCT algo_ver FROM lm_log WHERE sample_id = ? AND algo_ver IS NOT NULL ORDER BY algo_ver', [$f['sample_id']]), 'algo_ver'));
+            $r[] = [$f['code'], $name($f['scientist_id'] ?: $o['scientist_id']), $name($f['approved_by']), (string)$f['approved_at'], $n, $alg];
+        }
+        return $r;
+    }
+
+    /** Строк і план окремого замовлення (право orders_assign): «Почати роботу» (дата або порожньо) і свій строк у робочих годинах з причиною. */
+    public static function schedule(int $id): void
+    {
+        $u = Auth::require();
+        if (!Perm::can('orders_assign')) api_error('Строк і план змінює той, хто призначає виконавців.', 403);
+        $o = self::load($id);
+        if (in_array($o['status'], ['issued', 'cancelled'], true)) throw new InvalidArgumentException('Замовлення вже закрито.');
+        $in = input(); $set = []; $note = [];
+        if (array_key_exists('plan_from', $in)) {
+            $d = trim((string)$in['plan_from']);
+            if ($d !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $d)) throw new InvalidArgumentException('Дата має бути РРРР-ММ-ДД.');
+            if (($d ?: null) !== $o['plan_from']) { $set['plan_from'] = $d ?: null; $note[] = $d ? 'почати роботу з ' . $d : 'план знято'; }
+        }
+        if (array_key_exists('sla_hours', $in)) {
+            $h = trim((string)$in['sla_hours']); $h = $h === '' ? null : max(1, min(2000, (int)$h));
+            if ($h !== ($o['sla_hours'] === null ? null : (int)$o['sla_hours'])) {
+                $why = trim(mb_substr((string)($in['reason'] ?? ''), 0, 300));
+                if ($h !== null && mb_strlen($why) < 3) throw new InvalidArgumentException('Напишіть причину іншого строку.');
+                $set['sla_hours'] = $h; $note[] = $h ? 'строк ' . $h . ' роб. год: ' . $why : 'строк як для всіх';
+            }
+        }
+        if (!$set) json_response(['ok' => true]);
+        DB::tx(function () use ($id, $set, $u, $note) {
+            $set['updated_at'] = self::utc();
+            DB::query('UPDATE orders SET ' . implode(', ', array_map(fn($k) => "`$k` = ?", array_keys($set))) . ' WHERE id = ?', array_merge(array_values($set), [$id]));
+            self::log($id, (int)$u['id'], 'scheduled', implode('; ', $note));
+        });
+        json_response(['ok' => true]);
+    }
+
     /** Виконавець відмовляється від дослідження, поки не надіслав його на підтвердження: замовлення знову вільне. */
     public static function release(int $id): void
     {
@@ -1051,10 +1227,30 @@ class Orders
         $u = Auth::require();
         if (!Perm::can('orders_review')) api_error('Немає права підтверджувати результат.', 403);
         $o = self::load($id);
-        if ((int)$o['scientist_id'] === (int)$u['id']) api_error('Власну роботу підтверджує інша людина.', 403);
         if ((int)$o['client_id'] === (int)$u['id']) api_error('Власне замовлення підтверджує інша людина.', 403);
         $in = input();
+        $fams = self::families($o);
+        [$mineOk, $textOk] = self::approvable($o, $u, $fams);
+        if (!$mineOk && !$textOk) api_error('Тут для вас нічого підтверджувати: свою роботу підтверджує інша людина.', 403);
         if (($in['decision'] ?? '') === 'approve') {
+            // Спершу позначаємо чужі зразки й висновок; замовлення стає підтвердженим, лише коли не лишилось нічого.
+            $sc = self::scope($o); $left = [];
+            foreach ($fams as $f) {
+                if ($sc && !in_array($f['sample_id'], $sc, true)) continue;
+                if (!$f['ok_by'] && !in_array($f['sample_id'], $mineOk, true)) $left[] = $f['code'] . ' (міряв ' . ($f['sci_name'] ?: 'головний виконавець') . ')';
+            }
+            if (!$textOk && !$o['text_ok_by']) $left[] = 'висновок';
+            if ($left) {
+                DB::tx(function () use ($id, $o, $u, $mineOk, $textOk, $left) {
+                    if ($mineOk) DB::query('UPDATE order_families SET approved_by = ?, approved_at = ? WHERE order_id = ? AND sample_id IN (' . implode(',', $mineOk) . ') AND approved_by IS NULL',
+                                           [(int)$u['id'], self::utc(), $id]);
+                    if ($textOk) DB::query('UPDATE orders SET text_ok_by = ? WHERE id = ?', [(int)$u['id'], $id]);
+                    self::log($id, (int)$u['id'], 'part_approved', ($mineOk ? 'зразків: ' . count($mineOk) : '') . ($textOk ? ($mineOk ? ', ' : '') . 'висновок' : '') .
+                              '. Ще чекає іншого: ' . implode('; ', array_slice($left, 0, 10)));
+                    DB::query('UPDATE orders SET updated_at = ? WHERE id = ?', [self::utc(), $id]);
+                });
+                json_response(['ok' => true, 'waiting' => $left]);
+            }
             $snap = self::snapshot((int)$o['sample_id'], $o);
             $conf = array_values(array_filter(array_map(fn($f) => !empty($f['table']['best']) ? $f['code'] . ' (ближче до: ' . $f['table']['best']['name'] . ')' : null, $snap['families'] ?? [])));
             $why = trim(mb_substr((string)($in['race_note'] ?? ''), 0, 1000));
@@ -1062,8 +1258,9 @@ class Orders
                 throw new InvalidArgumentException('Виміри краще відповідають іншій расі, ніж обрана для порівняння: ' . implode(', ', array_slice($conf, 0, 5)) . (count($conf) > 5 ? ' та ще ' . (count($conf) - 5) : '') .
                     '. Змініть расу порівняння або напишіть обґрунтування.');
             if ($conf) $snap['race_note'] = $why;
-            DB::tx(function () use ($id, $o, $u, $snap, $conf, $why) {
+            DB::tx(function () use ($id, $o, $u, $snap, $conf, $why, $mineOk) {
                 self::move($id, ['review'], ['status' => 'approved']);
+                if ($mineOk) DB::query('UPDATE order_families SET approved_by = ?, approved_at = ? WHERE order_id = ? AND approved_by IS NULL AND sample_id IN (' . implode(',', $mineOk) . ')', [(int)$u['id'], self::utc(), $id]);
                 DB::insert('order_versions', ['order_id' => $id, 'ver' => (int)$o['ver'], 'text' => (string)$o['text'],
                     'snapshot' => json_encode($snap, JSON_UNESCAPED_UNICODE),
                     'author_id' => $o['scientist_id'], 'approved_by' => $u['id'], 'approved_at' => self::utc()]);
@@ -1074,6 +1271,7 @@ class Orders
             if (mb_strlen($note) < 5) throw new InvalidArgumentException('Напишіть, що треба виправити.');
             DB::tx(function () use ($id, $note, $u) {
                 self::move($id, ['review'], ['status' => 'returned', 'return_note' => $note]);
+                self::clearApprovals($id);
                 self::log($id, (int)$u['id'], 'returned', $note);
             });
         }
@@ -1103,6 +1301,7 @@ class Orders
         if (mb_strlen($note) < 5) throw new InvalidArgumentException('Напишіть, чому потрібна нова версія.');
         DB::tx(function () use ($id, $o, $u, $note) {
             self::move($id, ['approved', 'issued'], ['status' => 'in_work', 'ver' => (int)$o['ver'] + 1, 'return_note' => $note, 'ready' => null]);
+            self::clearApprovals($id);
             self::log($id, (int)$u['id'], 'revised', 'версія ' . ((int)$o['ver'] + 1) . ': ' . $note);
         });
         json_response(['ok' => true]);

@@ -64,7 +64,9 @@ class RawLog
     /** Стерти назавжди координати, видалені понад RETENTION_DAYS днів тому. */
     public static function purge(): int
     {
-        return DB::query('DELETE FROM lm_log WHERE deleted_at IS NOT NULL AND deleted_at < UTC_TIMESTAMP() - INTERVAL ' . self::RETENTION_DAYS . ' DAY')->rowCount();
+        // Координати зразків, за якими вже видано результат замовлення, не стираються ніколи: з них перевіряють виданий висновок (1.31.0).
+        return DB::query('DELETE FROM lm_log WHERE deleted_at IS NOT NULL AND deleted_at < UTC_TIMESTAMP() - INTERVAL ' . self::RETENTION_DAYS . ' DAY
+                          AND NOT EXISTS (SELECT 1 FROM order_families f JOIN order_versions v ON v.order_id = f.order_id AND v.issued_at IS NOT NULL WHERE f.sample_id = lm_log.sample_id)')->rowCount();
     }
 
     /** Видалення акаунта: усе, що людина зберегла, стирається одразу. */
