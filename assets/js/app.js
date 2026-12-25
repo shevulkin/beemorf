@@ -3859,6 +3859,7 @@
 
   function logout() {
     if (S.editor && S.editorDirty && !window.confirm('Є незбережені зміни точок. Все одно вийти?')) { history.back(); return; }
+    if ((OUTN || OUTREJ) && !window.confirm('На цьому пристрої є ненадіслані зміни (' + (OUTN + OUTREJ) + '). Вихід їх зітре. Спершу натисніть «Зберегти файлом» у смузі вгорі або дочекайтеся надсилання. Все одно вийти?')) { history.back(); return; }
     window.onbeforeunload = null;
     try { Object.keys(localStorage).forEach(function (k) { if (k.indexOf('bm-ordtext-') === 0) localStorage.removeItem(k); }); } catch (e) {}   // незбережені тексти висновків не лишаються на чужому пристрої
     try { localStorage.removeItem('bm-me'); } catch (e) {}
@@ -4430,22 +4431,36 @@
     if (window.requestIdleCallback) requestIdleCallback(go, { timeout: 8000 }); else setTimeout(go, 3000);
   }
   /* Смуга «Немає звʼязку» і лічильник змін у черзі. Коли мережа повертається, перевіряємо вхід і надсилаємо чергу. */
-  var OUTN = 0;
+  var OUTN = 0, OUTREJ = 0, OUTWAIT = 0, NEEDLOGIN = false;
   function offBar() {
-    var el = document.getElementById('offbar'), show = S.offline || OUTN > 0;
+    var el = document.getElementById('offbar'), show = S.offline || OUTN > 0 || OUTREJ > 0 || OUTWAIT > 0;
     if (!show) { if (el) el.remove(); return; }
     if (!el) { el = document.createElement('div'); el.id = 'offbar'; el.className = 'offbar'; el.setAttribute('role', 'status'); document.body.insertBefore(el, document.querySelector('main')); }
-    el.textContent = S.offline ? 'Немає звʼязку. Показуємо збережене на цьому пристрої' + (OUTN ? '. Змін чекають на надсилання: ' + OUTN + ', надішлемо самі, щойно зʼявиться мережа.' : '; нові зміни збережемо тут і надішлемо, щойно зʼявиться мережа.')
-      : 'Змін чекають на надсилання: ' + OUTN + '. Надішлемо самі, щойно звʼязок із сервером відновиться.';
+    var t = S.offline ? 'Немає звʼязку. Показуємо збережене на цьому пристрої.' : '';
+    if (OUTN) t += (t ? ' ' : '') + 'Змін чекають на надсилання: ' + OUTN + '. ' + (NEEDLOGIN && !S.offline ? 'Строк входу минув: увійдіть знову, і ми надішлемо їх самі. Зміни збережено на цьому пристрої.' : 'Надішлемо самі, щойно звʼязок із сервером відновиться.');
+    if (OUTWAIT && !S.me) t += (t ? ' ' : '') + 'На цьому пристрої є ненадіслані зміни (' + OUTWAIT + '). Увійдіть тим самим обліковим записом, і ми їх надішлемо.';
+    if (OUTREJ) t += (t ? ' ' : '') + 'Сервер не прийняв змін: ' + OUTREJ + '. Вони лишаються на пристрої: збережіть їх файлом.';
+    el.innerHTML = esc(t) + (OUTN || OUTREJ ? ' <button type="button" class="btn sm" id="ob-save">Зберегти файлом</button>' : '') +
+      (OUTREJ ? ' <button type="button" class="btn sm" id="ob-drop">Прибрати неприйняті</button>' : '') +
+      ((NEEDLOGIN && OUTN || OUTWAIT && !S.me) && !S.offline ? ' <a class="btn sm primary" href="#/login">Увійти</a>' : '');
+    var sv = el.querySelector('#ob-save'), dr = el.querySelector('#ob-drop');
+    if (sv) sv.onclick = function () { BMApi.exportOut().then(function (j) { download('beemorf-nenadislani-' + new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-') + '.json', 'application/json', j); OBSAVED = true; }); };
+    if (dr) dr.onclick = function () {
+      if (!OBSAVED && !window.confirm('Неприйняті сервером зміни буде стерто з пристрою. Спершу збережіть їх файлом. Стерти?')) return;
+      BMApi.dropRejected();
+    };
   }
-  window.addEventListener('bm-outbox', function (e) { OUTN = (e.detail && e.detail.n) || 0; offBar(); });
-  setInterval(function () { if (OUTN && navigator.onLine !== false) BMApi.flush(); }, 60000);   // мережа буває «є», але сервер недоступний
+  var OBSAVED = false;
+  window.addEventListener('bm-outbox', function (e) { var d = e.detail || {}; OUTN = d.n || 0; OUTREJ = d.rej || 0; OUTWAIT = d.wait || 0; if (!OUTN) NEEDLOGIN = false; offBar(); });
+  setInterval(function () { if (OUTN && navigator.onLine !== false && !NEEDLOGIN) BMApi.flush(); }, 60000);   // мережа буває «є», але сервер недоступний
   window.addEventListener('offline', function () { S.offline = true; offBar(); });
   window.addEventListener('online', function () { loadMe().then(function () { BMApi.flush(); }).catch(function () {}); });
   window.addEventListener('bm-flushed', function (e) {
     var r = e.detail || {};
+    if (r.auth) { NEEDLOGIN = true; offBar(); if (!S.offline) toast('Строк входу минув. Увійдіть знову: зміни, зроблені без мережі, збережено на пристрої й буде надіслано після входу.', true); }
+    else NEEDLOGIN = false;
     if (r.sent) toast('Надіслано на сервер змін, зроблених без мережі: ' + r.sent + '.');
-    if (r.failed && r.failed.length) toast('Не прийнято сервером: ' + r.failed.map(function (f) { return f.label + ' (' + f.error + ')'; }).join('; '), true);
+    if (r.failed && r.failed.length) toast('Не прийнято сервером: ' + r.failed.map(function (f) { return f.label + ' (' + f.error + ')'; }).join('; ') + '. Їх збережено на пристрої, можна зберегти файлом.', true);
     if (!DIRTY && !S.editor && !(Q.items || []).length) route();
   });
   /* Без мережі: беремо останню відповідь /me з цього пристрою (лише для входу, який уже був тут), і сайт працює

@@ -6,13 +6,17 @@
 
   function request(method, path, body) {
     var headers = { 'Accept': 'application/json' };
-    var opts = { method: method, credentials: 'same-origin', headers: headers };
+    var opts = { method: method, credentials: 'same-origin', headers: headers }, tm = null;
+    // GET при поганому зв'язку не чекає вічно: за 6 с вважаємо, що мережі немає, і беремо збережене (1.24.1).
+    // POST не обриваємо: сервер міг уже прийняти зміну, повтор із черги її б задвоїв.
+    if (method === 'GET' && root.AbortController) { var ac = new AbortController(); opts.signal = ac.signal; tm = setTimeout(function () { ac.abort(); }, 6000); }
     if (method === 'POST') {
       if (csrf) headers['X-CSRF'] = csrf;
       if (body instanceof FormData) opts.body = body;
       else { headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body || {}); }
     }
     return fetch(BASE + 'api' + path, opts).then(function (res) {
+      if (tm) clearTimeout(tm);
       return res.json().catch(function () { return { ok: false, error: 'Сервер повернув не JSON (' + res.status + ').' }; })
         .then(function (data) {
           if (data && data.csrf) csrf = data.csrf;
@@ -24,6 +28,7 @@
           return data;
         });
     }, function () {
+      if (tm) clearTimeout(tm);
       var err = new Error('Немає звʼязку із сервером.');
       err.status = 0; throw err;
     });
@@ -54,33 +59,69 @@
   var NOCACHE = /^\/(me|auth|test|admin\/|stats)/;
   function cacheGet(p) { return uid ? tx('get', 'readonly', function (st) { return st.get(uid + '|' + p); }).catch(function () { return null; }) : Promise.resolve(null); }
   function cachePut(p, data) { if (uid && !NOCACHE.test(p)) tx('get', 'readwrite', function (st) { st.put({ at: Date.now(), data: data }, uid + '|' + p); }).catch(function () {}); }
-  function emit() { outCount().then(function (n) { try { root.dispatchEvent(new CustomEvent('bm-outbox', { detail: { n: n } })); } catch (e) {} }); }
+  // Без входу (строк минув) зміст черги не показуємо, лише кількість: щоб людина знала, що треба увійти, і нічого не губилось.
+  function waitCount() { return uid ? Promise.resolve(0) : tx('out', 'readonly', function (st) { return st.count(); }).catch(function () { return 0; }); }
+  function emit() { Promise.all([outCount(), rejCount(), waitCount()]).then(function (c) { try { root.dispatchEvent(new CustomEvent('bm-outbox', { detail: { n: c[0], rej: c[1], wait: c[2] } })); } catch (e) {} }); }
   function outAll() { return uid ? tx('out', 'readonly', function (st) { return st.getAll(); }).then(function (a) { return (a || []).filter(function (x) { return x.uid === uid; }); }).catch(function () { return []; }) : Promise.resolve([]); }
-  function outCount() { return outAll().then(function (a) { return a.length; }); }
+  // Відхилені сервером зміни (422 тощо) не стираємо мовчки: лишаються з позначкою rej, поки людина не збереже їх файлом.
+  function outCount() { return outAll().then(function (a) { return a.filter(function (x) { return !x.rej; }).length; }); }
+  function rejCount() { return outAll().then(function (a) { return a.filter(function (x) { return x.rej; }).length; }); }
   function enqueue(item) { item.uid = uid; item.at = Date.now(); return tx('out', 'readwrite', function (st) { st.add(item); }).then(function () { emit(); return { ok: true, queued: true }; }); }
   function formToList(form) { var a = []; form.forEach(function (v, k) { a.push([k, v]); }); return a; }
   function listToForm(a) { var f = new FormData(); a.forEach(function (x) { if (x[1] instanceof Blob) f.append(x[0], x[1], x[1].name || 'file'); else f.append(x[0], x[1]); }); return f; }
   var flushing = null;
-  /* Надсилаємо чергу по одній зміні, у тому ж порядку. Відповідь сервера з помилкою (не мережа) прибирає зміну з черги
-     й потрапляє у звіт: інакше одна невалідна зміна назавжди блокувала б решту. */
+  /* Надсилаємо чергу по одній зміні, у тому ж порядку.
+     - Немає мережі або сервер недоступний (0, 5xx): зупиняємось, усе лишається в черзі.
+     - Вхід закінчився (401) або токен сторінки застарів (403 csrf): нічого не видаляємо. Для csrf раз беремо новий токен
+       (GET /me) і повторюємо; не вийшло - зупиняємось і просимо увійти (auth у звіті). Надішлемо після входу того самого користувача.
+     - Сервер відхилив саму зміну (422, 403 без прав тощо): позначаємо rej і йдемо далі, щоб одна зміна не блокувала решту;
+       відхилене лишається на пристрої, доки людина не збереже його файлом (exportOut) і не прибере (dropRejected). (сайт 1.24.1) */
+  function refreshCsrf() { return request('GET', '/me').then(function (d) { return !!(d && d.user && +d.user.id === uid); }, function () { return false; }); }
+  function sendOne(it) { return it.kind === 'form' ? root.BMApi.upload(it.path, listToForm(it.form)) : request('POST', it.path, it.body); }
   function flush() {
     if (flushing || !uid || (root.navigator && navigator.onLine === false)) return flushing || Promise.resolve({ sent: 0, failed: [] });
-    var rep = { sent: 0, failed: [] };
-    flushing = outAll().then(function (a) {
-      var i = 0;
-      function next() {
-        if (i >= a.length) return rep;
-        var it = a[i++];
-        var send = it.kind === 'form' ? root.BMApi.upload(it.path, listToForm(it.form)) : request('POST', it.path, it.body);
-        return send.then(function () { rep.sent++; return true; }, function (e) {
-          if (e && e.status === 0) throw e;              // мережі знову немає: зупиняємось, решта лишається
-          rep.failed.push({ label: it.label || it.path, error: e && e.message }); return true;
-        }).then(function () { return tx('out', 'readwrite', function (st) { st.delete(it.id); }); }).then(next);
-      }
-      return next();
-    }).catch(function () { return rep; }).then(function (r) { flushing = null; emit(); if (r.sent || r.failed.length) { try { root.dispatchEvent(new CustomEvent('bm-flushed', { detail: r })); } catch (e) {} } return r; });
+    var rep = { sent: 0, failed: [] }, STOP = {};
+    flushing = (csrf ? Promise.resolve(true) : refreshCsrf()).then(function (ok) {
+      if (!ok) { rep.auth = true; return rep; }
+      return outAll().then(function (a) {
+        a = a.filter(function (x) { return !x.rej; });
+        var i = 0;
+        function next() {
+          if (i >= a.length) return rep;
+          var it = a[i++];
+          return sendOne(it).catch(function (e) {
+            if (e && e.status === 403 && e.code === 'csrf') return refreshCsrf().then(function (ok) { if (!ok) { rep.auth = true; throw STOP; } return sendOne(it); });
+            throw e;
+          }).then(function () {
+            rep.sent++; return tx('out', 'readwrite', function (st) { st.delete(it.id); });
+          }, function (e) {
+            if (e === STOP) throw STOP;
+            var st = e && e.status;
+            if (!st || st >= 500) throw STOP;                              // мережа або сервер: решта лишається
+            if (st === 401 || (st === 403 && e.code === 'csrf')) { rep.auth = true; throw STOP; }   // вхід: нічого не губимо
+            rep.failed.push({ label: it.label || it.path, error: e && e.message });
+            it.rej = { at: Date.now(), status: st, error: (e && e.message) || '' };
+            return tx('out', 'readwrite', function (s2) { s2.put(it); });
+          }).then(next);
+        }
+        return next();
+      });
+    }).catch(function () { return rep; }).then(function (r) { flushing = null; emit(); if (r.sent || r.failed.length || r.auth) { try { root.dispatchEvent(new CustomEvent('bm-flushed', { detail: r })); } catch (e) {} } return r; });
     return flushing;
   }
+  /* Запасна копія черги файлом (JSON): ненадіслані й відхилені зміни, фото - як data URL. */
+  function blobUrl(b) { return new Promise(function (res) { var r = new FileReader(); r.onload = function () { res(r.result); }; r.onerror = function () { res(null); }; r.readAsDataURL(b); }); }
+  function exportOut() {
+    return outAll().then(function (a) {
+      return Promise.all(a.map(function (it) {
+        var o = { label: it.label || '', path: it.path, kind: it.kind, at: new Date(it.at).toISOString(), rejected: it.rej || null };
+        if (it.kind !== 'form') { o.body = it.body; return o; }
+        return Promise.all((it.form || []).map(function (x) { return x[1] instanceof Blob ? blobUrl(x[1]).then(function (u) { return [x[0], { file: x[1].name || 'file', type: x[1].type, dataUrl: u }]; }) : [x[0], x[1]]; }))
+          .then(function (f) { o.form = f; return o; });
+      })).then(function (items) { return JSON.stringify({ app: 'BeeMorf', kind: 'outbox', saved_at: new Date().toISOString(), user_id: uid, items: items }, null, 1); });
+    });
+  }
+  function dropRejected() { return outAll().then(function (a) { return tx('out', 'readwrite', function (st) { a.forEach(function (x) { if (x.rej) st.delete(x.id); }); }); }).then(emit); }
   root.addEventListener('online', function () { flush(); });
 
   root.BMApi = {
@@ -100,9 +141,12 @@
         throw e;
       });
     },
-    setUser: function (id) { uid = +id || 0; if (uid) { emit(); flush(); } },
+    setUser: function (id) { uid = +id || 0; emit(); if (uid) flush(); },
     flush: flush,
     outCount: outCount,
+    rejCount: rejCount,
+    exportOut: exportOut,
+    dropRejected: dropRejected,
     /* Вихід з облікового запису: стираємо все збережене для роботи без мережі на цьому пристрої. */
     clear: function () {
       uid = 0;

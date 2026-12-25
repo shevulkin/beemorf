@@ -9,7 +9,7 @@
  *
  * Змінили список SHELL чи логіку - піднімайте VERSION.
  */
-const VERSION = 'beemorf-v91';
+const VERSION = 'beemorf-v92';
 const SHELL = ['./', 'manifest.webmanifest', 'assets/css/app.css', 'assets/js/wing.js', 'assets/js/api.js', 'assets/js/editor.js',
   'assets/js/xlsx.js', 'assets/js/app.js', 'assets/js/objects.js', 'assets/js/objects-worker.js', 'assets/data/forms.json', 'assets/data/doc_forms.json', 'assets/icons/icon-192-2.png', 'assets/brand/logo-inline.svg', 'assets/brand/logo-inline-dark.svg', 'assets/brand/logo.svg', 'assets/brand/logo-dark.svg', 'assets/fonts/Montserrat-cyr.woff2', 'assets/fonts/Montserrat-lat.woff2',
   'assets/demo/AT-0001-031-003678-R.png', 'assets/demo/landmarks.webp', 'assets/demo/good_wing.webp'];
@@ -18,11 +18,27 @@ self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
 
-self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys()
-    .then((keys) => Promise.all(keys.filter((k) => k !== VERSION).map((k) => caches.delete(k))))
-    .then(() => self.clients.claim()));
-});
+/* Нова версія вмикається лише після того, як УСЯ оболонка завантажилась (addAll атомарний: обрив зв'язку = стара лишається).
+   Перед видаленням старого кешу переносимо з нього все, чого в новому немає: моделі розпізнавання, auto.js, воркери,
+   збережені сторінки. Інакше оновлення з мережею стерло б моделі, і без мережі розпізнавання вже не працювало б. (сайт 1.24.1) */
+async function carryOver() {
+  const cur = await caches.open(VERSION);
+  for (const k of await caches.keys()) {
+    if (k === VERSION || !/^beemorf-/.test(k)) continue;
+    try {
+      const old = await caches.open(k);
+      for (const r of await old.keys()) {
+        if (await cur.match(r)) continue;
+        const res = await old.match(r);
+        if (res) await cur.put(r, res);
+      }
+    } catch (er) { /* копіювання не вдалось - видаляємо як раніше */ }
+    await caches.delete(k);
+  }
+}
+self.addEventListener('activate', (e) => { e.waitUntil(carryOver().then(() => self.clients.claim())); });
+/* Поганий зв'язок: мережа ніби є, але не відповідає. Сторінку з копії віддаємо вже через 4 с, а не після хвилини очікування. */
+function timed(p, ms) { return new Promise((res, rej) => { const t = setTimeout(() => rej(new Error('timeout')), ms); p.then((v) => { clearTimeout(t); res(v); }, (er) => { clearTimeout(t); rej(er); }); }); }
 
 self.addEventListener('fetch', (e) => {
   const req = e.request;
@@ -36,10 +52,12 @@ self.addEventListener('fetch', (e) => {
   // Збережену копію беремо лише без мережі, щоб розпізнавання працювало офлайн у того, хто вже мав доступ на цьому пристрої.
   // При виході з облікового запису сторінка стирає ці копії (BMApi.clear).
   if (/^assets\/data\/wing_/.test(rel)) {
-    e.respondWith(fetch(req).then((res) => {
+    const net = fetch(req).then((res) => {
       if (res.ok) { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(req, copy)); }
       return res;
-    }).catch(() => caches.open(VERSION).then((c) => c.match(req, { ignoreSearch: true })).then((hit) => hit || Response.error())));
+    });
+    const saved = () => caches.open(VERSION).then((c) => c.match(req, { ignoreSearch: true }));
+    e.respondWith(saved().then((hit) => timed(net, hit ? 8000 : 120000).catch(() => hit || net).then((r) => r || Response.error())));
     return;
   }
 
@@ -47,10 +65,13 @@ self.addEventListener('fetch', (e) => {
   // Кожну сторінку зберігаємо за її адресою (без параметрів): без мережі відкривається та сама, а якщо її ще не відкривали - головна.
   if (req.mode === 'navigate') {
     const key = url.origin + url.pathname;
-    e.respondWith(fetch(req).then((res) => {
+    const net = fetch(req).then((res) => {
       if (res.ok && !res.redirected) { const a = res.clone(), b = res.clone(); caches.open(VERSION).then((c) => { c.put(key, a); if (rel === '') c.put('./', b); }); }
       return res;
-    }).catch(() => caches.open(VERSION).then((c) => c.match(key).then((hit) => hit || c.match('./')))));
+    });
+    const fromCache = () => caches.open(VERSION).then((c) => c.match(key).then((hit) => hit || c.match('./')));
+    e.respondWith(caches.open(VERSION).then((c) => c.match(key)).then((saved) => timed(net, saved ? 4000 : 30000)
+      .catch(() => fromCache().then((hit) => hit || net))));
     return;
   }
 
