@@ -1417,11 +1417,14 @@
       (H.lin ? (H.ssp ? ' · ' : '') + 'еволюційна лінія ' + esc(H.lin) : '') + (opts.line ? ' · лінія матки: ' + esc(opts.line) : '');
     // «Бакфаст» за самим крилом не пишемо (звіт 16): лише коли власник указав походження матки.
     if (opts.buck) lat += (lat ? ' · ' : '') + 'походження матки за даними власника: Бакфаст (за крилом не перевіряється)';
+    // 1.36.1: менше половини крил у нормі - помісь за такими крилами не оцінюємо і високої певності не пишемо.
+    var wide = window.BMHdRule.spread({ n: n, inN: H.inN });
+    if (wide && !opts.quick && H.hyb.k !== 'na') H.hyb = { k: 'na', t: 'Помісь не оцінюємо: крила зразка дуже різні (' + H.inN + ' з ' + n + ' у нормі). Перевірте, чи всі фото з однієї сімʼї.' };
     var hy = H.hyb, hyH = '<p class="hd-hy hd-' + hy.k + '"><b>' + esc(hy.t) + '</b>' + (hy.s ? ' <span>' + esc(hy.s) + '</span>' : '') +
       (hy.k !== 'na' ? ' <button type="button" class="hd-i" data-hdi="hy" aria-label="Як це рахується">i</button>' : '') + '</p>' +
       (hy.c ? '<p class="small muted hd-note">Бакфаст дає такий самий результат: за крилом їх не розрізнити.</p>' : '');
     // Головні індекси: КІ (Гетце), гантельний, дискоїдальне зміщення.
-    var ci = E.goe.mean, cis = H.w.map(function (x) { return x.r.ci_goetze; });
+    var ci = E.goe.mean, cis = H.w.map(function (x) { return x.r.ci_goetze; }), sp = window.BMHdRule.span(cis);   // шкала вміщає всі крила, не обрізає їх
     var bands = H.foc.map(function (o) { var bb = mainRows(o).filter(function (r) { return r.hasCi; }).map(ciGoe).filter(Boolean)[0]; return bb ? { lo: bb[0], hi: bb[1], col: HD_COL[o.rc.id] || '#888', name: raceUk(o.rc) } : null; }).filter(Boolean);
     var hv = H.w.map(hantel).filter(function (v) { return v != null; }), hm = stats(hv).mean;
     var wd = H.w.filter(function (x) { return x.r.ds_sign != null; }), pos = wd.length ? 100 * wd.filter(function (x) { return x.r.ds_sign > 0; }).length / wd.length : null;
@@ -1429,7 +1432,7 @@
     var row = function (name, val, sc, note) { return '<div class="hd-tile"><div class="hd-tn">' + name + (note ? ' <span>' + note + '</span>' : '') + '</div><div class="hd-tv">' + val + '</div>' + sc + '</div>'; };
     var leg = bands.map(function (x) { return '<span><i style="background:' + x.col + '"></i>' + esc(x.name.toLowerCase()) + '</span>'; }).join('');
     var ind = '<div class="hd-mt">' +
-      row('Кубітальний індекс', fmt(ci, 2) + ' <small>' + fmt(E.alp.mean, 1) + ' %</small>', hdScale(1.3, 3.2, bands, cis, ci)) +
+      row('Кубітальний індекс', fmt(ci, 2) + ' <small>' + fmt(E.alp.mean, 1) + ' %</small>', hdScale(Math.min(1.3, (sp ? sp.min : 9) - 0.1), Math.max(3.2, (sp ? sp.max : 0) + 0.1), bands, cis, ci)) +
       (hm != null ? row('Гантельний індекс', fmt(hm, 2), hdScale(0.75, 1.15, [{ lo: null, hi: 0.923, col: HD_COL.polis, name: 'темна лісова' }], hv, hm), 'попередньо') : '') +
       (DS_ON && pos != null ? row('Дискоїдальне зміщення', (n === 1 ? (pos ? '+' : wd[0].r.ds_sign < 0 ? '−' : '0') : '+ ' + Math.round(pos) + ' %'), hdScale(0, 100, [{ lo: 80, hi: null, col: HD_COL.steppe, name: 'степова, карпатська' }], [], pos), 'попередньо') : '') +
       '</div><p class="hd-leg">' + leg + '<span><i class="hd-dl"></i>зразок</span>' + (n > 1 ? '<span><i class="hd-tl"></i>окремі крила</span>' : '') + '</p>';
@@ -1437,7 +1440,7 @@
     return '<div class="hd hd-' + kl + '"><div class="hd-top"><h3>' + esc(title) + '</h3><span class="hd-bd">' + esc(badge) + '</span>' + share + '</div>' +
       (sub ? '<p class="small hd-sub">' + sub + '</p>' : '') + (lat ? '<p class="hd-lat">' + lat + '</p>' : '') +
       (opts.quick ? '<p class="small muted hd-note">Певність: низька. Крила дрібні, точки орієнтовні (' + n + ' ' + plural(n, 'крило', 'крила', 'крил') + '): це швидка перевірка, не висновок. Точніше буде, якщо сфотографувати скельце ближче або поправити точки вручну.</p>' :
-      '<p class="small muted hd-note">Певність: ' + (n >= 30 ? 'висока' : n >= 10 ? 'середня' : 'низька') + ', ' + (n === 1 ? 'одне крило' : n + ' ' + plural(n, 'крило', 'крила', 'крил')) + (n < 30 ? '. Що більше крил з однієї сімʼї, то точніше.' : '.') + '</p>') +
+      '<p class="small muted hd-note">Певність: ' + window.BMHdRule.certainty({ n: n, inN: H.inN }) + (wide ? ' (крила дуже різні)' : '') + ', ' + (n === 1 ? 'одне крило' : n + ' ' + plural(n, 'крило', 'крила', 'крил')) + (n < 30 ? '. Що більше крил з однієї сімʼї, то точніше.' : '.') + '</p>') +
       (opts.lab && n < ((S.limits && S.limits.hyb_min_wings) || 30) ? '<p class="small warn-t hd-note">Відхилення від наказу 234: крил менше ' + ((S.limits && S.limits.hyb_min_wings) || 30) + '. Рішення за науковим керівником.</p>' : '') +
       (n > 1 ? hyH : '') + '<div class="hd-body' + (cloud ? ' two' : '') + '"><div>' + ind + '</div>' + cloud + '</div></div>';
   }

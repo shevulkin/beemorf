@@ -19,4 +19,15 @@ r = V({ meanOk: true, inN: 30, n: 30, quick: true });
 check('орієнтовні точки - лише «попередньо»', !r.pass && r.badge === 'попередньо', r);
 r = V({ meanOk: true, inN: 30, n: 30, hits: 2 });
 check('дві раси - «норми перекриваються»', !r.pass, r);
+const R = ctx.BMHdRule;
+// Середнє завжди в межах мінімуму й максимуму тих самих крил (у т. ч. на штучній пробі з 5 повторюваних крил).
+const demo = [3.888, 1.966, 2.134, 1.966, 3.465, 3.888, 1.922, 2.134, 1.966, 3.888];
+for (const vals of [demo, [2.47], [2.1, 2.2, 2.3], Array.from({ length: 200 }, (_, i) => 1.5 + (i * 7919 % 211) / 100)]) {
+  const s = R.span(vals);
+  check('середнє в межах крил (' + vals.length + ')', s.mean >= s.min - 1e-12 && s.mean <= s.max + 1e-12, s);
+}
+check('порожній набір - без середнього', R.span([]) === null, null);
+check('0 з 30 у нормі - певність не «висока»', R.certainty({ n: 30, inN: 0 }) === 'низька', R.certainty({ n: 30, inN: 0 }));
+check('30 з 30 - певність висока', R.certainty({ n: 30, inN: 30 }) === 'висока', R.certainty({ n: 30, inN: 30 }));
+check('0 з 30 - розкидані', R.spread({ n: 30, inN: 0 }) === true, true);
 process.exit(fail ? 1 : 0);

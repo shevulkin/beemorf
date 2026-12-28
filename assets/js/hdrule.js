@@ -14,5 +14,20 @@
     }
     return { badge: '✗ не проходить', kl: 'low', pass: false };
   }
-  root.BMHdRule = { verdict: verdict };
+  /* Межі й середнє того самого набору крил: шкала будується так, щоб усі крила й середнє на ній було видно. */
+  function span(vals) {
+    var v = (vals || []).filter(function (x) { return typeof x === 'number' && isFinite(x); });
+    if (!v.length) return null;
+    var mn = Math.min.apply(null, v), mx = Math.max.apply(null, v), t = 0; v.forEach(function (x) { t += x; });
+    return { n: v.length, min: mn, max: mx, mean: t / v.length };
+  }
+  /* Крила «розкидані»: у нормі названої раси менше половини. Тоді ні висока певність, ні «ознак помісі немає» не годяться. */
+  function spread(o) { return !!(o && o.n > 1 && o.inN != null && o.inN * 2 < o.n); }
+  function certainty(o) {
+    o = o || {};
+    if (o.quick) return 'низька';
+    if (spread(o)) return 'низька';
+    return o.n >= 30 ? 'висока' : o.n >= 10 ? 'середня' : 'низька';
+  }
+  root.BMHdRule = { verdict: verdict, span: span, spread: spread, certainty: certainty };
 })(this);
