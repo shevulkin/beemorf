@@ -1054,3 +1054,9 @@ tr[data-pl].sel td, li[data-pl].sel { background: rgba(21,101,192,.14); box-shad
 #cf.card { padding: .8rem 1rem; margin-top: .5rem; }
 #cf.form { gap: .5rem 1rem; }
 .kpis-c + .callout, #cls:empty { margin-top: .4rem; }
+/* Налаштування вкладками (1.34.0) */
+.st-tabs { padding: 0 0 .5rem; }
+.st-g { border: 1px solid var(--line); border-radius: var(--r); background: var(--card); padding: .8rem 1rem; margin: 0; }
+.st-f { gap: .6rem 1.2rem; }
+.st-f .help { font-size: .8rem; }
+.st-save { position: sticky; bottom: 0; background: var(--bg); padding: .5rem 0; align-items: center; z-index: 5; }

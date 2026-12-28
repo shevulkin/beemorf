@@ -28,7 +28,7 @@
    path[0] — кінчик, останній — основа. */
 (function (root, factory) { if (typeof module === 'object' && module.exports) module.exports = factory(); else root.BMObjects = factory(); })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
-  var VERSION = '0.5.0', WORK = 1600;
+  var VERSION = '0.6.0', WORK = 1600;
 
   /* ---------- базові операції ---------- */
   function planes(id, work) { // зменшення усередненням до WORK по довшому боці; три канали Float32
@@ -52,13 +52,15 @@
       for (y = 0; y < h; y++) { if (y + r < h) { s += t[(y + r) * w + x]; n++; } if (y - r - 1 >= 0) { s -= t[(y - r - 1) * w + x]; n--; } o[y * w + x] = s / n; } }
     return o;
   }
-  function pctl(a, p) { var b = Float32Array.from(a).sort(); return b.length ? b[Math.min(b.length - 1, Math.floor(p * b.length))] : 0; }
+  function kth(b, n, k) { // k-те за величиною, без повного сортування
+    var l = 0, r = n - 1; while (l < r) { var v = b[(l + r) >> 1], i = l, j = r; while (i <= j) { while (b[i] < v) i++; while (b[j] > v) j--; if (i <= j) { var t = b[i]; b[i] = b[j]; b[j] = t; i++; j--; } } if (k <= j) r = j; else if (k >= i) l = i; else break; } return b[k]; }
+  function pctl(a, p) { var n = a.length; return n ? kth(Float32Array.from(a), n, Math.min(n - 1, Math.floor(p * n))) : 0; }
   function med(a) { return pctl(a, 0.5); }
   function background(a, w, h, cell) { // фон = 70-й перцентиль яскравості у вікні 3×3 клітинок, білінійно
-    var gw = Math.max(1, Math.ceil(w / cell)), gh = Math.max(1, Math.ceil(h / cell)), G = new Float32Array(gw * gh);
+    var gw = Math.max(1, Math.ceil(w / cell)), gh = Math.max(1, Math.ceil(h / cell)), G = new Float32Array(gw * gh), V = new Float32Array((cell + 1) * (cell + 1) + 9);
     for (var gy = 0; gy < gh; gy++) for (var gx = 0; gx < gw; gx++) {
-      var v = []; for (var y = Math.max(0, (gy - 1) * cell); y < Math.min(h, (gy + 2) * cell); y += 3) for (var x = Math.max(0, (gx - 1) * cell); x < Math.min(w, (gx + 2) * cell); x += 3) v.push(a[y * w + x]);
-      G[gy * gw + gx] = pctl(v, 0.7);
+      var n = 0; for (var y = Math.max(0, (gy - 1) * cell); y < Math.min(h, (gy + 2) * cell); y += 3) for (var x = Math.max(0, (gx - 1) * cell); x < Math.min(w, (gx + 2) * cell); x += 3) V[n++] = a[y * w + x];
+      G[gy * gw + gx] = kth(V, n, Math.min(n - 1, Math.floor(0.7 * n)));
     }
     var o = new Float32Array(w * h);
     for (y = 0; y < h; y++) { var fy = Math.min(gh - 1, Math.max(0, y / cell - 0.5)), y0 = Math.floor(fy), y1 = Math.min(gh - 1, y0 + 1), ty = fy - y0;
@@ -173,6 +175,49 @@
         kk = Math.max(0, Math.min(kmax, kk)); return b + 2 * a * kk; } };
   }
 
+  /* ---------- картка для калібрування мікроскопа: бліда шкала з поділкою 0,5 мм, а поруч паралельна дюймова (1/20 дюйма = 1,27 мм) ----------
+     Окремих рисок на такому фото майже не видно, тому шукаємо період у смугах. Дві шкали з відношенням кроків 2,54 разом не бувають випадково. */
+  function findCard(pl) {
+    var w = pl.w, h = pl.h, N = w * h, g = new Float32Array(N), i, k, x, y, W = 100, HOP = 50, RAT = 2.54; for (i = 0; i < N; i++) g[i] = (pl.c[0][i] + pl.c[1][i] + pl.c[2][i]) / 3;
+    var hist = new Float32Array(90); for (y = 2; y < h - 2; y += 2) for (x = 2; x < w - 2; x += 2) { i = y * w + x; var gx = g[i + 2] - g[i - 2], gy = g[i + 2 * w] - g[i - 2 * w], m = Math.hypot(gx, gy); if (m < 25) continue; hist[Math.floor(((Math.atan2(gy, gx) * 180 / Math.PI + 360) % 90))] += Math.min(m, 80); }
+    var sm = []; for (i = 0; i < 90; i++) { sm.push(0); for (k = -2; k <= 2; k++) sm[i] += hist[(i + k + 90) % 90]; }
+    var T0 = [], ord = sm.map(function (v, i) { return [v, i]; }).sort(function (a, b) { return b[0] - a[0]; }); ord.some(function (o) { if (T0.every(function (t) { var d = Math.abs(t - o[1]); return Math.min(d, 90 - d) > 4; })) T0.push(o[1]); return T0.length >= 2; });
+    var win = new Float32Array(W), ws = 0; for (i = 0; i < W; i++) { win[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * (i + 0.5) / W); ws += win[i]; }
+    function basis(P) { var c = new Float32Array(W), s = new Float32Array(W); for (var i = 0; i < W; i++) { c[i] = win[i] * Math.cos(2 * Math.PI * i / P); s[i] = win[i] * Math.sin(2 * Math.PI * i / P); } return [c, s]; }
+    var Ps = [], B1 = [], B2 = []; for (var P = 3.4; P < 8.2; P *= 1.03) { Ps.push(P); B1.push(basis(P)); }
+    var D = Math.ceil(Math.hypot(w, h)), best = null;
+    function row(ux, uy, rho, hp) { // смуга 7 пікс. завширшки вздовж (ux,uy) на відстані rho від центру
+      var o = new Float32Array(D), ok = new Uint8Array(D), nx = -uy, ny = ux; for (var t = 0; t < D; t++) { var X = w / 2 + ux * (t - D / 2) + nx * rho, Y = h / 2 + uy * (t - D / 2) + ny * rho; if (X < 4 || Y < 4 || X > w - 5 || Y > h - 5) continue; var s = 0; for (var q = -3; q <= 3; q += 2) s += g[((Y + ny * q + 0.5) | 0) * w + ((X + nx * q + 0.5) | 0)]; o[t] = s / 4; ok[t] = 1; }
+      var c = new Float64Array(D + 1), n = new Int32Array(D + 1); for (t = 0; t < D; t++) { c[t + 1] = c[t] + o[t]; n[t + 1] = n[t] + ok[t]; } var z = new Float32Array(D); for (t = 0; t < D; t++) if (ok[t]) { var a = Math.max(0, t - hp), b = Math.min(D, t + hp + 1); z[t] = Math.max(-25, Math.min(25, o[t] - (c[b] - c[a]) / (n[b] - n[a]))); } return z; }
+    function power(z, t0, b) { var a = 0, c = 0; for (var i = 0; i < W; i++) { a += z[t0 + i] * b[0][i]; c += z[t0 + i] * b[1][i]; } return (a * a + c * c) * 2 / (ws * ws); }
+    function spec(z, t0, e) { var o = new Float32Array(Ps.length); for (var i = 0; i < Ps.length; i++) o[i] = power(z, t0, B1[i]) / e; return o; }
+    function energy(z, t0) { var e = 0; for (var i = 0; i < W; i++) e += z[t0 + i] * z[t0 + i] * win[i]; return e / ws + 1; }
+    T0.forEach(function (t0) { [0, 90].forEach(function (ad) { var th = (t0 + 0.5 + ad) * Math.PI / 180, ux = Math.cos(th), uy = Math.sin(th), nW = Math.floor((D - W) / HOP) + 1, L = [], half = (Math.abs(ux) * h + Math.abs(uy) * w) / 2;
+      for (var rho = -half + 6; rho < half - 6; rho += 4) { var z = row(ux, uy, rho, 7), Q = []; for (var j = 0; j < nW; j++) { var e = energy(z, j * HOP); Q.push(e < 5 ? null : 0); if (e < 5) continue; if (j % 2 === 0) Q[j] = spec(z, j * HOP, e); }
+        for (j = 1; j < nW; j += 2) if (Q[j] === 0) { var A = Q[j - 1], C = Q[j + 1], go = (A && Math.max.apply(null, A) > 0.3) || (C && Math.max.apply(null, C) > 0.3); Q[j] = go ? spec(z, j * HOP, e = energy(z, j * HOP)) : null; }
+        for (j = 0; j + 4 <= nW; j++) { if (!Q[j] || !Q[j + 1] || !Q[j + 2] || !Q[j + 3]) continue; for (var p = 1; p < Ps.length - 1; p++) { var s = 0; for (k = 0; k < 4; k++) { var qq = Q[j + k]; s += Math.max(qq[p], qq[p - 1], qq[p + 1]); } s /= 4; if (s > 0.3) L.push({ s: s, rho: rho, j: j, p: p }); } } }
+      L.sort(function (a, b) { return b.s - a.s; }); var use = []; L.some(function (c) { if (!use.some(function (u) { return Math.abs(u.rho - c.rho) < 9 && Math.abs(u.p - c.p) < 3; })) use.push(c); return use.length >= 14; });
+      use.forEach(function (c) { var tm = c.j * HOP + 1.5 * HOP + W / 2 - D / 2, mx = w / 2 + ux * tm - uy * c.rho, my = h / 2 + uy * tm + ux * c.rho, top = null; // точніше: кут, місце, крок
+        for (var da = -2.5; da <= 2.51; da += 0.5) { var t2 = th + da * Math.PI / 180, vx = Math.cos(t2), vy = Math.sin(t2), r0 = -(mx - w / 2) * vy + (my - h / 2) * vx, a0 = Math.round((mx - w / 2) * vx + (my - h / 2) * vy + D / 2 - 1.5 * HOP - W / 2); if (a0 < 0 || a0 + 3 * HOP + W > D) continue;
+          for (var dr = -4; dr <= 4; dr += 2) { var z = row(vx, vy, r0 + dr, 7), M = [], k; for (k = 0; k < 4; k++) M.push(spec(z, a0 + k * HOP, energy(z, a0 + k * HOP))); for (var p = 1; p < Ps.length - 1; p++) { var s = 0; for (k = 0; k < 4; k++) s += Math.max(M[k][p], M[k][p - 1], M[k][p + 1]) / 4; if (!top || s > top.s) top = { s: s, p: p, th: t2, ux: vx, uy: vy, rho: r0 + dr, a0: a0 }; } } }
+        if (!top || top.s < 0.5) return; var mm = Ps[top.p] * 2, SP = 3 * HOP + W; top.s2 = 0;
+        for (var ds = 2.7 * mm; ds <= 3.35 * mm; ds += 1) [-1, 1].forEach(function (sg) { var z = row(top.ux, top.uy, top.rho + sg * ds, 12), e = 0, i; for (i = 0; i < SP; i++) e += z[top.a0 + i] * z[top.a0 + i]; e = e / SP + 1; if (e < 3) return;
+          for (var f = 0.965; f <= 1.036; f += 0.007) { var pp = Ps[top.p] * RAT * f, a = 0, b = 0; for (i = 0; i < SP; i++) { a += z[top.a0 + i] * Math.cos(2 * Math.PI * i / pp); b += z[top.a0 + i] * Math.sin(2 * Math.PI * i / pp); } var v = (a * a + b * b) * 2 / SP / SP / e; if (v > top.s2) { top.s2 = v; top.dmm = ds / mm; top.P2 = pp; } } });
+        top.P = Ps[top.p]; top.score = top.s * top.s2; if (top.s2 > 0.15 && (!best || top.score > best.score)) best = top; }); }); });
+    if (!best) return null;
+    // положення рисок уздовж шкали за фазою: крок трохи змінюється через нахил фото
+    var Z = row(best.ux, best.uy, best.rho, 7); function dem(t0, P) { var a = 0, c = 0; for (var i = 0; i < W; i++) { var f = 2 * Math.PI * (t0 + i) / P, v = -Z[t0 + i] * win[i]; a += v * Math.cos(f); c += v * Math.sin(f); } return { q: (a * a + c * c) * 2 / ws / ws / energy(Z, t0), ph: Math.atan2(c, a) }; }
+    function loc(t0, P0) { var b = null; for (var f = 0.96; f <= 1.0401; f += 0.005) { var d = dem(t0, P0 * f); if (!b || d.q > b.q) { b = d; b.P = P0 * f; } } var m = t0 + W / 2, n = Math.round(m / b.P - b.ph / 2 / Math.PI); b.t = (n + b.ph / 2 / Math.PI) * b.P; return b; }
+    var m0 = best.a0 + Math.round(1.5 * HOP), s0 = loc(m0, best.P), K = [0], X = [s0.t]; [-1, 1].forEach(function (dir) { var k = 0, t = s0.t, P = s0.P, bad = 0; for (var g2 = 0; g2 < 60; g2++) { var st = Math.max(3, Math.round(20 / P)), tn = t + dir * st * P, a0 = Math.round(tn - W / 2); if (a0 < 0 || a0 + W > D) break; var d = loc(a0, P); k += dir * st; var q = d.t + Math.round((tn - d.t) / d.P) * d.P; if (d.q < 0.25 || Math.abs(q - tn) > 0.3 * P) { t = tn; if (++bad > 2) break; continue; } bad = 0; K.push(k); X.push(q); t = q; P = 0.6 * P + 0.4 * d.P; } });
+    if (K.length < 5) return null; var k0 = Math.min.apply(null, K), k1 = Math.max.apply(null, K); if (k1 - k0 < 24 || k1 - k0 > 84) return null; K = K.map(function (k) { return (k - k0) / 2; }); // у міліметрах
+    var c = polyfit(K, X, K.length >= 8 ? 2 : 1), rs = X.map(function (v, i) { return Math.abs(v - c[0] - c[1] * K[i] - (c[2] || 0) * K[i] * K[i]); }); best.res = med(rs); best.mm = (k1 - k0) / 2; best.coef = [c[0], c[1], c[2] || 0]; best.D = D; best.w = w; best.h = h;
+    return best; }
+  function cardRuler(b, w, h) { // той самий вигляд, що й у findRuler; k — міліметри
+    var c = [b.coef[0] - b.D / 2 + w / 2 * b.ux + h / 2 * b.uy, b.coef[1], b.coef[2]], mm = b.mm, v = -w / 2 * b.uy + h / 2 * b.ux + b.rho, s0 = c[1], s1 = c[1] + 2 * c[2] * mm;
+    var pts = []; for (var k = 0; k <= mm; k += mm / 8) { var p = c[0] + c[1] * k + c[2] * k * k; pts.push({ x: p * b.ux - v * b.uy, y: p * b.uy + v * b.ux, k: k, len: 1.6 * c[1] }); }
+    return { card: true, ticks: 2 * mm + 1, span: mm, coef: c, n: [b.ux, b.uy], kmax: mm, confirmed: true, tilt: Math.abs(s1 - s0) / Math.min(s0, s1), pts: pts, score: 2 * mm,
+      at: function (x, y) { var p = x * b.ux + y * b.uy, a = c[2], B = c[1], q = c[0] - p, D = B * B - 4 * a * q, kk = Math.abs(a) < 1e-9 ? -q / B : D < 0 ? mm / 2 : (-B + Math.sqrt(D)) / (2 * a); kk = Math.max(0, Math.min(mm, kk)); return B + 2 * a * kk; } }; }
+
   /* ---------- сталі номери ---------- */
   function place(r, s, f) { r.poly = s.poly.map(function (p) { return [+((p[0] + 0.5) * f).toFixed(1), +((p[1] + 0.5) * f).toFixed(1)]; });
     r.cx = +((r.poly[0][0] + r.poly[2][0]) / 2).toFixed(1); r.cy = +((r.poly[0][1] + r.poly[2][1]) / 2).toFixed(1); r.angleDeg = r.angle; r.boxLengthPx = +(s.len * f).toFixed(1); return r; }
@@ -206,8 +251,8 @@
     var S = res.scale; if (!S || !S.pxPerMm) return null; var g = S.local; if (!g) return S.pxPerMm; var h = res.workScale / 2, p = (x - h) * g.n[0] + (y - h) * g.n[1], a = g.c[2], b = g.c[1], c = g.c[0] - p, D = b * b - 4 * a * c, k = Math.abs(a) < 1e-9 ? -c / b : D < 0 ? g.kmax / 2 : (-b + Math.sqrt(D)) / (2 * a); k = Math.max(0, Math.min(g.kmax, k)); return (b + 2 * a * k) / (S.tickMm || 1); }
   function toMm(o, res, ends) { // ends — похибка обох кінців разом, пікс. оригіналу
     var S = res.scale, mid = o.path[o.path.length >> 1], sc = localScale(res, mid[0], mid[1]); o.comparable = false; o.digits = 1; o.lengthMm = o.errMm = null; if (!sc) { if (o.status === 'range') o.status = 'ok'; return o; }
-    var lab = o.prep === 'labium', rel = S.source === 'calibration' ? Math.hypot(S.relErr, S.scaleTol || 0.001) : lab ? Math.hypot(S.relErr || 0, S.kind === 'fine' ? 0.003 : 0.01, 0.3 * (S.tilt || 0)) : Math.hypot(S.relErr || 0, 0.02), mm = o.lengthPx / sc;
-    o.lengthMm = +mm.toFixed(lab ? 3 : 2); o.errMm = +Math.hypot(ends / sc, rel * mm).toFixed(lab ? 3 : 2); if (o.status === 'range') o.status = 'ok';
+    var lab = o.prep === 'labium', rel = S.source === 'calibration' ? Math.hypot(S.relErr, S.scaleTol || 0.001) : lab ? Math.hypot(S.relErr || 0, S.kind === 'fine' ? 0.003 : 0.01, 0.3 * (S.tilt || 0)) : Math.hypot(S.relErr || 0, S.card ? 0.03 : 0.02), mm = o.lengthPx / sc;
+    o.lengthMm = +mm.toFixed(lab ? 3 : 2); o.errMm = +Math.hypot(ends / sc, rel * mm, S.repeat || 0).toFixed(lab ? 3 : 2); if (o.status === 'range') o.status = 'ok';
     if (o.status === 'ok' && (mm < (lab ? 4.5 : 3.5) || mm > 8.5)) o.status = 'range'; if (lab) o.digits = o.errMm <= 0.05 ? 2 : 1;
     o.comparable = lab && o.status === 'ok' && !o.partial && o.errMm <= 0.1; return o; }
   function snap(o) { return { status: o.status, points: o.points, path: o.path, lengthPx: o.lengthPx, lengthMm: o.lengthMm, errMm: o.errMm, digits: o.digits, comparable: o.comparable }; }
@@ -216,7 +261,7 @@
     var o, P = points.map(r1), W = res.width, H = res.height; opts = opts || {}; if (P.length < 2 || P.some(function (p) { return !isFinite(p[0]) || !isFinite(p[1]); })) return { error: 'points_required' };
     if (obj) { o = copy(obj); if (o.auto === undefined) o.auto = snap(obj); }
     else { var last = 0; res.objects.forEach(function (q) { if (q.kind === 'proboscis') last = Math.max(last, q.n || 0); }); o = { kind: 'proboscis', prep: res.prep, conf: 1, count: 1, status: 'ok', n: last + 1, label: '\u0425' + (last + 1), auto: null }; }
-    o.manual = true; o.points = P; o.pointsAuto = false; var c = curve(P); o.lengthPx = arc(c); o.path = c.map(r1).reverse(); if (o.lengthPx < 2) return { error: 'too_short' };
+    o.manual = true; delete o.suspect; o.points = P; o.pointsAuto = false; var c = curve(P); o.lengthPx = arc(c); o.path = c.map(r1).reverse(); if (o.lengthPx < 2) return { error: 'too_short' };
     var a = P[0], b = P[P.length - 1]; o.bend = +(o.lengthPx / Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1]))).toFixed(3); o.status = 'ok';
     var near = function (p) { return p[0] < 3 || p[1] < 3 || p[0] > W - 4 || p[1] > H - 4; }; o.partial = !!(o.auto && (o.auto.status === 'cut' || o.auto.status === 'tip_hidden')) || near(a) || near(b); // видно не весь хоботок
     if (!obj) { var ux = (b[0] - a[0]) / Math.hypot(b[0] - a[0], b[1] - a[1]) || 0, uy = (b[1] - a[1]) / Math.hypot(b[0] - a[0], b[1] - a[1]) || 0, t0 = 1e9, t1 = -1e9, s0 = 1e9, s1 = -1e9, w = o.lengthPx * 0.08; c.forEach(function (p) { var t = p[0] * ux + p[1] * uy, s = -p[0] * uy + p[1] * ux; t0 = Math.min(t0, t); t1 = Math.max(t1, t); s0 = Math.min(s0, s); s1 = Math.max(s1, s); });
@@ -250,7 +295,7 @@
   }
 
   /* ---------- хоботки ---------- */
-  var T = { rat: 0.36, dark: 0.62, amb: 0.42, ambD: 0.13, loA: 0.24, loD: 0.08, coreFrac: 0.12, coreLen: 0.18, coreFill: 0.45, tail: 0.21, minLen: 45, ridge: 0.09, base: 0.42, ratio: 1.45 };
+  var T = { rat: 0.36, dark: 0.62, amb: 0.42, ambD: 0.13, loA: 0.24, loD: 0.08, coreFrac: 0.12, coreLen: 0.18, coreFill: 0.45, tail: 0.21, minLen: 45, ridge: 0.09, base: 0.42, ratio: 1.45, ca: 0.02, near: 0.12, pale: 0.3 };
   function distIn(m, w, h) { // відстань до краю маски (фаска 3-4)
     var D = new Float32Array(w * h), x, y, i, v; for (y = 0; y < h; y++) for (x = 0; x < w; x++) { i = y * w + x; if (!m[i]) continue; v = 1e6;
       if (!x || !y) v = 1; else { v = Math.min(D[i - 1] + 1, D[i - w] + 1, D[i - w - 1] + 1.34); if (x < w - 1) v = Math.min(v, D[i - w + 1] + 1.34); } D[i] = v; }
@@ -317,6 +362,10 @@
     return best;
   }
 
+  function thickest(px, w) { // найтовща частина тіла, коли темне все: там підборіддя
+    var s = shape(px, w), W = s.box[2] - s.box[0] + 3, H = s.box[3] - s.box[1] + 3, m = new Uint8Array(W * H), id = {}; px.forEach(function (p) { var x = p % w, j = ((p - x) / w - s.box[1] + 1) * W + x - s.box[0] + 1; m[j] = 1; id[j] = p; });
+    var D = distIn(m, W, H), mx = 0, o = [], i; for (i = 0; i < D.length; i++) mx = Math.max(mx, D[i]); for (i = 0; i < D.length; i++) if (m[i] && D[i] > 0.6 * mx) o.push(i); m.fill(0); o.forEach(function (j) { m[j] = 1; });
+    var L = comps(m, W, H).list.sort(function (a, b) { return b.length - a.length; })[0] || []; return L.map(function (j) { return id[j]; }); }
   /* ---------- крила: лише рамки-кандидати; чи це справді крило, вирішує auto.js ---------- */
   function wings(pl, d, taken, rulerMask) {
     var w = pl.w >> 1, h = pl.h >> 1, n = w * h, a = new Float32Array(n), v = new Float32Array(n), x, y, i;
@@ -438,11 +487,9 @@
   }
   function scaleOut(S, t) { S = withTick(S, t); return { source: 'ruler', kind: S.kind, needTick: !t, tickMm: S.tickMm, tickPx: S.tickPx, ticks: S.ticks, divisions: S.divisions, conf: S.conf, light: !!S.light, tilt: +S.tilt.toFixed(4), pxPerMm: S.pxPerMm, relErr: S.relErr, points: S.line.map(r1), mm: S.mm, local: S.local || undefined }; }
 
-  function detect(id, opts) {
-    if (opts && opts.prep === 'labium') { var lab = labium(id, opts), big = Math.max(id.width, id.height); if (lab.scaleSource === 'calibration' || lab.objects.some(function (o) { return o.status === 'ok' && o.lengthPx > 0.08 * big || o.status !== 'cut' && o.boxLengthPx > 0.3 * big; })) return lab;
-      var wh = detect(id, null); if (!wh.objects.some(function (o) { return o.kind === 'proboscis'; })) return lab; wh.fallback = 'whole'; wh.scaleWarning = lab.scaleWarning; return wh; } // на фото не препарат, а цілі хоботки
+  function whole(id, opts, fine) { // fine — очікувана довжина хоботка в пікселях: другий, збільшений прохід лише по скельцю
     var t0 = Date.now(), pl = planes(id), w = pl.w, h = pl.h, N = w * h, f = pl.f, i;
-    var ruler = findRuler(pl), raw = densities(pl), d = raw.map(function (a) { return boxBlur(a, w, h, 1); });
+    var ruler = fine ? null : findRuler(pl), raw = densities(pl), d = raw.map(function (a) { return boxBlur(a, w, h, 1); });
     var rm = new Uint8Array(N), dk = new Uint8Array(N), am = new Uint8Array(N), lo = new Uint8Array(N);
     for (i = 0; i < N; i++) { var r = d[0][i], b = d[2][i]; dk[i] = r > T.dark ? 1 : 0; am[i] = dk[i] || (b > T.amb && b - r > T.ambD && b - r > T.rat * b) ? 1 : 0; lo[i] = am[i] || (b > T.loA && b - r > T.loD && b - r > T.rat * b) ? 1 : 0; }
     if (ruler) { // смугу з рисками прибираємо, щоб цифри й риски не ставали об'єктами
@@ -458,23 +505,33 @@
       var big = cs2.filter(function (p) { return p.length > 0.35 * cs2[0].length; }), k0 = shape(cs2[0], w);
       var ta = 0, tn = 0; px.forEach(function (p) { if (d[0][p] <= T.dark) { ta += d[2][p] - d[0][p]; tn++; } }); ta = tn ? ta / tn : 0;
       var edge = s.box[0] < 3 || s.box[1] < 3 || s.box[2] > w - 4 || s.box[3] > h - 4;
-      var F = { n: px.length, frac: cn / px.length, coreLen: k0.len / s.len, fill: cs2[0].length / (k0.len * k0.wid), tail: ta, ratio: s.len / k0.len, cores: big.length, x: s.x, y: s.y, len: s.len };
+      var F = { fl: px.length / (s.len * s.wid), n: px.length, frac: cn / px.length, coreLen: k0.len / s.len, fill: cs2[0].length / (k0.len * k0.wid), tail: ta, ratio: s.len / k0.len, cores: big.length, x: s.x, y: s.y, len: s.len };
       var isP = F.frac > T.coreFrac && F.frac < 0.8 && F.coreLen > T.coreLen && F.tail > T.tail && F.ratio > T.ratio && F.fill > T.coreFill;
       isP = isP && s.len >= T.minLen && !(edge && (F.frac > 0.5 || F.ratio < 1.8));
-      if (!isP) { reject.push(F); return; }
+      if (!isP && fine && !edge && s.len > 0.5 * fine && s.len < 1.7 * fine && s.len / s.wid > 1.5) { // поруч уже знайдено хоботки: приймаємо й тьмяніші, де бурштин ледь видно; чорнило маркера синє
+        var ca = 0, cm = 0; px.forEach(function (p) { ca += d[2][p] - d[0][p]; cm = Math.max(cm, d[2][p] - d[0][p]); }); F.ca = ca / px.length; F.cm = cm; if (F.ca > T.ca) { isP = true; F.weak = true; } }
+      if (isP && fine) { var bl = 0; px.forEach(function (p) { if (d[2][p] - d[0][p] < -0.12) bl++; }); F.blue = bl / px.length; if (F.blue > 0.12) isP = false; } // синє: чорнило або значки на екрані
+      if (F.tail > 0.5 && F.fl > 0.66) { isP = false; F.pic = true; } // яскравий суцільний прямокутник: кольорова картинка на екрані-підсвітці
+      if (!isP) { F.edge = edge; reject.push(F); return; }
       out.push({ F: F, s: s, px: px, big: big, edge: edge });
     });
     // два підборіддя, що злиплися боками, дають одне темне тіло: шукаємо другу «вершину» товщини або площу значно більшу за сусідів
     var ar = out.filter(function (o) { return o.big.length === 1 && !o.edge; }).map(function (o) { return o.big[0].length; }), mA = ar.length >= 4 ? pctl(ar, 0.4) : 0;
-    out.forEach(function (o) { if (o.big.length !== 1) return; var k = lobes(o.big[0], w); if (mA && o.big[0].length > 1.6 * mA) k = Math.max(k, 2); o.nCore = k; });
-    var busy = 0; for (i = 0; i < N; i++) busy += dk[i]; busy /= N;
+    out.forEach(function (o) { if (o.big.length !== 1) return; var k = lobes(o.big[0], w); if (mA && o.big[0].length > (fine ? 2.4 : 1.6) * mA) k = Math.max(k, 2); o.nCore = k; });
+    if (fine) { // тонкі й бліді тіла, у яких темного підборіддя майже не видно
+      var m2 = new Uint8Array(N), m3 = new Uint8Array(N); for (i = 0; i < N; i++) { m2[i] = d[0][i] > T.pale || am[i] ? 1 : 0; m3[i] = m2[i] || lo[i] || d[2][i] > T.pale ? 1 : 0; } var B2 = comps(grow(m2, m3, w, h), w, h), used = {}; out.forEach(function (o) { o.px.forEach(function (p) { used[B2.lab[p]] = 1; }); });
+      B2.list.forEach(function (px, j) { if (used[j + 1] || px.length < 4 * fine) return; var s = shape(px, w); if (s.len < 0.55 * fine || s.len > 1.7 * fine || s.len / s.wid < 1.5 || s.len / s.wid > 9 || s.box[0] < 3 || s.box[1] < 3 || s.box[2] > w - 4 || s.box[3] > h - 4) return;
+        var ca = 0, tn = 0, ta = 0; px.forEach(function (p) { var c = d[2][p] - d[0][p]; ca += c; if (d[0][p] <= T.dark) { ta += c; tn++; } }); ca /= px.length; if (ca < T.ca || ca > 0.6) return; var cr = thickest(px, w); if (cr.length < 9) return;
+        out.push({ F: { n: px.length, frac: 1, tail: tn ? ta / tn : 0, ratio: 2, ca: ca, weak: true, x: s.x, y: s.y, len: s.len }, s: s, px: px, big: [cr], edge: false }); }); }
+    var busy = 0, mine = new Uint8Array(N); for (i = 0; i < N; i++) busy += dk[i]; busy /= N; out.forEach(function (o) { o.px.forEach(function (p) { mine[p] = 1; }); });
+    var near = function (o) { var b = o.s.box, e = Math.round(0.3 * o.s.len), n = 0, c = 0; for (var y = Math.max(0, b[1] - e); y <= Math.min(h - 1, b[3] + e); y += 2) for (var x = Math.max(0, b[0] - e); x <= Math.min(w - 1, b[2] + e); x += 2) { var p = y * w + x; if (mine[p]) continue; n++; c += dk[p]; } return n ? c / n : 0; };
     var objects = out.map(function (o) {
       var r = { kind: 'proboscis', prep: 'whole', comparable: false, digits: 1, box: o.s.box.map(function (v) { return Math.round(v * f); }), angle: +(o.s.t * 180 / Math.PI).toFixed(1), status: 'ok', count: Math.max(o.big.length, o.nCore || 1), lengthPx: null, lengthMm: null, errMm: null, path: null, _F: o.F }; place(r, o.s, f);
       if (o.edge) { r.status = 'cut'; return r; }
       if (r.count > 1) { r.status = 'touching'; return r; }
-      var m = measure(o.px, o.big[0], w, h, raw);
+      var cr = o.big[0]; if (o.F.frac > 0.6) { var tb = thickest(o.px, w); if (tb.length > 8) cr = tb; } var m = measure(o.px, cr, w, h, raw);
       r.path = m.path.map(function (p) { return [+((p[0] + 0.5) * f).toFixed(1), +((p[1] + 0.5) * f).toFixed(1)]; }); r.lengthPx = m.len * f; r.bend = +m.bend.toFixed(3);
-      if (m.bend > 1.2) r.status = 'bent';
+      if (m.bend > 1.2) r.status = 'bent'; if (busy > 0.07 && (fine ? near(o) > T.near : o.s.len < 90 || near(o) > 0.04)) r.status = 'background';
       var tp = m.path[0], own = B.lab[o.px[0]], hid = 0; for (var yy = -7; yy <= 7; yy++) for (var xx = -7; xx <= 7; xx++) { var X = Math.round(tp[0]) + xx, Y = Math.round(tp[1]) + yy; if (X < 0 || Y < 0 || X >= w || Y >= h) continue; var lb = B.lab[Y * w + X]; if (lb && lb !== own && B.list[lb - 1].length > 25) hid++; }
       if (hid > 4 && r.status === 'ok') r.status = 'tip_hidden';
       if (ruler) { var mid = m.path[m.path.length >> 1], sc = ruler.at(mid[0], mid[1]); r.lengthMm = +(m.len / sc).toFixed(2); r.errMm = +Math.hypot(5 / sc, 0.02 * m.len / sc).toFixed(2); if (r.status === 'ok' && (r.lengthMm < 3.5 || r.lengthMm > 8.5)) r.status = 'range'; }
@@ -482,13 +539,37 @@
     });
     objects = number(objects).map(addPoints);
     var tk = new Uint8Array(N); out.forEach(function (o) { var b = o.s.box; for (var y = Math.max(0, b[1] - 8); y <= Math.min(h - 1, b[3] + 8); y++) for (var x = Math.max(0, b[0] - 8); x <= Math.min(w - 1, b[2] + 8); x++) tk[y * w + x] = 1; });
-    wings(pl, d, tk, rm).forEach(function (s) { objects.push({ kind: 'wing', box: s.box.map(function (v) { return Math.round(v * 2 * f); }), angle: +(s.t * 180 / Math.PI).toFixed(1), status: 'candidate', _F: s }); });
-    if (busy > 0.07) objects.forEach(function (o) { if (o.kind === 'proboscis' && o.status === 'ok') o.status = 'background'; });
+    if (!fine) wings(pl, d, tk, rm).forEach(function (s) { objects.push({ kind: 'wing', box: s.box.map(function (v) { return Math.round(v * 2 * f); }), angle: +(s.t * 180 / Math.PI).toFixed(1), status: 'candidate', _F: s }); });
     objects.forEach(function (o) { // conf 0..1: наскільки впевнено це об'єкт цього виду
-      var F = o._F; o.conf = o.kind === 'wing' ? 0.5 : +Math.max(0.3, Math.min(1, 0.5 + (F.tail - T.tail) * 2 + (F.ratio - T.ratio) * 0.1 - (busy > 0.07 ? 0.3 : 0))).toFixed(2); if (!opts || !opts.debug) delete o._F; });
+      var F = o._F; o.conf = o.kind === 'wing' ? 0.5 : +Math.max(0.3, Math.min(1, 0.5 + (F.tail - T.tail) * 2 + (F.ratio - T.ratio) * 0.1 - (o.status === 'background' ? 0.3 : 0))).toFixed(2); if (!opts || !opts.debug) delete o._F; });
     return { version: VERSION, busy: +busy.toFixed(3), ms: Date.now() - t0, width: id.width, height: id.height, objects: objects, rejected: opts && opts.debug ? reject : undefined,
-      prep: 'whole', workScale: f, scale: ruler && { pxPerMm: +(ruler.at(w / 2, h / 2) * f).toFixed(3), relErr: 0, source: 'ruler', kind: 'ruler', needTick: false, tickMm: 1, tickPx: +(ruler.at(w / 2, h / 2) * f).toFixed(3), ticks: ruler.ticks, divisions: ruler.kmax, conf: ruler.confirmed ? 0.9 : 0.6, tilt: +ruler.tilt.toFixed(4), points: [ruler.pts[0], ruler.pts[ruler.pts.length - 1]].map(function (p) { return r1([p.x * f, p.y * f]); }), mm: ruler.kmax, local: { n: ruler.n, c: ruler.coef.map(function (v) { return v * f; }), kmax: ruler.kmax } },
-      ruler: ruler && { pxPerMm: +(ruler.at(w / 2, h / 2) * f).toFixed(2), ticks: ruler.ticks, mm: ruler.kmax, confirmed: ruler.confirmed, tilt: +ruler.tilt.toFixed(3), line: [ruler.pts[0], ruler.pts[ruler.pts.length - 1]].map(function (p) { return [p.x * f, p.y * f]; }) } };
+      prep: 'whole', workScale: f, scale: ruler && outScale(ruler, pl), ruler: ruler && outRuler(ruler, pl),
+      _hue: med(out.map(function (o) { return o.F.tail; })), _seeds: out.map(function (o) { return o.s; }).concat(reject.filter(function (F) { return !F.pic && F.tail > T.tail && F.frac < 0.8 && F.len > 24 && F.len < 0.15 * Math.max(w, h); })).map(function (q) { return { x: q.x, y: q.y, len: q.len }; }) };
   }
-  return { VERSION: VERSION, detect: detect, calibrate: calibrate, edit: edit, reset: reset, scaleFromPoints: scaleFromPoints, rescale: rescale, setTick: setTick, curve: curve, _: { T: T, open: open, planes: planes, findRuler: findRuler, findScale: findScale, scaleFrom: scaleFrom, erase: erase, densities: densities, comps: comps, shape: shape, boxBlur: boxBlur, pctl: pctl, med: med } };
+  function zoomed(d, x0, y0, x1, y1, s) { // вирізка зі збільшенням (або зменшенням до робочого розміру)
+    var w = Math.round((x1 - x0) * s), h = Math.round((y1 - y0) * s), o = new Uint8ClampedArray(w * h * 4), D = d.data, W = d.width; for (var y = 0; y < h; y++) { var Y = Math.min(d.height - 1.001, Math.max(0, y0 + (y + 0.5) / s - 0.5)), b = Y | 0, ty = Y - b;
+      for (var x = 0; x < w; x++) { var X = Math.min(W - 1.001, Math.max(0, x0 + (x + 0.5) / s - 0.5)), a = X | 0, tx = X - a, p = (b * W + a) * 4, q = (y * w + x) * 4; for (var k = 0; k < 3; k++) o[q + k] = (D[p + k] * (1 - tx) + D[p + 4 + k] * tx) * (1 - ty) + (D[p + W * 4 + k] * (1 - tx) + D[p + W * 4 + 4 + k] * tx) * ty; o[q + 3] = 255; } }
+    return { width: w, height: h, data: o }; }
+  function detectWhole(id, opts) {
+    var t0 = Date.now(), r = whole(id, opts), f = r.workScale, S = r._seeds, H = r._hue; delete r._seeds; delete r._hue; var isP = function (o) { return o.kind === 'proboscis'; };
+    if (S.length >= 4 && med(S.map(function (q) { return q.len; })) < 90) { // хоботки дрібні: вирізаємо скельце й збільшуємо
+      var ml = med(S.map(function (q) { return q.len; })), xs = S.map(function (q) { return q.x; }), ys = S.map(function (q) { return q.y; }), e = 1.6 * ml, x0 = Math.max(0, (Math.min.apply(null, xs) - e) * f), y0 = Math.max(0, (Math.min.apply(null, ys) - e) * f), x1 = Math.min(id.width, (Math.max.apply(null, xs) + e) * f), y1 = Math.min(id.height, (Math.max.apply(null, ys) + e) * f);
+      var s = Math.min(Math.max(1 / f, 2), 110 / (ml * f), 1600 / Math.max(x1 - x0, y1 - y0)); if (s * f > 1.15) { var z = zoomed(id, x0, y0, x1, y1, s), q = whole(z, opts, ml * f * s), mx = function (p) { return [+(p[0] / s + x0).toFixed(1), +(p[1] / s + y0).toFixed(1)]; };
+        if (q.objects.filter(isP).length > r.objects.filter(isP).length) { q.objects = q.objects.filter(isP); q.objects.forEach(function (o) { o.box = [Math.round(o.box[0] / s + x0), Math.round(o.box[1] / s + y0), Math.round(o.box[2] / s + x0), Math.round(o.box[3] / s + y0)]; o.poly = o.poly.map(mx); var c = mx([o.cx, o.cy]); o.cx = c[0]; o.cy = c[1]; o.boxLengthPx = +(o.boxLengthPx / s).toFixed(1); if (o.path) o.path = o.path.map(mx); if (o.lengthPx) o.lengthPx /= s; });
+          r.objects = number(q.objects).map(addPoints).concat(r.objects.filter(function (o) { return !isP(o); })); r.zoom = +s.toFixed(2); r.workScale = 1 / s; r.rejected = q.rejected; } } }
+    var P1 = r.objects.filter(isP); if (P1.length && P1.length < 8 && H > 0.4 && med(P1.map(function (o) { return o.boxLengthPx; })) < 0.08 * Math.max(id.width, id.height)) r.objects = r.objects.filter(function (o) { return !isP(o); }); // кілька дрібних яскравих плям — не хоботки
+    if (r.scale && r.ruler.ticks < 20 && r.objects.filter(isP).length < 3 && r.objects.length >= 3) r.scale = r.ruler = null; // рівний ряд крил схожий на риски
+    if (!r.scale && r.objects.filter(isP).length >= 3) { var pl = planes(id), b = findCard(pl); if (b) { r.scale = outScale(cardRuler(b, pl.w, pl.h), pl); r.ruler = outRuler(cardRuler(b, pl.w, pl.h), pl); } }
+    if (r.scale && r.zoom) r.scale.repeat = 0.4; // дрібні хоботки: розбіжність двох знімків того самого скельця, мм
+    if (r.scale) r.objects.forEach(function (o) { if (isP(o) && o.lengthPx) toMm(o, r, ends(o, r)); });
+    var L = r.objects.filter(function (o) { return isP(o) && o.status === 'ok' && o.lengthPx; }).map(function (o) { return o.lengthPx; }); if (L.length >= 8) { var m = med(L); r.objects.forEach(function (o) { if (isP(o) && o.status === 'ok' && o.lengthPx && Math.abs(o.lengthPx / m - 1) > 0.25) o.suspect = true; }); } // помітно відрізняється від сусідів: перевірити точки
+    r.ms = Date.now() - t0; return r; }
+  function outScale(R, pl) { var f = pl.f, m = +(R.at(pl.w / 2, pl.h / 2) * f).toFixed(3); return { pxPerMm: m, relErr: 0, source: 'ruler', kind: 'ruler', card: R.card || undefined, needTick: false, tickMm: 1, tickPx: m, ticks: R.ticks, divisions: R.kmax, conf: R.confirmed ? 0.9 : 0.6, tilt: +R.tilt.toFixed(4), points: [R.pts[0], R.pts[R.pts.length - 1]].map(function (p) { return r1([p.x * f, p.y * f]); }), mm: R.kmax, local: { n: R.n, c: R.coef.map(function (v) { return v * f; }), kmax: R.kmax } }; }
+  function outRuler(R, pl) { var f = pl.f; return { pxPerMm: +(R.at(pl.w / 2, pl.h / 2) * f).toFixed(2), ticks: R.ticks, mm: R.kmax, confirmed: R.confirmed, tilt: +R.tilt.toFixed(3), line: [R.pts[0], R.pts[R.pts.length - 1]].map(function (p) { return [p.x * f, p.y * f]; }) }; }
+  function detect(id, opts) {
+    if (!opts || opts.prep !== 'labium') return detectWhole(id, opts);
+    var big = Math.max(id.width, id.height), wh = null; if (!opts.scale) { wh = detectWhole(id, null); var P = wh.objects.filter(function (o) { return o.kind === 'proboscis'; }); if (P.length >= 5 && med(P.map(function (o) { return o.boxLengthPx; })) < 0.15 * big) { wh.fallback = 'whole'; return wh; } } // багато дрібних цілих хоботків: препарат під мікроскопом так не виглядає
+    var lab = labium(id, opts); if (lab.scaleSource === 'calibration' || lab.objects.some(function (o) { return o.status === 'ok' && o.lengthPx > 0.08 * big || o.status !== 'cut' && o.boxLengthPx > 0.3 * big; })) return lab;
+    if (!wh) wh = detectWhole(id, null); if (!wh.objects.some(function (o) { return o.kind === 'proboscis'; })) return lab; wh.fallback = 'whole'; wh.scaleWarning = lab.scaleWarning; return wh; } // на фото не препарат, а цілі хоботки
+  return { VERSION: VERSION, detect: detect, calibrate: calibrate, edit: edit, reset: reset, scaleFromPoints: scaleFromPoints, rescale: rescale, setTick: setTick, curve: curve, _: { T: T, open: open, planes: planes, findRuler: findRuler, findCard: findCard, findScale: findScale, scaleFrom: scaleFrom, erase: erase, densities: densities, comps: comps, shape: shape, boxBlur: boxBlur, pctl: pctl, med: med } };
 });

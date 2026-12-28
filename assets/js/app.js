@@ -414,6 +414,21 @@
   }
   /* Кілька крил на одному фото. auto.js 4.3: ділянки рахуються паралельно в кількох тимчасових потоках (manyPlan → manyOne → manyFinish),
      прогрес - готові ділянки з усіх. Старіший модуль або збій - один потік, як раніше. Скасування зупиняє всі потоки. */
+  /* Скільки ділянок-крил на фото (auto.js manyPlan, менше секунди). Рахуємо у фоновому потоці пулу; без нього - 0 (звичайний шлях). */
+  function planCount(img) {
+    if (!autoAvailable() || !window.BMAuto.manyPlan) return Promise.resolve(0);
+    var p = poolGet(); if (!p) return Promise.resolve(0);
+    p.busy = true;
+    return new Promise(function (res) {
+      var id = ++awSeq, c = document.createElement('canvas');
+      c.width = img.naturalWidth; c.height = img.naturalHeight;
+      var x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0); var d = x.getImageData(0, 0, c.width, c.height); c.width = c.height = 0;
+      var dog = setTimeout(function () { p.busy = false; delete p.wait[id]; res(0); }, 15000);
+      p.wait[id] = function (m) { if (m.progress) return false; clearTimeout(dog); p.busy = false; res(m.result && m.result.length ? m.result.length : 0); };
+      var u = autoUrls();
+      try { p.w.postMessage({ id: id, plan: true, autoUrl: u.autoUrl, modelUrl: u.modelUrl, image: d }, [d.data.buffer]); } catch (e) { p.w.postMessage({ id: id, plan: true, autoUrl: u.autoUrl, modelUrl: u.modelUrl, image: d }); }
+    });
+  }
   function detectManyData(data, onProg) {
     var B = window.BMAuto;
     if (B && B.manyPlan && B.manyOne && B.manyFinish && window.Worker) return detectManyPar(data, onProg).catch(function (e) { if (e && e.message === 'cancel') throw e; return detectManyOne(data, onProg); });
@@ -847,6 +862,8 @@
   var rCost = 0;
   function run() {
     if (manyBusy) return;
+    // Скельце (1.34.0): коли поодинокі фото дораховано, беремо фото, де швидкий план знайшов кілька крил.
+    if (!nRun) { var mq = Q.items.filter(function (x) { return x.st === 'manyq'; })[0]; if (mq) { mq.st = 'need'; runMany(mq); if (manyBusy) return; } }
     var started = false;
     while (nRun < (autoAvailable() ? poolK() : 1)) {
       var it = Q.items.filter(function (x) { return x.st === 'wait'; })[0];
@@ -868,9 +885,14 @@
         var p = 14 + 74 * f;
         setStage(it, p < 40 ? 'search' : p < 58 ? 'landmarks' : 'check', p < 40 ? (p - 14) / 26 : p < 58 ? (p - 40) / 18 : (p - 74) / 4);
       }, 200);
-      return (document.hidden ? Promise.resolve() : tick()).then(function () { setStage(it, 'search', 0); return autoDetect(img, function (stage, f) { real = true; setStage(it, stage, f); }); })
+      // Спершу швидкий план (≈0,6 с): якщо на фото кілька крил, це скельце - одразу паралельний розбір усіх крил,
+      // без повільного пошуку «одного крила» (на скельці він тривав понад хвилину).
+      return (document.hidden ? Promise.resolve() : tick()).then(function () { return single() ? 0 : planCount(img); }).then(function (nc) {
+        if (nc >= 3) { it.multi = true; it.planN = nc; return { _many: true }; }
+        setStage(it, 'search', 0); return autoDetect(img, function (stage, f) { real = true; setStage(it, stage, f); }); })
         .then(function (r) { clearInterval(timer); setStage(it, 'classify', 0); return autoAvailable() && window.BMAuto.ready ? window.BMAuto.ready().then(function () { return r; }, function () { return r; }) : r; });
     }).then(function (r) {
+      if (r && r._many) { clearInterval(timer); it.st = 'manyq'; it.stageTxt = 'Скельце: крил ' + it.planN + ', чекає розбору'; return; }
       if (r && r.landmarks) { it.landmarks = r.landmarks; it.asp = (r.info && r.info.aspectFix) || null; it.st = r.reliable ? 'ok' : 'check'; it.info = r.info; it.warn = r.warning; it.atyp = !!r.atyp; it.noRace = !r.raceOk && !r.atyp; it.raceNote = r.raceNote; it.ciWeak = !!r.ciWeak; it.ciNote = r.ciNote; it.multi = !!r.many; } else { it.st = 'need'; it.reason = r && r.reason; it.info = r && r.info; }
       calc(it); it.pct = 100;
     }).catch(function () { it.st = 'need'; it.bad = true; })
@@ -2948,13 +2970,17 @@
       // Звичайний режим: менше двох крил - це не скельце. Режим «скельце» без жодного виміряного крила: показуємо невиміряні з причинами.
       if (ws.length < 2 && !opts.force) { out.single = true; return out; }
       if (!ws.length && !out.skipped.length) { out.single = true; return out; }
+      // 1.34.0: невиміряні крила скельця теж зберігаємо (номер К, рамка, мініатюра), щоб точки можна було поставити вручну.
+      if (opts.force) { var have = {}; ws.forEach(function (w) { have[w.label] = 1; });
+        cands.filter(function (c) { return c.status === 'not_measurable' && !have[c.label] && c.poly && c.poly.length; }).forEach(function (c) { ws.push({ label: c.label, n: parseInt(String(c.label).replace(/\D+/g, ''), 10) || 1e8, landmarks: null, info: {} }); });
+        out.skipped = []; }
       ws.sort(function (a, b) { return (a.n || 1e9) - (b.n || 1e9); });
       LOCAL[sha] = f;
       var W = img.naturalWidth, H = img.naturalHeight;
       return ws.reduce(function (pr, w, k) {
         return pr.then(function () {
           var lab = w.label || ('К' + (k + 1)), n = parseInt(lab.replace(/\D+/g, ''), 10) || (k + 1);
-          var cd = cands.filter(function (c) { return c.label === lab; })[0], P = cd && cd.poly ? cd.poly : w.landmarks.filter(Boolean);
+          var cd = cands.filter(function (c) { return c.label === lab; })[0], P = cd && cd.poly ? cd.poly : (w.landmarks || []).filter(Boolean);
           var xs = P.map(function (p) { return p[0]; }), ys = P.map(function (p) { return p[1]; });
           var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs), y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys), pd = 0.08 * Math.max(x1 - x0, y1 - y0);
           var box = [Math.max(0, x0 - pd), Math.max(0, y0 - pd), Math.min(W, x1 + pd), Math.min(H, y1 + pd)].map(function (v) { return Math.round(v * 10) / 10; });
@@ -2962,8 +2988,8 @@
           var cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(cw * kk)); cv.height = Math.max(1, Math.round(ch * kk));
           var cx = cv.getContext('2d'); cx.imageSmoothingQuality = 'high'; cx.drawImage(img, box[0], box[1], cw, ch, 0, 0, cv.width, cv.height);
           return new Promise(function (r2) { cv.toBlob(r2, 'image/webp', 0.82); }).then(function (thumb) {
-            var lm = w.landmarks.map(function (p) { return p ? [+(+p[0]).toFixed(2), +(+p[1]).toFixed(2)] : null; }), info = w.info || {};
-            var atyp = (info.issues || []).indexOf('atypical') >= 0, ok = w.raceOk !== false || atyp;
+            var lm = w.landmarks ? w.landmarks.map(function (p) { return p ? [+(+p[0]).toFixed(2), +(+p[1]).toFixed(2)] : null; }) : null, info = w.info || {};
+            var atyp = (info.issues || []).indexOf('atypical') >= 0, ok = !!lm && (w.raceOk !== false || atyp);
             var fd = new FormData();
             fd.append('thumb', thumb, 'thumb.webp'); fd.append('sha256', sha); fd.append('width', W); fd.append('height', H); fd.append('mime', f.type);
             fd.append('orig_name', f.name); fd.append('rel_path', f.webkitRelativePath || ''); fd.append('side', opts.side || 'R'); fd.append('px_per_mm', opts.ppm || '');
@@ -3047,8 +3073,8 @@
       var archOf = function (f) { return arch ? arch.replace(/[\\/]+$/, '') + (arch.indexOf('\\') >= 0 ? '\\' : '/') + f.name : ''; };
       var prog = function (p, t) { var b = qs('.progress i', st); if (b) b.style.width = Math.round(p * 100) + '%'; if (t) { var e = qs('.up-t', st); if (e) e.textContent = t; } };
       // Скельце: усі крила одного фото. Фото, з якого вже збережено стільки крил, скільки знайшли минулого разу, вдруге не розбираємо (продовження після F5).
-      var slide = function (f, h) {
-        return slideWings(f, id, { side: qs('#f-side').value, ppm: qs('#f-ppm').value, arch: archOf(f), force: many }, prog).then(function (o) {
+      var slide = function (f, h, frc) {
+        return slideWings(f, id, { side: qs('#f-side').value, ppm: qs('#f-ppm').value, arch: archOf(f), force: many || !!frc }, prog).then(function (o) {
           if (o.single && many) { slideSkip.push(f.name + ': крил не знайдено'); return 'done'; }
           if (o.single) return 'single';
           okN += o.saved.length; qN += o.queued; dupN += o.dup; roughN += o.rough; slideN++;
@@ -3072,9 +3098,13 @@
           if (h && have[h] && !(frames[h] && frames[h] < (+lsGet('bm-slide-' + h) || 1e9))) { dupN++; return null; }
           if (h && !frames[h]) have[h] = { sha256: h };
           if (many || frames[h]) return slide(f, h).then(function (r) { return r === 'done' ? null : wingFromFile(f, prog); });
-          return wingFromFile(f, prog).then(function (w) {
+          // 1.34.0: спершу швидкий план; кілька крил на фото - одразу як скельце, без повільного пошуку одного крила.
+          var u0 = URL.createObjectURL(f), tried = false;
+          return loadImage(u0).then(planCount, function () { return 0; }).then(function (nc) { URL.revokeObjectURL(u0); tried = nc >= 3;
+            if (nc >= 3) return slide(f, h, true).then(function (r) { return r === 'done' ? null : wingFromFile(f, prog); });
+            return wingFromFile(f, prog); }).then(function (w) {
             // Звичайний режим, але на фото схоже кілька крил: пробуємо як скельце.
-            if (w && (w.wingLike || 0) >= 2 && window.BMAuto && window.BMAuto.detectMany) return slide(f, h).then(function (r) { return r === 'done' ? null : w; });
+            if (w && !tried && (w.wingLike || 0) >= 2 && window.BMAuto && window.BMAuto.detectMany) return slide(f, h).then(function (r) { return r === 'done' ? null : w; });
             return w;
           });
         }).then(function (w) {
@@ -5467,15 +5497,21 @@
     BMApi.get('/admin/settings').then(function (d) {
       var groups = {};
       d.items.forEach(function (s) { (groups[s.group] = groups[s.group] || []).push(s); });
-      host.innerHTML = '<form id="st">' + Object.keys(groups).map(function (g) {
-        return '<fieldset><legend>' + esc(g) + '</legend><div class="form">' + groups[g].map(function (s) {
+      // Групи вкладками (1.34.0): одна форма, видно одну групу; «Зберегти» зберігає все.
+      var gk = Object.keys(groups), cur = gk.indexOf(S.setTab) >= 0 ? S.setTab : gk[0];
+      host.innerHTML = '<div class="op-tabs st-tabs" role="tablist">' + gk.map(function (g) { return '<button type="button" role="tab" class="ob-tab' + (g === cur ? ' on' : '') + '" aria-selected="' + (g === cur) + '" data-stg="' + esc(g) + '">' + esc(g) + ' <span class="muted small">' + groups[g].length + '</span></button>'; }).join('') + '</div>' +
+        '<form id="st">' + gk.map(function (g) {
+        return '<fieldset class="st-g" data-stb="' + esc(g) + '"' + (g === cur ? '' : ' hidden') + '><legend class="sr-only">' + esc(g) + '</legend><div class="form cols st-f">' + groups[g].map(function (s) {
           if (s.type === 'bool') return '<label class="check"><input type="checkbox" name="' + s.key + '"' + (s.value === '1' ? ' checked' : '') + '> ' + esc(s.label) + '</label>' +
             (s.help ? '<div class="help small muted">' + esc(s.help) + '</div>' : '');
           if (s.type === 'select') return selectField(s.key, s.label, s.value, s.options, { help: s.help });
           if (s.type === 'secret') return field(s.key, s.label, '', { type: 'password', placeholder: s.is_set ? 'задано; залиште порожнім, щоб не змінювати' : 'не задано', help: s.help });
           return field(s.key, s.label, s.value, { type: s.type === 'number' ? 'number' : 'text', textarea: s.type === 'textarea', help: s.help });
         }).join('') + '</div></fieldset>';
-      }).join('') + '<div class="btns"><button class="btn primary">Зберегти налаштування</button></div></form>';
+      }).join('') + '<div class="btns st-save"><button class="btn primary">Зберегти налаштування</button><span class="small muted">зберігаються всі вкладки</span></div></form>';
+      qsa('[data-stg]', host).forEach(function (b) { b.addEventListener('click', function () { S.setTab = b.getAttribute('data-stg');
+        qsa('[data-stg]', host).forEach(function (x) { x.classList.toggle('on', x === b); x.setAttribute('aria-selected', String(x === b)); });
+        qsa('[data-stb]', host).forEach(function (x) { x.hidden = x.getAttribute('data-stb') !== S.setTab; }); }); });
       qs('#st').addEventListener('submit', function (e) {
         e.preventDefault();
         BMApi.post('/admin/settings', formData(qs('#st'))).then(function () { toast('Збережено'); return loadMe(); }).catch(fail);
