@@ -1158,3 +1158,6 @@ details.hd-more > summary { font-size: .85rem; }
 .sub-c h3 { font-size: .95rem; }
 .sub-c .btn { font-size: .85rem; padding: .35rem .8rem; }
 .hd-hy.hd-na, .hd-hy.hd-na b { font-size: .8rem; font-weight: 400; }
+/* 1.37.0: точки як у DeepWings - фото крила під сірим фільтром і світлі проколи; кілець і номерів немає */
+.pin-svg { display: block; width: 100%; max-width: 380px; height: auto; border-radius: 8px; background: #6b6b6b; }
+.wc-mean, .wc-num { display: none; }

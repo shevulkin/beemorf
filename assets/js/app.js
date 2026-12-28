@@ -580,7 +580,7 @@
       '<div style="height:.6rem"></div>' +
       c.subspecies.slice(0, 4).filter(function (x, i) { return i === 0 || x.p >= 0.005; }).map(function (x) { return bar(sspName(x.name), x.p); }).join('') +
       '<p class="small muted" style="margin-bottom:0">Геометрична морфометрія 19 точок, лінійний дискримінантний аналіз на еталоні Nawrocka et al. 2018 ' +
-      '(1832 крила, 187 сімей, 25 підвидів). Українських карпатської й степової бджіл в еталоні немає, тож для них це найближчі підвиди, а не висновок.</p></div>';
+      '(1832 крила, 187 сімей, 25 підвидів). Карпатської й української бджіл в еталоні немає, тож для них це найближчі підвиди, а не висновок.</p></div>';
   }
   // Пауза між крилами, щоб сторінка лишалася чуйною на телефоні.
   /* Пауза, щоб браузер устиг намалювати сторінку. У фоновій вкладці таймери гальмуються до разу на хвилину, тож там не чекаємо. */
@@ -615,7 +615,7 @@
       'результат зʼявляється одразу. Фото не залишають ваш пристрій.', 'Upload one or more photos of the right forewing. The 19 landmarks are placed automatically and results appear at once. Photos never leave your device.')) + '</p>' +
       verTag() +
       (autoAvailable() ? '' : '<div class="callout">' + L('Модуль розпізнавання крила не завантажився. Оновіть сторінку.', 'The wing recognition module did not load. Reload the page.') + '</div>') +
-      '<div class="drop" id="q-drop"><p><b>' + L('Перетягніть фото сюди', 'Drop photos here') + '</b><br><span class="small muted">' + (single() ? 'JPG або PNG, одне фото' : L('JPG або PNG, можна багато фото або цілу папку', 'JPG or PNG, many photos or a whole folder')) + '</span></p>' +
+      '<div class="drop" id="q-drop"><p><b>' + L('Перетягніть фото сюди', 'Drop photos here') + '</b><br><span class="small muted">' + (single() ? 'JPG або PNG, одне фото' : L('JPG або PNG, можна багато фото або цілу папку', 'JPG or PNG, many photos or a whole folder')) + '</span> <button type="button" class="hd-i" id="q-tips" title="Як фотографувати" aria-label="Як фотографувати">i</button></p>' +
       '<div class="btns" style="justify-content:center">' +
       '<label class="btn primary">' + (single() ? 'Обрати фото крила' : L('Обрати фото', 'Choose photos')) + '<input type="file" accept="image/*"' + (single() ? '' : ' multiple') + ' id="q-file" hidden></label>' +
       '<label class="btn"' + (single() ? ' style="display:none"' : '') + '>' + L('Вибрати папку', 'Choose folder') + '<input type="file" webkitdirectory directory multiple id="q-dir" hidden></label>' +
@@ -658,6 +658,12 @@
       });
     }
     qs('#q-file').addEventListener('change', function () { add(this.files); this.value = ''; });
+    qs('#q-tips').addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation();
+      alertBox('Як фотографувати крила', '<ul class="small">' +
+        '<li>Світло крізь матову плівку, кальку або LED-панель. Не голий екран телефона чи монітора.</li>' +
+        '<li>Телефон на опорі, 10–15 см до скельця, без зуму.</li>' +
+        '<li>Торкніться крил на екрані, щоб навести фокус.</li>' +
+        '<li>Передавайте фото файлом (пошта, диск), не через месенджер: він стискає фото.</li></ul>'); });
     qs('#q-dir').addEventListener('change', function () {
       var fs = Array.prototype.slice.call(this.files || []).sort(function (a, b) { return (a.webkitRelativePath || a.name).localeCompare(b.webkitRelativePath || b.name); });
       add(fs); this.value = '';
@@ -1166,7 +1172,14 @@
      Наказ і монографія дають КІ за Алпатовим (%), чинна методика за Гетце (a/b). Хоботок, тергіти й дзеркальце
      з фото крила не виміряти, тому це підказка, а не висновок. */
   // Норми приходять з сервера (/me → ua_norms), адміністратор редагує їх у «Адміністрування → Норми рас».
-  function normsOf() { return S.norms && S.norms.races ? S.norms : { races: [], sources: [] }; }
+  /* 1.37.0: на екранах сайту - «українська» (не «українська степова»): так просив Євген. Повна назва з наказу 234 лишається
+     в нормах (адмінка, збереження) і в офіційних бланках, які формує сервер; тут - лише копія для показу. */
+  var NV = { src: null, out: null };
+  function normsOf() {
+    if (!(S.norms && S.norms.races)) return { races: [], sources: [] };
+    if (NV.src !== S.norms) { NV.src = S.norms; NV.out = Object.assign({}, S.norms, { races: S.norms.races.map(function (r) { return r.id === 'steppe' ? Object.assign({}, r, { name: 'українська' }) : r; }) }); }
+    return NV.out;
+  }
   function dsOkN(g, pos, neg) {
     var e = 1e-6;
     return !((g.pos_min != null && pos < g.pos_min - e) || (g.pos_max != null && pos > g.pos_max + e) ||
@@ -1411,7 +1424,7 @@
     var vd = window.BMHdRule.verdict({ hits: H.hits.length, unk: H.unk, quick: !!opts.quick, meanOk: H.meanOk && pass, inN: H.inN, n: n }), badge = vd.badge, kl = vd.kl;
     var title = H.unk ? 'Імовірно, інший підвид або гібрид' : nm;
     var sub = H.unk ? 'Найближча раса: ' + esc(raceUk(b.rc).toLowerCase()) + '. ' : '';
-    if (H.steppeLike) sub += 'Кубітальний індекс поза нормою наказу (55–60 %), але збігається з сучасними вимірами степової. ';
+    if (H.steppeLike) sub += 'Кубітальний індекс поза нормою наказу (55–60 %), але збігається з сучасними вимірами української. ';
     var share = H.inN != null ? '<span class="hd-pc"' + (H.prim ? ' title="Норма: ' + esc(H.prim.src.name || '') + '"' : '') + '><b>' + H.inN + ' з ' + n + '</b> крил у межах норми КІ</span>' : '';
     var lat = (H.ssp ? '<i>' + esc(sspName(H.ssp)) + '</i>' + (SSP_UK[H.ssp] ? ' (' + esc(SSP_UK[H.ssp]) + ')' : '') : '') +
       (H.lin ? (H.ssp ? ' · ' : '') + 'еволюційна лінія ' + esc(H.lin) : '') + (opts.line ? ' · лінія матки: ' + esc(opts.line) : '');
@@ -1434,9 +1447,9 @@
     var ind = '<div class="hd-mt">' +
       row('Кубітальний індекс', fmt(ci, 2) + ' <small>' + fmt(E.alp.mean, 1) + ' %</small>', hdScale(Math.min(1.3, (sp ? sp.min : 9) - 0.1), Math.max(3.2, (sp ? sp.max : 0) + 0.1), bands, cis, ci)) +
       (hm != null ? row('Гантельний індекс', fmt(hm, 2), hdScale(0.75, 1.15, [{ lo: null, hi: 0.923, col: HD_COL.polis, name: 'темна лісова' }], hv, hm), 'попередньо') : '') +
-      (DS_ON && pos != null ? row('Дискоїдальне зміщення', (n === 1 ? (pos ? '+' : wd[0].r.ds_sign < 0 ? '−' : '0') : '+ ' + Math.round(pos) + ' %'), hdScale(0, 100, [{ lo: 80, hi: null, col: HD_COL.steppe, name: 'степова, карпатська' }], [], pos), 'попередньо') : '') +
+      (DS_ON && pos != null ? row('Дискоїдальне зміщення', (n === 1 ? (pos ? '+' : wd[0].r.ds_sign < 0 ? '−' : '0') : '+ ' + Math.round(pos) + ' %'), hdScale(0, 100, [{ lo: 80, hi: null, col: HD_COL.steppe, name: 'українська, карпатська' }], [], pos), 'попередньо') : '') +
       '</div><p class="hd-leg">' + leg + '<span><i class="hd-dl"></i>зразок</span>' + (n > 1 ? '<span><i class="hd-tl"></i>окремі крила</span>' : '') + '</p>';
-    var cloud = n >= 3 && opts.cloud !== false && !opts.quick ? hdCloud(H.w) : '';
+    var cloud = opts.cloud !== false ? hdCloud(H.w) : '';
     return '<div class="hd hd-' + kl + '"><div class="hd-top"><h3>' + esc(title) + '</h3><span class="hd-bd">' + esc(badge) + '</span>' + share + '</div>' +
       (sub ? '<p class="small hd-sub">' + sub + '</p>' : '') + (lat ? '<p class="hd-lat">' + lat + '</p>' : '') +
       (opts.quick ? '<p class="small muted hd-note">Певність: низька. Крила дрібні, точки орієнтовні (' + n + ' ' + plural(n, 'крило', 'крила', 'крил') + '): це швидка перевірка, не висновок. Точніше буде, якщо сфотографувати скельце ближче або поправити точки вручну.</p>' :
@@ -1447,8 +1460,47 @@
   function hdCloud(w) {
     var seen = {}, list = w.filter(function (x) { var L0 = x.landmarks && mL(x); if (!L0 || L0.some(function (p) { return !p; })) return false;
       var key = L0.map(function (p) { return Math.round(p[0]) + ',' + Math.round(p[1]); }).join(';'); if (seen[key]) return false; seen[key] = 1; return true; });
+    if (!list.length) return '';
+    // 1.37.0: як у DeepWings - справжнє фото крила під легким сірим фільтром і світлі проколи в точках усіх крил зразка.
+    var ref = list.filter(function (x) { var P = pinOf(x); return P && P.pts && P.pts.length === 19 && P.pts.every(Boolean); })[0];
+    if (ref) return '<div class="hd-cl">' + pinView(pinOf(ref), list.map(function (x) { return x === ref ? null : mL(x); })) + '</div>';
     if (list.length < 3) return '';
     return '<div class="hd-cl">' + wingCloud(list.map(function (x) { return { L: mL(x), label: x.file || x.label || '', href: x.href }; })) + '</div>';
+  }
+  /* Фото крила для «проколів»: на «Крилі» - сам файл людини, у пробі - мініатюра з сервера (вирізка рамки). Точки - у пікселях фото. */
+  function pinOf(x) {
+    if (x.pin) return x.pin;
+    if (x.src && x.landmarks && x.w && x.h && !x.demo) return { src: x.src, box: [0, 0, x.w, x.h], pts: x.landmarks };
+    return null;
+  }
+  /* Подібність (зсув, поворот, масштаб) набору точок A на B, найменші квадрати. */
+  function simFit(A, B) {
+    var n = 0, a0 = [0, 0], b0 = [0, 0];
+    A.forEach(function (p, k) { if (!p || !B[k]) return; n++; a0[0] += p[0]; a0[1] += p[1]; b0[0] += B[k][0]; b0[1] += B[k][1]; });
+    if (n < 3) return null; a0 = [a0[0] / n, a0[1] / n]; b0 = [b0[0] / n, b0[1] / n];
+    var nr = 0, ni = 0, dd = 0;
+    A.forEach(function (p, k) { if (!p || !B[k]) return; var a = p[0] - a0[0], b = p[1] - a0[1], c = B[k][0] - b0[0], d = B[k][1] - b0[1]; nr += c * a + d * b; ni += d * a - c * b; dd += a * a + b * b; });
+    if (!dd) return null; var ar = nr / dd, ai = ni / dd;
+    return function (p) { var a = p[0] - a0[0], b = p[1] - a0[1]; return [b0[0] + ar * a - ai * b, b0[1] + ai * a + ar * b]; };
+  }
+  /* «Проколи»: фото крила (ref.src, у координатах ref.box), легкий сірий фільтр, у кожній точці маленька світла цятка.
+     others - точки інших крил зразка (координати вимірів); їх суміщено з цим крилом. Без кілець, номерів і ліній. */
+  var pinN = 0;
+  function pinView(ref, others) {
+    var P = ref.pts, xs = [], ys = [];
+    var sets = [P].concat((others || []).filter(Boolean).map(function (L) { var f = simFit(L, P); return f ? L.map(function (p) { return p ? f(p) : null; }) : null; }).filter(Boolean));
+    P.forEach(function (p) { if (p) { xs.push(p[0]); ys.push(p[1]); } });
+    var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs), y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys), w = x1 - x0, h = y1 - y0;
+    var px = 0.14 * w, py = Math.max(0.3 * h, 0.12 * w), b = ref.box;
+    var vx = Math.max(b[0], x0 - px), vy = Math.max(b[1], y0 - py), vw = Math.min(b[2], x1 + px) - vx, vh = Math.min(b[3], y1 + py) - vy;
+    var r = Math.max(vw, vh) / 260, f = function (v) { return (+v).toFixed(1); }, id = 'pv' + (++pinN), many = sets.length > 1;
+    var svg = '<svg class="pin-svg" viewBox="' + [vx, vy, vw, vh].map(f).join(' ') + '" role="img" aria-label="Точки ' + sets.length + ' ' + plural(sets.length, 'крила', 'крил', 'крил') + ' на фото крила">' +
+      '<defs><filter id="' + id + '" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="' + f(r * 0.9) + '" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>' +
+      '<image href="' + esc(ref.src) + '" x="' + f(b[0]) + '" y="' + f(b[1]) + '" width="' + f(b[2] - b[0]) + '" height="' + f(b[3] - b[1]) + '" preserveAspectRatio="none"/>' +
+      '<rect x="' + f(vx) + '" y="' + f(vy) + '" width="' + f(vw) + '" height="' + f(vh) + '" fill="#6b6b6b" opacity=".45"/>' +
+      '<g filter="url(#' + id + ')" fill="#fffdf2" opacity="' + (many ? '.8' : '1') + '">';
+    sets.forEach(function (L) { L.forEach(function (p) { if (p) svg += '<circle cx="' + f(p[0]) + '" cy="' + f(p[1]) + '" r="' + f(many ? r * 0.8 : r) + '"/>'; }); });
+    return svg + '</g></svg>';
   }
   /* Пояснення за іконкою «i»: коротко, як рахується рядок про помісь. */
   document.addEventListener('click', function (e) {
@@ -1457,7 +1509,7 @@
     alertBox('Як рахуються ознаки помісі', '<p>Форму кожного крила порівнюємо з еталоном еволюційних ліній (A, C, M, O). Якщо до лінії раси належить щонайменше ' +
       Math.round(th * 100) + ' % крил, ознак помісі немає. Менше - ймовірна помісь; ступінь: слабка, помітна, сильна.</p>' +
       '<p>Це ознаки за крилом, а не аналіз ДНК. Частку чужої крові за крилом не виміряти, тому відсотка немає. Слабку помісь варто перевірити, а не бракувати сімʼю.</p>' +
-      '<p class="small muted">Попередньо: перевірка на 200 польських сімʼях показала, що при такому порозі третину чистих сімей усе одно названо помісями. Для української степової еталона немає, тож для неї рахуємо лише домішку темної лісової.</p>');
+      '<p class="small muted">Попередньо: перевірка на 200 польських сімʼях показала, що при такому порозі третину чистих сімей усе одно названо помісями. Для української еталона немає, тож для неї рахуємо лише домішку темної лісової.</p>');
   });
   function alertBox(title, html) { var d = document.createElement('div'); d.hidden = true; d.className = 'card'; d.innerHTML = html; document.body.appendChild(d); opPop(title, d); }
   /* Перевірки однієї раси простими словами: ознака, стан (відповідає / не відповідає / не вдалося виміряти).
@@ -1531,7 +1583,7 @@
     var src = {}; E.rows.forEach(function (r) { src[r.src.name] = r.src; });
     return '<p class="small">Кожен рядок - норма однієї раси за одним джерелом (смуга), червона лінія - ваше крило. Зелена смуга - ваше значення в межах норми.</p>' +
       block('goe') + block('alp') + dsBlock +
-      '<p class="small muted">Кубітальний індекс подано двічі: як відношення a/b (за Гетце) і в відсотках (за Алпатовим, b/a × 100 %). Це той самий індекс. Норми наказу № 234/2015 у висновок не входять: для степової й карпатської вони не підтверджуються сучасними вимірами (Galatyuk et al. 2023 та еталонні крила).</p>' +
+      '<p class="small muted">Кубітальний індекс подано двічі: як відношення a/b (за Гетце) і в відсотках (за Алпатовим, b/a × 100 %). Це той самий індекс. Норми наказу № 234/2015 у висновок не входять: для української й карпатської вони не підтверджуються сучасними вимірами (Galatyuk et al. 2023 та еталонні крила).</p>' +
       '<details class="small"><summary>Точні норми і джерела</summary><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Раса</th><th>Джерело</th><th>Норма</th><th>Кубітальний індекс</th><th>Зміщення</th></tr></thead><tbody>' +
       E.rows.map(function (r) { return '<tr><td>' + esc(raceUk(r.rc)) + '</td><td>' + esc(r.src.name) + '</td><td>' + esc(normTxt(r.g, r.scale, true)) + '</td><td>' + (r.hasCi ? (r.ciOk ? '✓' : '✗') : 'норми немає') + '</td><td>' + (r.hasDs ? (r.dsOk ? '✓' : '✗') : 'норми немає') + '</td></tr>'; }).join('') +
       '</tbody></table></div><ul>' + Object.keys(src).map(function (k) { return '<li><b>' + esc(k) + '</b>: ' + esc(src[k].cite || '') + '</li>'; }).join('') +
@@ -1888,7 +1940,7 @@
       c.lineage.map(function (x) { return bar(x.name + ' - ' + LIN_UK[x.name], x.p, LIN_COL[x.name]); }).join('') +
       '<p class="small muted">Форма крила за 19 точками, лінійний дискримінантний аналіз на еталоні Nawrocka et al. 2018 (1832 крила, 187 сімей, 25 підвидів), з урахуванням похибки точок. ' +
       'Лінії рахуються окремо від підвидів, тому за низької впевненості вони можуть не збігатися. ' +
-      'Карпатської, степової й поліської бджіл в еталоні немає, тому для них це найближчі підвиди, а не висновок. <a href="' + PUB('criteria') + '">Параметри і джерела</a></p></details>';
+      'Карпатської, української й поліської бджіл в еталоні немає, тому для них це найближчі підвиди, а не висновок. <a href="' + PUB('criteria') + '">Параметри і джерела</a></p></details>';
   }
   /* Канонічні змінні: у просторі класифікатора (ознаки після PCA) відбілюємо внутрішньогрупову мінливість
      (Wi = R·Rᵀ, Холецький) і беремо дві головні осі міжгрупової мінливості середніх 25 підвидів. У цих осях
@@ -2084,7 +2136,7 @@
         (aps && !aps.length ? '<span class="small">Пасік ще немає: <a href="#/cabinet">створіть у кабінеті</a>.</span>' : '') +
         (grp ? '<div class="tbl-wrap"><table class="tbl hv-g"><tbody>' + grp + '</tbody></table></div>' : '') +
         // 1.36.0: матки для всієї пачки одним списком «вулик - матка» (необовʼязково; для нових сімей).
-        (ap ? '<details class="hv-ql"><summary class="small">Вставити список «вулик - матка»</summary><textarea id="hv-ql" rows="4" placeholder="12 - Карніка Тройзек, 2025&#10;14 - українська степова"></textarea>' +
+        (ap ? '<details class="hv-ql"><summary class="small">Вставити список «вулик - матка»</summary><textarea id="hv-ql" rows="4" placeholder="12 - Карніка Тройзек, 2025&#10;14 - українська"></textarea>' +
           '<button type="button" class="btn sm" id="hv-qa">Заповнити</button> <span class="small muted" id="hv-qs">По рядку на вулик: номер, тире або двокрапка, матка. Наявним сімʼям матку змінюють у їхній картці.</span></details>' : '') +
         '<button type="button" class="btn primary" id="hv-go"' + (ap ? '' : ' disabled') + '>Зберегти дані</button> <span class="small muted" id="hv-st"></span></div>' : '') + '</details>';
   }
@@ -2827,7 +2879,7 @@
     if (ciG == null) return '';
     var t = [];
     if (ciG <= 1.9 && (dsPos == null || dsPos < 50)) t.push('Низький індекс і переважно непозитивне зміщення: так виглядають крила темної лісової (поліської) бджоли <i>A. m. mellifera</i>.');
-    else if (ciG >= 2.2 && ciG <= 2.6) t.push('Індекс у межах, які монографія «Бджільництво України» (2021) наводить для української степової і карпатської бджіл (близько 2,2–2,6).');
+    else if (ciG >= 2.2 && ciG <= 2.6) t.push('Індекс у межах, які монографія «Бджільництво України» (2021) наводить для української і карпатської бджіл (близько 2,2–2,6).');
     else if (ciG > 2.6) t.push('Високий індекс: такі значення типові для карпатської й карніки (для карніки понад 2,5).');
     else t.push('Індекс між типовими значеннями рас: можливе схрещування або мала кількість крил.');
     return '<div class="callout info">' + t.join(' ') + ' <br><span class="small">Це орієнтовна оцінка, а не висновок про расову належність. ' +
@@ -3115,7 +3167,7 @@
   function familyBlock(host, colonyId) {
     BMApi.get('/colonies/' + colonyId + '/analytics').then(function (d) {
       var min = d.min_bees, c = d.colony;
-      var rn = function (r) { var rc = ((S.norms && S.norms.races) || []).filter(function (x) { return x.id === r.id; })[0]; return raceUk(rc || { name: r.name }); };
+      var rn = function (r) { var rc = normsOf().races.filter(function (x) { return x.id === r.id; })[0]; return raceUk(rc || { name: r.name }); };
       host.innerHTML = d.periods.map(function (p, i) {
         var t = p.total, cur = p.current;
         var when = cur ? (p.since ? 'з ' + fmtDay(p.since) : 'дата підсадки не вказана') : (p.since ? fmtDay(p.since) : '…') + ' – ' + fmtDay(p.until);
@@ -3567,7 +3619,9 @@
       var L = w.landmarks ? BMWing.toMeasure(typeof w.landmarks === 'string' ? JSON.parse(w.landmarks) : w.landmarks, w.aspect_fix) : null;
       if (L && w.side === 'L') { var ww = /^x:/.test(w.aspect_fix || '') ? w.width / parseFloat(w.aspect_fix.slice(2)) : w.width; L = L.map(function (p) { return p ? [ww - p[0], p[1]] : null; }); }
       return { landmarks: L, r: { ci_goetze: +w.ci_goetze, ci_alpatov: w.ci_alpatov == null ? null : +w.ci_alpatov, ds_sign: w.ds_sign == null ? null : +w.ds_sign, ds_angle: w.ds_angle == null ? null : +w.ds_angle },
-        file: 'Бджола ' + w.bee_no, href: '#/wing/' + w.id };
+        file: 'Бджола ' + w.bee_no, href: '#/wing/' + w.id,
+        pin: w.has_thumb && w.side !== 'L' && w.landmarks ? (function () { var fr = wingFrame(w), raw = typeof w.landmarks === 'string' ? JSON.parse(w.landmarks) : w.landmarks;
+          return { src: BMApi.url('/wings/' + w.id + '/thumb'), box: fr ? fr.box : [0, 0, +w.width, +w.height], pts: raw }; })() : null };
     });
     var hdOpts = { line: line, buck: /бакфаст|buckfast/i.test(orig), lab: !d.colony };
     var drawHd = function () { var el = qs('#hd', host); if (el) el.innerHTML = hdItems.length ? hdBox(hdItems, hdOpts) : ''; };

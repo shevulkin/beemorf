@@ -428,9 +428,14 @@ class Api
         $u = Auth::require();
         $s = self::readable($id, $u);
         $wings = DB::all('SELECT id, bee_no, side, file_name, orig_name, sha256, width, height, px_per_mm, landmarks, aspect_fix, lm_source, lm_at, algo_ver, ci_a, ci_b, ci_goetze,
-                          ci_alpatov, ds_sign, ds_angle, centroid_px, centroid_mm, status, excluded, notes, archive_path
+                          ci_alpatov, ds_sign, ds_angle, centroid_px, centroid_mm, status, excluded, notes, archive_path, frame, user_id
                           FROM wings WHERE sample_id = ? ORDER BY bee_no, side', [$id]);
-        foreach ($wings as &$w) $w['landmarks'] = $w['landmarks'] ? json_decode($w['landmarks'], true) : null;
+        foreach ($wings as &$w) {
+            $w['landmarks'] = $w['landmarks'] ? json_decode($w['landmarks'], true) : null;
+            // 1.37.0: мініатюра є - сторінка проби показує точки на фото крила (як у DeepWings).
+            $w['has_thumb'] = is_file(self::thumbFile($w));
+            unset($w['user_id']);
+        }
         unset($w);
         $traits = [];
         foreach (DB::all('SELECT bee_no, data FROM bee_traits WHERE sample_id = ? ORDER BY bee_no', [$id]) as $t) {
