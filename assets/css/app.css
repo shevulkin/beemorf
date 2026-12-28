@@ -1159,5 +1159,7 @@ details.hd-more > summary { font-size: .85rem; }
 .sub-c .btn { font-size: .85rem; padding: .35rem .8rem; }
 .hd-hy.hd-na, .hd-hy.hd-na b { font-size: .8rem; font-weight: 400; }
 /* 1.37.0: точки як у DeepWings - фото крила під сірим фільтром і світлі проколи; кілець і номерів немає */
-.pin-svg { display: block; width: 100%; max-width: 380px; height: auto; border-radius: 8px; background: #6b6b6b; }
+.pin-cv { display: block; width: 100%; max-width: 400px; height: auto; border-radius: 6px; background: #222; }
 .wc-mean, .wc-num { display: none; }
+.hd-alt { font-size: .8rem; font-weight: 400; color: var(--muted, #777); }
+.q-live { max-width: 520px; margin-top: .4rem; }

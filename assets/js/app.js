@@ -461,7 +461,7 @@
           // 1.35.0: одна ділянка не тримає все скельце. Зависла (понад 90 с) чи впала - потік замінюємо новим, ділянка лишається без точок.
           var tm, guard = new Promise(function (_, rj) { tm = setTimeout(function () { rj(new Error('slow')); }, 90000); });
           var step = function () { done++; if (onProg) onProg('wing', done / plan.length, done, plan.length); };
-          return Promise.race([o.call(msg), guard]).then(function (r) { clearTimeout(tm); results[i] = r; step(); return run(o); }, function () {
+          return Promise.race([o.call(msg), guard]).then(function (r) { clearTimeout(tm); results[i] = r; done++; if (onProg) onProg('wing', done / plan.length, done, plan.length, r); return run(o); }, function () {
             clearTimeout(tm); if (dead) return; results[i] = null; step();
             try { o.w.terminate(); } catch (e) {}
             var ix = ws.indexOf(o); if (ix >= 0) ws.splice(ix, 1);
@@ -846,6 +846,25 @@
   /* Модуль повідомляє про хід дуже часто (сотні разів за фото), а фото рахуються по кілька одночасно:
      малюємо смужку не частіше, ніж раз на 200 мс на фото, щоб не забирати час у розпізнавання. */
   var ppAll = 0;
+  /* Живий показ скельця: фото в сірому й притемнене, на ньому білі проколи 1 пікс. кожного готового крила. */
+  function liveDraw(it) {
+    var cv = document.getElementById('lv-' + it.id); if (!cv || !cv.clientWidth) return;
+    var now = Date.now(); if (it._lv && now - it._lv < 300) { clearTimeout(it._lvT); it._lvT = setTimeout(function () { liveDraw(it); }, 320); return; } it._lv = now;
+    var go = function (base) {
+      if (cv.width !== base.width) { cv.width = base.width; cv.height = base.height; }
+      var x = cv.getContext('2d'); x.drawImage(base, 0, 0);
+      var k = base.width / base._w, s = Math.max(1, Math.round(window.devicePixelRatio || 1));
+      x.fillStyle = 'rgb(232,232,232)';
+      (it.live || []).forEach(function (L) { L.forEach(function (p) { if (p) x.fillRect(Math.round(p[0] * k), Math.round(p[1] * k), s, s); }); });
+    };
+    if (it._lvBase && it._lvBase.width === Math.round(cv.clientWidth * (window.devicePixelRatio || 1))) return go(it._lvBase);
+    loadImage(it.src).then(function (img) {
+      var W = Math.round(cv.clientWidth * (window.devicePixelRatio || 1)), H = Math.round(W * img.naturalHeight / img.naturalWidth);
+      var b = document.createElement('canvas'); b.width = W; b.height = H; b._w = img.naturalWidth; var x = b.getContext('2d'); x.drawImage(img, 0, 0, W, H);
+      try { var d = x.getImageData(0, 0, W, H), a = d.data; for (var q = 0; q < a.length; q += 4) { var g = (0.299 * a[q] + 0.587 * a[q + 1] + 0.114 * a[q + 2]) * 0.27 + 4; a[q] = a[q + 1] = a[q + 2] = g; } x.putImageData(d, 0, 0); } catch (e) {}
+      it._lvBase = b; go(b);
+    }).catch(function () {});
+  }
   function paintProg(it) {
     var now = Date.now();
     if (it._pp && now - it._pp < 200) return;
@@ -988,7 +1007,11 @@
       var x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0);
       var dd = x.getImageData(0, 0, c.width, c.height); c.width = c.height = 0;
       return detectManyData(dd, function (stage, f, i, n) {
-        if (stage === 'wing' && n) { it.stageTxt = 'Обробляю ділянку ' + Math.min(i, n) + ' з ' + n; it.pct = Math.max(it.pct || 0, 100 * (f || 0)); paintProg(it); }
+        if (stage === 'wing' && n) {
+          // 1.38.0: кожне крило показуємо, щойно воно готове - проколи на фото скельця ростуть по одному.
+          var R4 = arguments[4], L = R4 && ((R4.r && R4.r.landmarks) || R4.landmarks); if (L && L.filter(Boolean).length >= 10) (it.live = it.live || []).push(L);
+          it.stageTxt = 'Крило ' + Math.min(i, n) + ' з ' + n + (it.live ? ', з точками ' + it.live.length : ''); it.pct = Math.max(it.pct || 0, 100 * (f || 0)); paintProg(it); liveDraw(it);
+        }
       });
     }).then(function (res) {
       done();
@@ -1422,7 +1445,14 @@
     if (H.hits.length > 1) nm = H.hits.map(function (o) { return raceUk(o.rc); }).join(' або ');
     // Позначка - за правилом BMHdRule (assets/js/hdrule.js, автотест bin/test-hdrule.js): середнє й крила за однією нормою.
     var vd = window.BMHdRule.verdict({ hits: H.hits.length, unk: H.unk, quick: !!opts.quick, meanOk: H.meanOk && pass, inN: H.inN, n: n }), badge = vd.badge, kl = vd.kl;
-    var title = H.unk ? 'Імовірно, інший підвид або гібрид' : nm;
+    var title = H.unk ? 'Імовірно, інший підвид або гібрид' : nm, alt = '';
+    // 1.38.0: те саме правило, що в сліпому тесті - якщо середній КІ з похибкою ~±0,2 заходить у межі двох рас, показуємо обидві.
+    var cr = !H.unk && H.hits.length <= 1 ? window.BMHdRule.ciRaces(E.goe.mean) : [], two = cr.length > 1;
+    if (two) {
+      title = cr[0].name.charAt(0).toUpperCase() + cr[0].name.slice(1);
+      alt = ' <span class="hd-alt">або ' + esc(cr[1].name) + '</span>';
+      if (!opts.quick) { badge = 'не розділяються за КІ'; kl = 'mid'; }
+    }
     var sub = H.unk ? 'Найближча раса: ' + esc(raceUk(b.rc).toLowerCase()) + '. ' : '';
     if (H.steppeLike) sub += 'Кубітальний індекс поза нормою наказу (55–60 %), але збігається з сучасними вимірами української. ';
     var share = H.inN != null ? '<span class="hd-pc"' + (H.prim ? ' title="Норма: ' + esc(H.prim.src.name || '') + '"' : '') + '><b>' + H.inN + ' з ' + n + '</b> крил у межах норми КІ</span>' : '';
@@ -1450,10 +1480,10 @@
       (DS_ON && pos != null ? row('Дискоїдальне зміщення', (n === 1 ? (pos ? '+' : wd[0].r.ds_sign < 0 ? '−' : '0') : '+ ' + Math.round(pos) + ' %'), hdScale(0, 100, [{ lo: 80, hi: null, col: HD_COL.steppe, name: 'українська, карпатська' }], [], pos), 'попередньо') : '') +
       '</div><p class="hd-leg">' + leg + '<span><i class="hd-dl"></i>зразок</span>' + (n > 1 ? '<span><i class="hd-tl"></i>окремі крила</span>' : '') + '</p>';
     var cloud = opts.cloud !== false ? hdCloud(H.w) : '';
-    return '<div class="hd hd-' + kl + '"><div class="hd-top"><h3>' + esc(title) + '</h3><span class="hd-bd">' + esc(badge) + '</span>' + share + '</div>' +
+    return '<div class="hd hd-' + kl + '"><div class="hd-top"><h3>' + esc(title) + alt + '</h3><span class="hd-bd">' + esc(badge) + '</span>' + share + '</div>' +
       (sub ? '<p class="small hd-sub">' + sub + '</p>' : '') + (lat ? '<p class="hd-lat">' + lat + '</p>' : '') +
       (opts.quick ? '<p class="small muted hd-note">Певність: низька. Крила дрібні, точки орієнтовні (' + n + ' ' + plural(n, 'крило', 'крила', 'крил') + '): це швидка перевірка, не висновок. Точніше буде, якщо сфотографувати скельце ближче або поправити точки вручну.</p>' :
-      '<p class="small muted hd-note">Певність: ' + window.BMHdRule.certainty({ n: n, inN: H.inN }) + (wide ? ' (крила дуже різні)' : '') + ', ' + (n === 1 ? 'одне крило' : n + ' ' + plural(n, 'крило', 'крила', 'крил')) + (n < 30 ? '. Що більше крил з однієї сімʼї, то точніше.' : '.') + '</p>') +
+      '<p class="small muted hd-note">Певність: ' + (two ? 'низька, за кубітальним індексом ці раси не розділяються' + (H.lin ? ' (лінія ' + esc(H.lin) + ' певніша)' : '') : window.BMHdRule.certainty({ n: n, inN: H.inN }) + (wide ? ' (крила дуже різні)' : '')) + ', ' + (n === 1 ? 'одне крило' : n + ' ' + plural(n, 'крило', 'крила', 'крил')) + (n < 30 ? '. Що більше крил з однієї сімʼї, то точніше.' : '.') + '</p>') +
       (opts.lab && n < ((S.limits && S.limits.hyb_min_wings) || 30) ? '<p class="small warn-t hd-note">Відхилення від наказу 234: крил менше ' + ((S.limits && S.limits.hyb_min_wings) || 30) + '. Рішення за науковим керівником.</p>' : '') +
       (n > 1 ? hyH : '') + '<div class="hd-body' + (cloud ? ' two' : '') + '"><div>' + ind + '</div>' + cloud + '</div></div>';
   }
@@ -1483,9 +1513,11 @@
     if (!dd) return null; var ar = nr / dd, ai = ni / dd;
     return function (p) { var a = p[0] - a0[0], b = p[1] - a0[1]; return [b0[0] + ar * a - ai * b, b0[1] + ai * a + ar * b]; };
   }
-  /* «Проколи»: фото крила (ref.src, у координатах ref.box), легкий сірий фільтр, у кожній точці маленька світла цятка.
-     others - точки інших крил зразка (координати вимірів); їх суміщено з цим крилом. Без кілець, номерів і ліній. */
-  var pinN = 0;
+  /* «Проколи» (1.38.0, зі зразка DeepWings): фото крила в сірому, сильно притемнене (яскравість ~0,27), у кожній точці -
+     одна чітка світла крапка 1 пікс. екрана (на щільних екранах - 1 CSS-піксель), без ореолу, кілець і номерів.
+     others - точки інших крил зразка (координати вимірів), суміщені з цим крилом: окремі проколи, не пляма.
+     Малюється на canvas у розмірі показу, тож крапка не розтягується разом із фото. */
+  var pinN = 0, PINS = {};
   function pinView(ref, others) {
     var P = ref.pts, xs = [], ys = [];
     var sets = [P].concat((others || []).filter(Boolean).map(function (L) { var f = simFit(L, P); return f ? L.map(function (p) { return p ? f(p) : null; }) : null; }).filter(Boolean));
@@ -1493,15 +1525,33 @@
     var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs), y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys), w = x1 - x0, h = y1 - y0;
     var px = 0.14 * w, py = Math.max(0.3 * h, 0.12 * w), b = ref.box;
     var vx = Math.max(b[0], x0 - px), vy = Math.max(b[1], y0 - py), vw = Math.min(b[2], x1 + px) - vx, vh = Math.min(b[3], y1 + py) - vy;
-    var r = Math.max(vw, vh) / 260, f = function (v) { return (+v).toFixed(1); }, id = 'pv' + (++pinN), many = sets.length > 1;
-    var svg = '<svg class="pin-svg" viewBox="' + [vx, vy, vw, vh].map(f).join(' ') + '" role="img" aria-label="Точки ' + sets.length + ' ' + plural(sets.length, 'крила', 'крил', 'крил') + ' на фото крила">' +
-      '<defs><filter id="' + id + '" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="' + f(r * 0.9) + '" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>' +
-      '<image href="' + esc(ref.src) + '" x="' + f(b[0]) + '" y="' + f(b[1]) + '" width="' + f(b[2] - b[0]) + '" height="' + f(b[3] - b[1]) + '" preserveAspectRatio="none"/>' +
-      '<rect x="' + f(vx) + '" y="' + f(vy) + '" width="' + f(vw) + '" height="' + f(vh) + '" fill="#6b6b6b" opacity=".45"/>' +
-      '<g filter="url(#' + id + ')" fill="#fffdf2" opacity="' + (many ? '.8' : '1') + '">';
-    sets.forEach(function (L) { L.forEach(function (p) { if (p) svg += '<circle cx="' + f(p[0]) + '" cy="' + f(p[1]) + '" r="' + f(many ? r * 0.8 : r) + '"/>'; }); });
-    return svg + '</g></svg>';
+    var id = 'pv' + (++pinN); PINS[id] = { src: ref.src, box: b, v: [vx, vy, vw, vh], sets: sets };
+    setTimeout(pinDrawAll, 0); setTimeout(pinDrawAll, 120);
+    return '<canvas class="pin-cv" id="' + id + '" style="aspect-ratio:' + (vw / vh).toFixed(4) + '" role="img" aria-label="Точки ' + sets.length + ' ' + plural(sets.length, 'крила', 'крил', 'крил') + ' на фото крила"></canvas>';
   }
+  function pinDrawAll() {
+    Object.keys(PINS).forEach(function (id) {
+      var cv = document.getElementById(id); if (!cv) return; var S0 = PINS[id];
+      if (!cv.clientWidth) return; delete PINS[id];
+      loadImage(S0.src).then(function (img) {
+        var dpr = window.devicePixelRatio || 1, W = Math.round(cv.clientWidth * dpr), v = S0.v, H = Math.round(W * v[3] / v[2]);
+        cv.width = W; cv.height = H; var x = cv.getContext('2d'), b = S0.box;
+        var kx = img.naturalWidth / (b[2] - b[0]), ky = img.naturalHeight / (b[3] - b[1]);
+        x.imageSmoothingQuality = 'high';
+        x.drawImage(img, (v[0] - b[0]) * kx, (v[1] - b[1]) * ky, v[2] * kx, v[3] * ky, 0, 0, W, H);
+        try {
+          var d = x.getImageData(0, 0, W, H), a = d.data;
+          for (var k = 0; k < a.length; k += 4) { var g = (0.299 * a[k] + 0.587 * a[k + 1] + 0.114 * a[k + 2]) * 0.27 + 4; a[k] = a[k + 1] = a[k + 2] = g; }
+          x.putImageData(d, 0, 0);
+        } catch (e) { x.fillStyle = 'rgba(0,0,0,.7)'; x.fillRect(0, 0, W, H); }
+        var sc = W / v[2], s = Math.max(1, Math.round(dpr)), o = Math.floor(s / 2);
+        x.fillStyle = 'rgb(232,232,232)';
+        S0.sets.forEach(function (L) { L.forEach(function (p) { if (p) x.fillRect(Math.round((p[0] - v[0]) * sc) - o, Math.round((p[1] - v[1]) * sc) - o, s, s); }); });
+      }).catch(function () {});
+    });
+  }
+  document.addEventListener('toggle', function () { setTimeout(pinDrawAll, 0); }, true);
+  setInterval(function () { if (Object.keys(PINS).length) pinDrawAll(); }, 700);   // показ у прихованому блоці - домалюємо, щойно стане видно
   /* Пояснення за іконкою «i»: коротко, як рахується рядок про помісь. */
   document.addEventListener('click', function (e) {
     var b = e.target.closest && e.target.closest('[data-hdi]'); if (!b) return;
@@ -1684,7 +1734,8 @@
         ' <span class="btns"><button type="button" class="btn sm" data-q="' + it.id + '">Виправити точки</button><button type="button" class="btn sm q-del" data-del="' + it.id + '">✕ Видалити</button></span>', nc + 2);
       if (!r) return '<tr><td><canvas class="q-mini" data-t="' + it.id + '"></canvas></td><th>' + esc(it.file) + '</th><td colspan="' + (nc - 1) + '"></td><td class="' + (it.st === 'need' || it.bad ? 'bad-t' : 'muted') + '">' +
         (it.bad ? L('не вдалося відкрити фото', 'could not open the photo') : it.st === 'need' ? '✗ ' + esc(reasonTxt(it.reason) || NOWING) :
-          it.st === 'run' ? '<div class="q-bar sm"><i id="pb-' + it.id + '" style="width:' + Math.round(it.pct || 0) + '%"></i></div><span class="small" id="ps-' + it.id + '">' + (STAGES[it.stage] ? STAGES[it.stage][0] : '') + '</span>' :
+          it.st === 'run' ? '<div class="q-bar sm"><i id="pb-' + it.id + '" style="width:' + Math.round(it.pct || 0) + '%"></i></div><span class="small" id="ps-' + it.id + '">' + (STAGES[it.stage] ? STAGES[it.stage][0] : '') + '</span>' +
+            (it.manyRun ? '<canvas class="pin-cv q-live" id="lv-' + it.id + '"' + (it.w && it.h ? ' style="aspect-ratio:' + (it.w / it.h).toFixed(4) + '"' : '') + '></canvas>' : '') :
           it.st === 'manyq' ? 'скельце' + (it.planN ? ' (~' + it.planN + ' крил)' : '') + ': у черзі на розбір усіх крил' :
           AUTO_ST[it.st] ? AUTO_ST[it.st][0] : '') + '</td></tr>';
       return '<tr class="q-row' + (Q.open[it.id] ? ' open' : '') + '" data-row="' + it.id + '" title="' + L('Натисніть, щоб побачити точки й виміри', 'Click to see landmarks and measurements') + '"><td><canvas class="q-mini" data-t="' + it.id + '" title="' + L('Збільшити', 'Enlarge') + '"></canvas></td><th>' + esc(it.file) + '</th>' + cells(it.cls, it) + '<td class="num">' + (full ? ciTxt(it) + '</td><td class="num">' + fmt(r.ci_alpatov, 1) : fmt(r.ci_goetze, 2)) +
@@ -2046,7 +2097,9 @@
     var ack = qs3.quick && !busy && !stopped ? (Q.ack ? '<p class="small muted">Ви підтвердили: результат за фото зі «Швидкою перевіркою» лише ознайомчий.</p>'
       : '<div class="q-ack"><p><b>Частина фото не відповідає вимогам (' + qs3.quick + ').</b> За ними результат лише ознайомчий: у середнє й висновок про расу вони не входять. Що саме не пройшло, видно в «Чек фото» біля кожного.</p><button class="btn sm primary" type="button" id="q-ack">Розумію</button></div>') : '';
     if (!bad && (sum || ack)) return '<div class="card q-prog q-prog-sum">' + sum + ack + '</div>';
-    if (bad) return '<div class="card q-prog"><div><b>Пораховано ' + (n - bad) + ' з ' + n + ' фото.</b> <span class="bad-t">' + bad + ' не розпізнано</span> <span class="small muted">- у результат і середнє вони не входять.</span>' + sum + ack + '</div>' +
+    // 1.38.0: скельце дає багато рядків-крил з одного фото, тож рахуємо крила, а не фото (було «Пораховано -12 з 1 фото»).
+    var hasMany = Q.items.some(function (x) { return x.manyOf; }), tot = hasMany ? Q.items.filter(function (x) { return x.st !== 'stop'; }).length : n;
+    if (bad) return '<div class="card q-prog"><div><b>Пораховано ' + Math.max(0, tot - bad) + ' з ' + tot + ' ' + (hasMany ? plural(tot, 'крила', 'крил', 'крил') : 'фото') + '.</b> <span class="bad-t">' + bad + ' не розпізнано</span> <span class="small muted">- у результат і середнє вони не входять.</span>' + sum + ack + '</div>' +
       '<button class="btn" id="q-delbad">Видалити нерозпізнані (' + bad + ')</button></div>';
     if (stopped) return '<div class="card q-prog"><div><b>' + L('Зупинено.', 'Stopped.') + '</b> ' + L('Не пораховано ', 'Not analysed: ') + stopped + L(' з ', ' of ') + n + L(' фото.', ' photos.') + '</div><button class="btn primary" id="q-go">' + L('Продовжити', 'Continue') + '</button></div>';
     return '';
@@ -3624,6 +3677,10 @@
           return { src: BMApi.url('/wings/' + w.id + '/thumb'), box: fr ? fr.box : [0, 0, +w.width, +w.height], pts: raw }; })() : null };
     });
     var hdOpts = { line: line, buck: /бакфаст|buckfast/i.test(orig), lab: !d.colony };
+    // 1.38.0: дрібні крила скельця (рамка < 420 пікс., точки малої мережі, не виправлені вручну) - як «Швидка перевірка» на сторінці фото:
+    // попередньо, без оцінки помісі. Інакше збережена проба казала «гібрид», а та сама пачка на «Крилі» - «попередньо».
+    var nQ = d.wings.filter(function (w) { var fr = wingFrame(w); return !+w.excluded && w.ci_goetze != null && fr && w.lm_source !== 'manual' && Math.max(fr.box[2] - fr.box[0], fr.box[3] - fr.box[1]) < 420; }).length;
+    if (hdItems.length && nQ * 2 > hdItems.length) hdOpts.quick = true;
     var drawHd = function () { var el = qs('#hd', host); if (el) el.innerHTML = hdItems.length ? hdBox(hdItems, hdOpts) : ''; };
     host.innerHTML = '<div id="hd"></div><details class="hd-more"' + (S.resMore ? ' open' : '') + '><summary>Подробиці: показники, висновок за нормами, лінія й підвид</summary>' +
       '<div class="grid kpis-c">' +
@@ -3958,7 +4015,7 @@
           rows.map(function (r) { return '<tr>' + fs.map(function (f) { return '<td>' + esc(r[f.key]) + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table></div>';
       }
       set('<div class="btns no-print"><button class="btn primary" id="pr">Друкувати</button><a class="btn" href="#/sample/' + id + '/export">Назад</a></div>' +
-        '<div class="print-sheet"><img class="print-logo" src="' + BMApi.base + 'assets/brand/logo.svg" alt="BeeMorf">' + '<h1>Морфометричне дослідження проби ' + esc(d.sample.code) + '</h1>' +
+        '<div class="print-sheet"><img class="print-logo" src="' + BMApi.base + 'assets/brand/logo-inline.svg" alt="BeeMorf">' + '<h1>Морфометричне дослідження проби ' + esc(d.sample.code) + '</h1>' +
         '<p class="small">' + (d.sample.purpose === 'P' ? 'Вид дослідження: P - племінне' : 'Вид дослідження: O - ознайомче. Орієнтовна оцінка, не є підставою для племінного обліку.') +
         ' · Сформовано в BeeMorf ' + new Date().toLocaleDateString('uk-UA') + verLine() + '</p>' +
         '<h2>1. Паспорт проби</h2>' + kv('passport', sh.passport[0]) + '</div>' +
@@ -5875,7 +5932,7 @@
     Promise.all([BMApi.get('/admin/overview'), BMApi.get('/admin/users')]).then(function (rr) {
       var d = rr[0], s = d.stats, y = d.system;
       host.innerHTML = peopleCard(rr[1]) + testCard(s.test_rows) + '<div class="grid">' + [
-        [s.users, 'Користувачів'], [s.users_7d, 'Заходили за 7 днів'], [s.apiaries, 'Пасік'], [s.colonies, 'Сімей'], [s.samples, 'Проб'],
+        [s.users, 'Користувачів з доступом' + (s.users_all > s.users ? ' (ще ' + (s.users_all - s.users) + ' без доступу)' : '')], [s.users_7d, 'Заходили за 7 днів'], [s.apiaries, 'Пасік'], [s.colonies, 'Сімей'], [s.samples, 'Проб'],
         [s.samples_submitted, 'На рецензії'], [s.samples_approved, 'Затверджено'], [s.wings, 'Фото крил'], [s.wings_marked, 'Розмічено'], [fmt(s.storage_mb, 1) + ' МБ', 'Фото на диску']
       ].map(function (k) { return kpi(k[0], k[1]); }).join('') + '</div>' +
         '<h2>Сервер</h2><div class="tbl-wrap"><table class="tbl"><tbody>' + [
@@ -6365,6 +6422,15 @@
       '<li><b>Кубітальний індекс</b>: a - довга жилка (точки 2–4), b - коротка (1–2). За Гетце a/b, за Алпатовим b/a·100 % (як у наказі № 234/2015). Сирі a і b зберігаються, тож індекс можна перерахувати в будь-яку шкалу.</li>' +
       '<li><b>Дискоїдальне зміщення</b>: готується, формулу для 19 точок звіряємо з перевіреним джерелом.</li>' +
       '<li><b>Розмір центроїда</b>: корінь із суми квадратів відстаней 19 точок до їхнього центру, у мм за масштабом.</li></ul>' +
+      '<h2>Скельце з багатьма крилами</h2><ul><li>Світло крізь матову плівку, кальку або LED-панель, не голий екран.</li>' +
+      '<li>Телефон на опорі, 10–15 см до скельця, без зуму; фокус - дотиком на крила.</li>' +
+      '<li>Фото передавайте файлом (пошта, диск), не через месенджер: він стискає фото, і точки стають орієнтовними.</li></ul>' +
+      '<h2>Як читати результат</h2><ul>' +
+      '<li>Велико - раса (українська, карпатська, поліська, карніка). Якщо середній кубітальний індекс із похибкою близько ±0,2 заходить у межі двох рас, показано обидві («карніка або карпатська»), певність низька: за самим індексом їх не розділити.</li>' +
+      '<li>Дрібніше - підвид латиною й еволюційна лінія (A, C, M, O) за формою всіх 19 точок; лінія визначається певніше, ніж раса.</li>' +
+      '<li>«Проходить» - коли середнє в нормі раси і в нормі хоча б половина крил. Якщо крила дуже різні, помісь не оцінюємо: перевірте, чи всі фото з однієї сімʼї.</li>' +
+      '<li>На фото крила світлі цятки - знайдені точки всіх крил проби. Щільна цятка - крила однакові, розсип - розкид.</li>' +
+      '<li>Це оцінка за крилом, без ДНК; висновок для племінного обліку дає лише лабораторна перевірка.</li></ul>' +
       '<h2>Керування</h2><ul><li>Дотик - наступна точка; потягнути точку - перемістити (зʼявиться лупа).</li><li>Два пальці або коліщатко миші - масштаб; потягнути фото - зсув.</li>' +
       '<li>На компʼютері: стрілки зсувають вибрану точку на 1 піксель, Shift+стрілка на 10, Ctrl+Z скасовує.</li></ul>' +
       '<h2>Вивантаження</h2><p>TPS і CSV координат відкриваються в IdentiFly, MorphoJ, tpsRelw, R (geomorph) і сумісні з відкритою базою крил Oleksa et al. 2023 (Zenodo, DOI 10.5281/zenodo.7244070). ' +

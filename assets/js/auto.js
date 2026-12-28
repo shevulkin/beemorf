@@ -16,7 +16,7 @@
   var MODEL = null, loading = null;
   // Версія модуля (MAJOR.MINOR.PATCH). MAJOR — змінилися точки чи визначення раси (старі й нові виміри не порівнювати без перерахунку);
   // MINOR — додано можливість без зміни попередніх результатів; PATCH — дрібне виправлення. Історія — CHANGELOG.md.
-  var VERSION = '4.4.0';
+  var VERSION = '4.4.1';
   function versions() { return { auto: VERSION, model: MODEL && MODEL.semver || null, nn: NN && NN.semver || null, ref: REF && REF.semver || null }; }
   var CANW = 900, FIXWEAK = !(global.BMAuto && global.BMAuto.noFixWeak);
 
@@ -25,7 +25,8 @@
     var base = (global.BMApi && global.BMApi.base) || '';
     return base + 'assets/data/wing_model.json';
   }
-  function ready() {
+  function ready() { return Promise.all([ready0(), wzInit()]).then(function (a) { return a[0]; }); }
+  function ready0() {
     if (MODEL) return Promise.resolve(MODEL);
     if (global.BMAuto && global.BMAuto.modelData) { MODEL = prepModel(global.BMAuto.modelData); return Promise.resolve(MODEL); }
     if (!loading) {
@@ -1188,7 +1189,38 @@
       .then(function (j) { NN = nnPrep(j); return NN; });
     return nnLoading;
   }
+  // 4.4.1: згортки мереж через WebAssembly SIMD (код wasm/conv.c, вбудований тут, без зовнішніх адрес): у 4–8 разів швидше
+  // за чистий JS. Якщо браузер не вміє WASM SIMD (старі телефони) — та сама згортка на JS нижче, результат той самий з точністю float.
+  var WZ_B64 = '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';
+  var WZ = null, wzP = null;
+  function wzInit() {
+    if (wzP) return wzP;
+    wzP = new Promise(function (res) {
+      try {
+        if (typeof WebAssembly === 'undefined') { WZ = false; return res(); }
+        var bin = typeof atob === 'function' ? Uint8Array.from(atob(WZ_B64), function (c) { return c.charCodeAt(0); }) : new Uint8Array(Buffer.from(WZ_B64, 'base64'));
+        if (!WebAssembly.validate(bin)) { WZ = false; return res(); }
+        var mem = new WebAssembly.Memory({ initial: 64 });
+        WebAssembly.instantiate(bin, { env: { memory: mem } }).then(function (r) {
+          var ex = r.instance.exports; WZ = { ex: ex, mem: mem, wp: (ex.__heap_base.value + 15) & ~15 }; res();
+        }, function () { WZ = false; res(); });
+      } catch (e) { WZ = false; res(); }
+    });
+    return wzP;
+  }
+  function wzAlloc(bytes) { var p = WZ.wp; WZ.wp = (p + bytes + 15) & ~15; wzFit(WZ.wp); return p; }
+  function wzFit(end) { var have = WZ.mem.buffer.byteLength; if (end > have) WZ.mem.grow(Math.ceil((end - have) / 65536)); }
+  function wzConv3(x, C, H, W, L) {
+    if (!L._wz) { var wo = wzAlloc(L.W.length * 4), bo = wzAlloc(L.B.length * 4);
+      new Float32Array(WZ.mem.buffer, wo, L.W.length).set(L.W); new Float32Array(WZ.mem.buffer, bo, L.B.length).set(L.B); L._wz = [wo, bo]; }
+    var s = L.s, Ho = Math.floor((H - 1) / s) + 1, Wo = Math.floor((W - 1) / s) + 1, O = L.cout, N = Ho * Wo;
+    var xo = WZ.wp, oo = (xo + x.length * 4 + 15) & ~15, co = (oo + O * N * 4 + 15) & ~15; wzFit(co + C * 9 * (((N + 7) >> 3) * 8) * 4);
+    new Float32Array(WZ.mem.buffer, xo, x.length).set(x);
+    WZ.ex.conv3(xo, C, H, W, L._wz[0], L._wz[1], O, s, L.d, oo, co);
+    return { x: new Float32Array(WZ.mem.buffer, oo, O * N).slice(), C: O, H: Ho, W: Wo };
+  }
   function conv3(x, C, H, W, L) { // x: C×H×W, padding = dilation, як у PyTorch
+    if (WZ && !api._noWasm) return wzConv3(x, C, H, W, L);
     var s = L.s, d = L.d, Ho = Math.floor((H - 1) / s) + 1, Wo = Math.floor((W - 1) / s) + 1, O = L.cout, out = new Float32Array(O * Ho * Wo);
     for (var o = 0; o < O; o++) {
       var ob = o * Ho * Wo, bias = L.B[o];
@@ -1639,9 +1671,14 @@
     out = out.filter(function (c) { return !mo.some(function (q) { return Math.hypot(c.cx - q.cx, c.cy - q.cy) < 0.35 * q.len && c.len < 1.3 * q.len; }); }).concat(mo);
     out.forEach(function (c) { delete c.px; }); if (api._dbgCands) api._dbgCands(out);
     out.sort(function (u, v) { return v.a - u.a; });
+    if (cons.length >= 8) out.forEach(function (c) { c.onSlide = true; c.slideMed = mmed; }); // 4.4.1: скельце з багатьма крилами
     return out.slice(0, maxN);
   }
   // Повернута й збільшена ділянка навколо кандидата: крило горизонтально, ~1000 пікс. завширшки. Повертає ImageData і перетворення назад.
+  function blurRGBA(id, sg) { // розмиття ділянки (смуги екрана-підсвітки, муар)
+    var w = id.width, h = id.height, g = new Img(w, h), i, k;
+    for (k = 0; k < 3; k++) { for (i = 0; i < w * h; i++) g.d[i] = id.data[i * 4 + k]; var b = blur(g, sg, Math.ceil(3 * sg)); for (i = 0; i < w * h; i++) id.data[i * 4 + k] = b.d[i]; }
+  }
   function rotCrop(id, cd, ang) {
     var W = id.width, H = id.height, S = id.data, ow = 1000, sc = ow / (1.4 * cd.len), oh = Math.round(Math.max(0.75 * cd.len, 1.3 * cd.wid) * sc), d = new Uint8ClampedArray(ow * oh * 4);
     var c = Math.cos(ang), s = Math.sin(ang), i = 0;
@@ -1660,19 +1697,37 @@
     // 4.4.0: дрібне крило, знайдене за пластинкою (скельце з багатьма крилами): шаблони тут не працюють і забирають ~10 с на крило,
     // а точного КІ на такому розмірі однаково не буде — одразу мала мережа (~1 с).
     if (cd.memb && cd.len < 400) return smallOnly(imageData, cd, sub);
-    var rank = { ok: 3, partial: 2, uncertain: 1 }, best = null;
-    var tryAng = function (k) {
-      if (k > 1 || (best && best.r.info.code === 'ok')) return Promise.resolve(best); // друга орієнтація — лише коли першої не вистачило
-      var rc = rotCrop(imageData, cd, cd.ang + k * Math.PI);
+    if (cd.shapeWing) cd.wingLike = true;
+    // 4.4.1: на скельці з багатьма крилами ділянка, знайдена лише за жилками (не за пластинкою), — найчастіше підпис, край екрана чи сміття;
+    // шаблони там марно шукали ~30 с. Спершу мала мережа (~0,3 с): немає крила — одразу відмова, є — звичайний шлях.
+    if (cd.onSlide && !cd.memb && sub.small !== false && !sub.thorough) return smallReady().then(function () {
+      var q = smallDetect(grayOf(imageData), cd); if (api._dbgGate) api._dbgGate(cd, q);
+      if (q.peakMean >= SMACC.findPk && q.sd <= SMACC.findSd) { cd.onSlide = false; return rotDetect(imageData, cd, sub); }
+      cd.small = { peakMean: +q.peakMean.toFixed(3), shapeDist: +q.sd.toFixed(1) }; cd.deep = true;
+      // точний пошук шаблонами можна дозапустити для цієї ділянки: manyOne(…, {thorough: true}) (поле deep у результаті)
+      return null;
+    }, function () { cd.onSlide = false; return rotDetect(imageData, cd, sub); });
+    var rank = { ok: 3, partial: 2, uncertain: 1 }, best = null, ks = [0, 1];
+    // 4.4.1: велике крило за пластинкою — спершу мала мережа (~1 с) визначає, де основа крила, і шаблони пробують лише цей бік
+    // (кожна спроба шаблонів ~10 с). Перевірено на скельці з 23 крилами: напрям мережі збігся з тим, який обирали шаблони, у всіх.
+    var pre = cd.memb && sub.small !== false ? smallReady().then(function () {
+      var q = smallDetect(grayOf(imageData), cd); if (!(q.peakMean >= SMACC.peakMean && q.sd <= SMACC.sd)) { if (cd.onSlide && !sub.thorough && !(q.peakMean >= SMACC.findPk && q.sd <= SMACC.findSd)) { ks = []; cd.deep = true; } return; } // 4.4.1: на скельці мережа не бачить крила взагалі (злиплі крила) — шаблони не запускаємо (~20 с марно)
+      var dx = q.pts[16][0] - q.pts[18][0], dy = q.pts[16][1] - q.pts[18][1];
+      ks = dx * Math.cos(cd.ang) + dy * Math.sin(cd.ang) < 0 ? [0] : [1]; cd.smallDir = ks[0];
+    }, function () { /* без мережі — обидва боки */ }) : Promise.resolve();
+    var tryAng = function (i) {
+      var k = ks[i];
+      if (k === undefined || (best && best.r.info.code === 'ok')) return Promise.resolve(best); // друга орієнтація — лише коли першої не вистачило
+      var rc = rotCrop(imageData, cd, cd.ang + k * Math.PI); if (api._cropBlur) blurRGBA(rc.id, api._cropBlur);
       return detect(rc.id, Object.assign({}, sub, { noRot: true, nn: false })).then(function (r) {
         if (r.landmarks) {
           var sc = (rank[r.info.code] || 0) * 100 - (r.info.shapeDist || 0);
           if (!best || sc > best.sc) best = { sc: sc, r: r, rc: rc };
         } else if (r.info.code === 'not_apis' || ['unclear_wing', 'blurry', 'too_small'].indexOf(r.info.reasonCode) >= 0) cd.wingLike = true;
-        return tryAng(k + 1);
+        return tryAng(i + 1);
       });
     };
-    return tryAng(0).then(function (b) {
+    return pre.then(function () { return tryAng(0); }).then(function (b) {
       if (!b && sub.small !== false && cd.len >= 60) return smallReady().then(function () {
         var q = smallDetect(grayOf(imageData), cd); cd.small = { peakMean: +q.peakMean.toFixed(3), shapeDist: +q.sd.toFixed(1) };
         if (q.peakMean >= SMACC.findPk && q.sd <= SMACC.findSd) { cd.wingLike = true; cd.smallFound = true; }
@@ -1757,7 +1812,7 @@
   //   var plan = BMAuto.manyPlan(imageData)            // [{cx, cy, ang, len, wid, a}] — ділянки-кандидати
   //   BMAuto.manyOne(imageData, plan[i]) -> Promise(r)  // у кожному воркері; r = результат крила або null; plan[i].wingLike оновлюється
   //   BMAuto.manyFinish(plan, results)                 // results[i] = { r, wingLike } у тому самому порядку → те саме, що detectMany
-  function manyPlan(imageData, opts) { opts = opts || {}; return wingCands(toGray(imageData), opts.maxWings || 30).map(function (c) { return { cx: c.cx, cy: c.cy, ang: c.ang, len: c.len, wid: c.wid, a: c.a, memb: !!c.memb, shapeWing: !!c.shapeWing }; }); }
+  function manyPlan(imageData, opts) { opts = opts || {}; return wingCands(toGray(imageData), opts.maxWings || 60).map(function (c) { return { cx: c.cx, cy: c.cy, ang: c.ang, len: c.len, wid: c.wid, a: c.a, memb: !!c.memb, shapeWing: !!c.shapeWing, onSlide: !!c.onSlide, slideMed: c.slideMed || 0 }; }); }
   function manyOne(imageData, cd, opts) {
     opts = opts || {}; var sub = {}; for (var k in opts) if (k !== 'onProgress' && k !== 'maxWings') sub[k] = opts[k];
     return ready().then(function () {
@@ -1767,10 +1822,10 @@
         if (r) { var xs = r.landmarks.filter(Boolean); r.box = [Math.min.apply(null, xs.map(function (p) { return p[0]; })), Math.min.apply(null, xs.map(function (p) { return p[1]; })), Math.max.apply(null, xs.map(function (p) { return p[0]; })), Math.max.apply(null, xs.map(function (p) { return p[1]; }))].map(Math.round); }
         return r;
       });
-    }).then(function (r) { return { r: r, wingLike: !!cd.wingLike, approx: cd.approx || null }; });
+    }).then(function (r) { return { r: r, wingLike: !!cd.wingLike, approx: cd.approx || null, deep: !r && !!cd.deep }; });
   }
   function manyFinishApi(plan, results, t0) {
-    var out = []; plan.forEach(function (c, i) { var x = results[i] || {}; c.wingLike = !!x.wingLike; c.approx = x.approx || null; if (x.r) out.push(x.r); });
+    var out = []; plan.forEach(function (c, i) { var x = results[i] || {}; c.wingLike = !!x.wingLike; c.approx = x.approx || null; c.deep = !!x.deep; if (x.r) out.push(x.r); });
     return manyFinish(plan, out, t0 || Date.now(), null);
   }
   function manyFinish(cands, out, t0, prog) {
@@ -1810,6 +1865,7 @@
             reasonCode: m ? null : c.wingLike && !partOf(c) ? (stuck ? 'stuck_together' : c.len < 250 ? 'too_small' : 'unclear_wing') : null };
           r.reasonText = r.reasonCode ? CAND_TXT[r.reasonCode].replace('{px}', r.lengthPx) : null;
           if (!m && r.status === 'not_measurable' && c.approx) r.approxLandmarks = c.approx; // 4.4.0: орієнтовні точки для ручного виправлення
+          if (!m && c.deep) r.deep = true; // 4.4.1: швидкий прохід пропустив шаблони; manyOne(…, {thorough: true}) дошукає (~10–20 с)
           return r;
         });
         mi.notMeasured = mi.candidates.filter(function (c) { return c.status === 'not_measurable'; }).length;
@@ -1836,7 +1892,7 @@
   function detectMany(imageData, opts) {
     opts = opts || {};
     return ready().then(function () {
-      var t0 = Date.now(), g0 = toGray(imageData), cands = wingCands(g0, opts.maxWings || 30), out = [], i = 0;
+      var t0 = Date.now(), g0 = toGray(imageData), cands = wingCands(g0, opts.maxWings || 60), out = [], i = 0;
       var prog = typeof opts.onProgress === 'function' ? opts.onProgress : null;
       var sub = {}; for (var k in opts) if (k !== 'onProgress' && k !== 'maxWings') sub[k] = opts[k];
       var boxes = cands; // для звіту про кількість ділянок
@@ -1958,6 +2014,7 @@
     return L.map(function (p) { return p ? [(p[0] + 0.5) * fx - 0.5, (p[1] + 0.5) * fy - 0.5] : null; }); };
   api._diag = function (imageData) { return ready().then(nnReady).then(function () { var g0 = toGray(imageData); return diagMetrics(g0, nnDetect(g0)); }); };
   api._smacc = SMACC; api._smallDetect = function (id, cd) { return ready().then(smallReady).then(function () { return smallDetect(toGray(id), cd); }); }; api.manyPlan = manyPlan; api.manyOne = manyOne; api.manyFinish = manyFinishApi; api.refReady = refReady; api._sub = function (keep) { return subsetModel(keep); };
+  api._smallReady = function () { return smallReady(); }; api._smallForward = function (i) { return smallForward(i); };
   api._wingCands = function (id) { return ready().then(function () { return wingCands(toGray(id), 30); }); }; api._rotDetect = function (id, cd, o) { return ready().then(function () { return rotDetect(id, cd, o || {}); }); };
   api._rotCrop = function (id, cd, a) { return rotCrop(id, cd, a); };
   api.ready = ready; api.detect = detect; api.indices = indices; api.classify = classify; api.analyze = analyze; api.colony = colony; api.detectMany = detectMany;

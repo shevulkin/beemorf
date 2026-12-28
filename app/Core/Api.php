@@ -1061,8 +1061,10 @@ class Api
             foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS)) as $f) $bytes += $f->getSize();
         }
         json_response(['ok' => true, 'stats' => [
-            'users' => $c('SELECT COUNT(*) FROM users WHERE is_test = 0'),
-            'users_7d' => $c('SELECT COUNT(*) FROM users WHERE is_test = 0 AND last_login_at >= NOW() - INTERVAL 7 DAY'),
+            // 1.38.0: «Користувачів» - лише з доступом і не заблоковані; відхилені й заблоковані окремо (увійти вони не можуть).
+            'users' => $c("SELECT COUNT(*) FROM users WHERE is_test = 0 AND blocked = 0 AND " . (Auth::closed() ? "(access = 'approved' OR role = 'admin')" : "access <> 'rejected'")),
+            'users_all' => $c('SELECT COUNT(*) FROM users WHERE is_test = 0'),
+            'users_7d' => $c("SELECT COUNT(*) FROM users WHERE is_test = 0 AND blocked = 0 AND last_login_at >= NOW() - INTERVAL 7 DAY"),
             'access_pending' => $c("SELECT COUNT(*) FROM users WHERE access = 'pending' AND access_requested_at IS NOT NULL"),
             'apiaries' => $c('SELECT COUNT(*) FROM apiaries WHERE user_id NOT IN (SELECT id FROM users WHERE is_test = 1)'),
             'colonies' => $c('SELECT COUNT(*) FROM colonies'),

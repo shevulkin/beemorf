@@ -30,4 +30,9 @@ check('порожній набір - без середнього', R.span([]) ==
 check('0 з 30 у нормі - певність не «висока»', R.certainty({ n: 30, inN: 0 }) === 'низька', R.certainty({ n: 30, inN: 0 }));
 check('30 з 30 - певність висока', R.certainty({ n: 30, inN: 30 }) === 'висока', R.certainty({ n: 30, inN: 30 }));
 check('0 з 30 - розкидані', R.spread({ n: 30, inN: 0 }) === true, true);
+const names = (m) => R.ciRaces(m).map((o) => o.name).join(' або ');
+check('КІ 2,59 - дві раси (карпатська або карніка), як у сліпому тесті', R.ciRaces(2.59).length === 2 && /карпатська/.test(names(2.59)) && /карніка/.test(names(2.59)), names(2.59));
+check('КІ 3,1 - одна раса (карніка)', names(3.1) === 'карніка', names(3.1));
+check('КІ 1,7 - одна раса (поліська)', names(1.7) === 'поліська', names(1.7));
+check('КІ 2,3 - українська перша', R.ciRaces(2.3)[0].name === 'українська', names(2.3));
 process.exit(fail ? 1 : 0);

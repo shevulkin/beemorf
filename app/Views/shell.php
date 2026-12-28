@@ -16,10 +16,10 @@
 <meta name="apple-mobile-web-app-title" content="BeeMorf">
 <link rel="manifest" href="<?= e(base_url('manifest.webmanifest?v=2')) ?>">
 <link rel="icon" href="<?= e(asset_v('brand/icon-32.svg')) ?>" type="image/svg+xml">
-<link rel="icon" href="<?= e(base_url('assets/icons/favicon-32-2.png')) ?>" sizes="32x32" type="image/png">
-<link rel="icon" href="<?= e(base_url('assets/icons/favicon-16-2.png')) ?>" sizes="16x16" type="image/png">
-<link rel="icon" href="<?= e(base_url('favicon.ico?v=2')) ?>" sizes="16x16 32x32 48x48"><?php /* браузери самі беруть /favicon.ico за сталою адресою; ?v= змушує взяти новий */ ?>
-<link rel="apple-touch-icon" href="<?= e(base_url('assets/icons/apple-touch-icon-2.png')) ?>">
+<link rel="icon" href="<?= e(base_url('assets/icons/favicon-32-3.png')) ?>" sizes="32x32" type="image/png">
+<link rel="icon" href="<?= e(base_url('assets/icons/favicon-16-3.png')) ?>" sizes="16x16" type="image/png">
+<link rel="icon" href="<?= e(base_url('favicon.ico?v=3')) ?>" sizes="16x16 32x32 48x48"><?php /* браузери самі беруть /favicon.ico за сталою адресою; ?v= змушує взяти новий */ ?>
+<link rel="apple-touch-icon" href="<?= e(base_url('assets/icons/apple-touch-icon-3.png')) ?>">
 <link rel="stylesheet" href="<?= e(asset_v('css/app.css')) ?>">
 </head>
 <body data-base="<?= e(rtrim(base_url(''), '/') . '/') ?>" data-model="<?= e(asset_v('data/wing_model.json')) ?>" data-worker="<?= e(asset_v('js/auto-worker.js')) ?>" data-objworker="<?= e(asset_v('js/objects-worker.js')) ?>" data-objects="<?= e(asset_v('js/objects.js')) ?>" data-number="<?= e(asset_v('js/number.js')) ?>" data-numworker="<?= e(asset_v('js/number-worker.js')) ?>">

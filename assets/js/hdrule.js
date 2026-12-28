@@ -29,5 +29,26 @@
     if (spread(o)) return 'низька';
     return o.n >= 30 ? 'висока' : o.n >= 10 ? 'середня' : 'низька';
   }
-  root.BMHdRule = { verdict: verdict, span: span, spread: spread, certainty: certainty };
+  /* Раси за середнім КІ (Гетце) - те саме правило, що в сліпому тесті 28.12 (pravylo_rasy_slipyi_test.md):
+     поліська < 2,0; українська 2,2–2,5; карпатська 2,4–2,6; карніка > 2,5. Похибка середнього ~±0,2:
+     раса - кандидат, якщо її межі ближче за похибку. Одну расу пишемо лише тоді, коли решта поза похибкою;
+     інакше дві найближчі («карпатська або карніка»), певність низька. Лінію (C, M) це не зачіпає. */
+  var CI_BANDS = [
+    { id: 'polis', name: 'поліська', lo: null, hi: 2.0 },
+    { id: 'steppe', name: 'українська', lo: 2.2, hi: 2.5 },
+    { id: 'carp', name: 'карпатська', lo: 2.4, hi: 2.6 },
+    { id: 'carnica', name: 'карніка', lo: 2.5, hi: null }
+  ];
+  function ciRaces(mean, err) {
+    if (typeof mean !== 'number' || !isFinite(mean)) return [];
+    var e = err == null ? 0.2 : err;
+    var c = CI_BANDS.map(function (b) {
+      var d = b.lo != null && mean < b.lo ? b.lo - mean : b.hi != null && mean > b.hi ? mean - b.hi : 0;
+      var mid = b.lo == null ? b.hi - 0.15 : b.hi == null ? b.lo + 0.15 : (b.lo + b.hi) / 2;
+      return { id: b.id, name: b.name, d: d, c: Math.abs(mean - mid) };
+    }).filter(function (o) { return o.d <= e + 1e-9; });
+    c.sort(function (a, b) { return a.d - b.d || a.c - b.c; });
+    return c.slice(0, 2);
+  }
+  root.BMHdRule = { verdict: verdict, span: span, spread: spread, certainty: certainty, ciRaces: ciRaces, CI_BANDS: CI_BANDS };
 })(this);
