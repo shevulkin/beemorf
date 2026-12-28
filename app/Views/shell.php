@@ -39,6 +39,7 @@
 <script src="<?= e(asset_v('js/auto.js')) ?>"></script>
 <?php endif; ?>
 <script src="<?= e(asset_v('js/hdrule.js')) ?>"></script>
+<script src="<?= e(asset_v('js/points.js')) ?>"></script>
 <script src="<?= e(asset_v('js/app.js')) ?>"></script>
 </body>
 </html>

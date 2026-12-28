@@ -73,6 +73,14 @@ class Settings
             ['id' => 'ligustica',  'group' => 'intl', 'name' => 'A. m. ligustica',  'near' => ['ligustica']],
             ['id' => 'caucasica',  'group' => 'intl', 'name' => 'A. m. caucasica',  'near' => ['caucasia']],
             ['id' => 'mellifera',  'group' => 'intl', 'name' => 'A. m. mellifera',  'near' => ['mellifera']],
+            // 1.39.0: решта підвидів із таблиць Ruttner 1988 (слайди 6-7 В. Андріюка, 2026).
+            ['id' => 'cecropia',   'group' => 'intl', 'name' => 'A. m. cecropia',   'near' => ['cecropia']],
+            ['id' => 'anatoliaca', 'group' => 'intl', 'name' => 'A. m. anatoliaca', 'near' => ['anatoliaca']],
+            ['id' => 'iberiensis', 'group' => 'intl', 'name' => 'A. m. iberiensis', 'near' => ['iberiensis']],
+            ['id' => 'siciliana',  'group' => 'intl', 'name' => 'A. m. siciliana',  'near' => ['siciliana']],
+            ['id' => 'ruttneri',   'group' => 'intl', 'name' => 'A. m. ruttneri',   'near' => ['ruttneri']],
+            ['id' => 'adami',      'group' => 'intl', 'name' => 'A. m. adami',      'near' => ['adami']],
+            ['id' => 'cypria',     'group' => 'intl', 'name' => 'A. m. cypria',     'near' => ['cypria']],
         ],
         'sources' => [
             ['name' => 'наказ № 234/2015', 'cite' => 'Технологічні вимоги до проведення селекційно-племінної роботи в галузі бджільництва: наказ Мінагрополітики України від 19.06.2015 № 234. https://zakon.rada.gov.ua/laws/show/z0810-15', 'enabled' => true, 'scale' => 'alp', 'ranges' => [
@@ -93,11 +101,20 @@ class Settings
             ['name' => 'Ruttner 1988, середнє ± SD (09, табл. Е.1)', 'cite' => 'Ruttner F. Biogeography and taxonomy of honeybees. Springer, 1988. https://doi.org/10.1007/978-3-642-72649-1; значення за Tofilski A. Cubital index, https://honeybee.drawwing.org/book/cubital-index', 'enabled' => true, 'scale' => 'goe', 'ranges' => [
                 // довжина переднього крила, мм: середнє ± SD (09, табл. Е.1)
                 // Хоботок, мм: середнє ± SD за Ruttner 1988, табл. 11.1, 13.1, 14.1 - як на слайді 7 В. Андріюка (2026); звірити з книгою.
-                'carnica'    => ['ci_min' => 2.17, 'ci_max' => 3.01, 'wl_min' => 9.253, 'wl_max' => 9.553, 'prob_min' => 6.25, 'prob_max' => 6.55],
-                'macedonica' => ['ci_min' => 2.18, 'ci_max' => 3.00, 'wl_min' => 9.029, 'wl_max' => 9.331, 'prob_min' => 6.31, 'prob_max' => 6.59],
-                'ligustica'  => ['ci_min' => 2.14, 'ci_max' => 2.96, 'wl_min' => 9.033, 'wl_max' => 9.383, 'prob_min' => 6.23, 'prob_max' => 6.49],
-                'caucasica'  => ['ci_min' => 1.85, 'ci_max' => 2.47, 'wl_min' => 9.136, 'wl_max' => 9.502, 'prob_min' => 6.86, 'prob_max' => 7.24],
-                'mellifera'  => ['ci_min' => 1.56, 'ci_max' => 2.12, 'wl_min' => 9.223, 'wl_max' => 9.445, 'prob_min' => 5.90, 'prob_max' => 6.20]]],
+                // 1.39.0: тергіти III + IV (сума ширин), мм: середнє ± SD, Ruttner 1988, табл. 11.1, 13.1, 14.1 (слайд 7). Не плутати з шириною III тергіта наказу 234.
+                'carnica'    => ['ci_min' => 2.17, 'ci_max' => 3.01, 'wl_min' => 9.253, 'wl_max' => 9.553, 'prob_min' => 6.25, 'prob_max' => 6.55, 't34_min' => 4.33, 't34_max' => 4.69],
+                'macedonica' => ['ci_min' => 2.18, 'ci_max' => 3.00, 'wl_min' => 9.029, 'wl_max' => 9.331, 'prob_min' => 6.31, 'prob_max' => 6.59, 't34_min' => 4.33, 't34_max' => 4.61],
+                'ligustica'  => ['ci_min' => 2.14, 'ci_max' => 2.96, 'wl_min' => 9.033, 'wl_max' => 9.383, 'prob_min' => 6.23, 'prob_max' => 6.49, 't34_min' => 4.20, 't34_max' => 4.50],
+                'caucasica'  => ['ci_min' => 1.85, 'ci_max' => 2.47, 'wl_min' => 9.136, 'wl_max' => 9.502, 'prob_min' => 6.86, 'prob_max' => 7.24, 't34_min' => 4.43, 't34_max' => 4.67],
+                'mellifera'  => ['ci_min' => 1.56, 'ci_max' => 2.12, 'wl_min' => 9.223, 'wl_max' => 9.445, 'prob_min' => 5.90, 'prob_max' => 6.20, 't34_min' => 4.52, 't34_max' => 4.76],
+                'cecropia'   => ['ci_min' => 2.54, 'ci_max' => 3.68, 'wl_min' => 9.032, 'wl_max' => 9.336, 'prob_min' => 6.38, 'prob_max' => 6.74, 't34_min' => 4.35, 't34_max' => 4.57],
+                'anatoliaca' => ['ci_min' => 2.06, 'ci_max' => 2.42, 'wl_min' => 9.054, 'wl_max' => 9.322, 'prob_min' => 6.29, 'prob_max' => 6.63, 't34_min' => 4.37, 't34_max' => 4.55],
+                // Лише КІ й довжина крила (слайд 6).
+                'iberiensis' => ['ci_min' => 1.57, 'ci_max' => 2.11, 'wl_min' => 9.080, 'wl_max' => 9.426],
+                'siciliana'  => ['ci_min' => 2.05, 'ci_max' => 2.89, 'wl_min' => 8.818, 'wl_max' => 9.134],
+                'ruttneri'   => ['ci_min' => 2.17, 'ci_max' => 2.65, 'wl_min' => 8.583, 'wl_max' => 8.811],
+                'adami'      => ['ci_min' => 1.71, 'ci_max' => 2.07, 'wl_min' => 9.045, 'wl_max' => 9.125],
+                'cypria'     => ['ci_min' => 2.36, 'ci_max' => 3.08, 'wl_min' => 8.716, 'wl_max' => 9.014]]],
             // Племінні стандарти карніки (09, табл. Е.2): Deutscher Imkerbund 2021 [40]: середнє > 2,5; Словенія 2005 [49]: 2,4–3,0.
             ['name' => 'Стандарт карніки, Deutscher Imkerbund 2021 (09, Е.2)', 'cite' => 'Richtlinien für das Zuchtwesen des Deutschen Imkerbundes e. V., Stand 17.06.2021. https://deutscherimkerbund.de/wp-content/uploads/2024/11/zuchtrichtlinien-stand-juni-2021.pdf', 'enabled' => true, 'scale' => 'goe', 'ranges' => [
                 'carnica' => ['ci_min' => 2.5]]],
@@ -117,11 +134,11 @@ class Settings
         ],
     ];
     public const UA_NORM_FIELDS = ['ci_min', 'ci_max', 'pos_min', 'pos_max', 'neg_min', 'neg_max',
-        'prob_min', 'prob_max', 't3_min', 't3_max', 'wm_min', 'wm_max', 'hair_min', 'hair_max', 'mass_min', 'mass_max', 'wl_min', 'wl_max', 'hi_min', 'hi_max'];
+        'prob_min', 'prob_max', 't3_min', 't3_max', 'wm_min', 'wm_max', 'hair_min', 'hair_max', 'mass_min', 'mass_max', 'wl_min', 'wl_max', 'hi_min', 'hi_max', 't34_min', 't34_max'];
     /** Відтінок опушення (паспорт, owner_hair_shade): ті самі значення, що в бланку. */
     public const COLOURS = ['сірий', 'світло-сірий', 'темно-сірий'];
     /** Версія набору ознак у нормах: збережені адміном норми старішої версії доповнюються новими ознаками з типових. */
-    public const NORMS_REV = 6;
+    public const NORMS_REV = 7;
 
     /** Версія норм, з якими пораховано висновок: редакція типових норм + відбиток збережених (адміністратор міг змінити). */
     public static function normsVersion(): string
@@ -144,6 +161,7 @@ class Settings
             foreach (self::UA_NORMS_DEFAULT['sources'] as $d) $def[$d['name']] = $d['ranges'];
             foreach ($j['sources'] as &$src) {
                 foreach ($def[$src['name']] ?? [] as $rid => $g) {
+                    if (!isset($src['ranges'][$rid])) { $src['ranges'][$rid] = $g; continue; } // нова раса - уся норма, з КІ
                     foreach ($g as $k => $v) {
                         if (in_array($k, ['ci_min', 'ci_max', 'pos_min', 'pos_max', 'neg_min', 'neg_max'], true)) continue;
                         if (!isset($src['ranges'][$rid][$k])) $src['ranges'][$rid][$k] = $v;
@@ -151,6 +169,9 @@ class Settings
                 }
             }
             unset($src);
+            // Rev 7+: нові раси (підвиди) з типових норм, яких у збережених ще немає (за id).
+            $rids = array_column($j['races'], 'id');
+            foreach (self::UA_NORMS_DEFAULT['races'] as $r) if (!in_array($r['id'], $rids, true)) $j['races'][] = $r;
             // Rev 3+: нові джерела з типових норм, яких у збережених ще немає (за назвою).
             $have = array_column($j['sources'], 'name');
             foreach (self::UA_NORMS_DEFAULT['sources'] as $d) if (!in_array($d['name'], $have, true)) $j['sources'][] = $d;

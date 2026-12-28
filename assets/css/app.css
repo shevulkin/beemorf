@@ -1163,3 +1163,54 @@ details.hd-more > summary { font-size: .85rem; }
 .wc-mean, .wc-num { display: none; }
 .hd-alt { font-size: .8rem; font-weight: 400; color: var(--muted, #777); }
 .q-live { max-width: 520px; margin-top: .4rem; }
+
+/* 1.39.0: «19 точок на крилі» (assets/js/points.js), правила лише в .bmt */
+/* Блок «19 точок на крилі» (BMPoints). Усе всередині .bmt, кольори беруться зі змінних сайту. */
+.bmt{--bmt-wing:#e9e2d4;--bmt-vein:#8d8069;--bmt-blue:#0b6b8a;font-size:16px;line-height:1.45}
+@media(prefers-color-scheme:dark){.bmt{--bmt-wing:#2e2b26;--bmt-vein:#8b8070;--bmt-blue:#5cc3e4}}
+.bmt *{box-sizing:border-box;min-width:0}
+.bmt h3{font-size:19px;font-weight:700;margin:0;line-height:1.15}
+.bmt p{margin:6px 0 0}
+.bmt .bmt-nav{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.bmt button{font:inherit;color:inherit;cursor:pointer;min-height:44px;padding:6px 16px;border:1px solid var(--line,#dcd6cb);border-radius:12px;background:var(--card,#fff)}
+.bmt .bmt-nav i{font-style:normal;white-space:pre}
+.bmt button:hover{border-color:var(--accent,#e08b00)}
+.bmt button[aria-pressed=true]{background:var(--accent,#e08b00);border-color:var(--accent,#e08b00);color:var(--on-accent,#1a1a1a);font-weight:600}
+.bmt :focus-visible{outline:3px solid var(--accent,#e08b00);outline-offset:2px}
+.bmt .bmt-g{display:grid;grid-template-columns:minmax(0,1fr) 352px;gap:16px;align-items:stretch}
+.bmt .bmt-w{background:var(--card,#fff);border-radius:18px;padding:8px;display:flex;align-items:center}
+.bmt svg{display:block;width:100%;height:auto;touch-action:manipulation}
+.bmt svg text{font-family:Montserrat,"Segoe UI",sans-serif;font-weight:700;pointer-events:none;paint-order:stroke;stroke:var(--card,#fff);stroke-linejoin:round}
+.bmt .pt{cursor:pointer;outline:none}
+.bmt .pt:focus-visible .ring{stroke:var(--ink,#1a1a1a)}
+.bmt .bmt-s{display:grid;gap:12px;align-content:stretch;grid-template-rows:1fr auto}
+.bmt section{background:var(--card,#fff);border-radius:18px;padding:14px 16px;margin:0}
+.bmt #bmt-ms{min-height:240px}
+.bmt .f{font-weight:600;color:var(--accent-ink,#9a5c00)}
+.bmt .f b{color:var(--ink,#1a1a1a)}
+.bmt .n{color:var(--muted,#625d55);font-size:14px}
+.bmt .h{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.bmt .h span{display:flex;gap:6px}
+.bmt .h button{width:44px;padding:0;font-size:20px;line-height:1}
+.bmt .r{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.bmt .r button{padding:4px 12px;font-size:14px}
+.bmt details{margin-top:12px}
+.bmt summary{cursor:pointer;min-height:44px;line-height:44px;color:var(--accent-ink,#9a5c00);font-weight:600}
+.bmt ol{margin:0;padding-left:28px;columns:2;column-gap:36px;font-size:14px}
+.bmt li{break-inside:avoid;margin-bottom:7px}
+.bmt li i{font-style:normal;color:var(--accent-ink,#9a5c00)}
+.bmt .bmt-src{color:var(--muted,#625d55);font-size:13px}
+.bmt .bmt-src a{color:inherit;text-decoration:underline}
+@media(max-width:860px){
+.bmt .bmt-g{grid-template-columns:minmax(0,1fr);gap:10px}
+.bmt .bmt-w{padding:4px}
+.bmt .bmt-nav{gap:6px;margin:10px 0}
+.bmt .bmt-nav i{display:none}
+.bmt .bmt-nav button{padding:4px 11px;font-size:14px}
+.bmt .bmt-s{gap:10px;grid-template-rows:auto}
+.bmt section{padding:12px 14px}
+.bmt #bmt-ms{min-height:0}
+.bmt ol{columns:1}
+}
+details.hlp{border-top:1px solid var(--line,#e5e0d6);padding:.35rem 0}details.hlp>summary{cursor:pointer;font-weight:600;font-size:1.05rem;padding:.3rem 0}
+@media(min-width:760px){.hlp-g{display:grid;grid-template-columns:1fr 1fr;column-gap:1.2rem;align-items:start}}

@@ -640,6 +640,9 @@
     function add(files) {
       var list = Array.prototype.slice.call(files || []).filter(function (f) { return /^image\//.test(f.type) || /\.(jpe?g|png|tiff?|bmp|webp)$/i.test(f.name); });
       if (!list.length) return;
+      // 1.39.0: незавершену роботу не замінюємо мовчки - нові фото додаються до неї (раніше нове завантаження її стирало).
+      var rz = qs('#q-resume');
+      if (rz && rz._w && !single()) { var w0 = rz._w; rz.remove(); qRestore(w0); toast('Додано до незавершеної роботи: було ' + w0.items.length + ' фото. «Очистити» - почати з нуля.'); }
       if (single()) { list = list.slice(0, 1); Q.items = []; } // гість: одне крило, нове фото замінює попереднє
       var dups = [];
       Promise.all(list.map(function (f) {
@@ -716,7 +719,7 @@
       el.className = 'card callout info'; el.id = 'q-resume';
       el.innerHTML = '<p><b>Є незавершена робота</b> від ' + esc(new Date(w.at).toLocaleString('uk-UA', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })) + ': ' + w.items.length + ' фото' + (nw ? ', з них ще не пораховано ' + nw : '') + '. Фото й результати збережено лише на цьому пристрої.</p>' +
         '<div class="btns"><button class="btn primary" type="button" id="q-res-go">Продовжити</button><button class="btn" type="button" id="q-res-new">Почати заново</button></div>';
-      var out = qs('#q-out'); if (!out) return; out.parentNode.insertBefore(el, out);
+      var out = qs('#q-out'); if (!out) return; out.parentNode.insertBefore(el, out); el._w = w;
       qs('#q-res-go').addEventListener('click', function () { el.remove(); qRestore(w); render(); run(); });
       qs('#q-res-new').addEventListener('click', function () { el.remove(); BMApi.workDel('quick'); });
     });
@@ -1289,7 +1292,7 @@
   /* Показники чек-листа. Крило вимірюємо на фото; ознаки тіла поки вносять вручну в кабінеті (проба), на сторінці «Крило» - «не виміряно».
      Новий показник: поля X_min / X_max у нормах адмінки (Settings::UA_NORM_FIELDS, NF) і рядок тут. */
   var IND_BODY = [['prob', 'Довжина хоботка', 'мм'], ['t3', 'Ширина 3-го тергіта', 'мм'], ['wm', 'Вигнутий край воскового дзеркальця', '%'],
-    ['hair', 'Довжина волосків 5-го тергіта', 'мм'], ['mass', 'Маса бджоли', 'мг']];
+    ['hair', 'Довжина волосків 5-го тергіта', 'мм'], ['mass', 'Маса бджоли', 'мг'], ['t34', 'Тергіти III + IV, сума ширин', 'мм']];
   function hasF(g, k) { return g[k + '_min'] != null || g[k + '_max'] != null; }
   function inF(g, k, v) { var e = 1e-9; return (g[k + '_min'] == null || v >= g[k + '_min'] - e) && (g[k + '_max'] == null || v <= g[k + '_max'] + e); }
   function srcShort(s) { return s.name === 'чинна методика' ? 'методичні рекомендації 2009' : s.name; }
@@ -1371,7 +1374,8 @@
   /* Підсумок зразка (1.35.0), згори вниз: раса (проходить чи ні, частка крил у нормі КІ) → підвид латиною й еволюційна лінія →
      ознаки помісі → головні індекси на шкалі → точки всіх крил на темному тлі. Перевірки по расах - згорнуті нижче.
      Раса - одна з тих, що цікавлять пасічника в Україні: українська степова, карпатська, поліська, карніка (норми з адмінки). */
-  var HD_FOCUS = ['steppe', 'carp', 'polis', 'carnica'];
+  // 1.39.0: висновок - лише за українськими расами суворо за наказом 234 (таблиці В. Андріюка, слайд 8); міжнародні - «найближчий підвид».
+  var HD_FOCUS = ['steppe', 'carp', 'polis'];
   var HD_LIN = { polis: 'M', carp: 'C', carnica: 'C', mellifera: 'M', ligustica: 'C', macedonica: 'C', caucasica: 'O' };
   var HD_MIX = { C: 'бджолою лінії C (карніка, італійська або Бакфаст)', M: 'темною лісовою (поліською)', O: 'кавказькою', A: 'африканською лінією' };
   var HD_COL = { steppe: '#e0a526', carp: '#2bb3a3', polis: '#5b8f3a', carnica: '#4a7fd6' };
@@ -1395,7 +1399,8 @@
     if (!best) return null;
     // Українська степова: норма наказу (КІ 55–60 %) розходиться з опублікованими вимірами (Galatyuk 2023, 2,16–2,47 за Гетце; звіт 13).
     var gal = best.rc.id === 'steppe' ? best.rows.filter(function (r) { return /Galatyuk/.test(r.src.name || '') && r.hasCi; })[0] : null;
-    var steppeLike = !!(gal && !best.ok && gal.ciOk);
+    var steppeLike = false; // 1.39.0: без помʼякшення - сучасні виміри (Galatyuk 2023) лише довідка
+    void gal;
     // 1.36.0: одна норма для обох чисел - та, за якою раса пройшла (або перша норма КІ цієї раси), а не перетин усіх джерел.
     var cr = ciRows(best), prim = (best.ok ? cr.filter(function (r) { return r.ciOk; })[0] : null) || cr[0], pb = prim ? ciGoe(prim) : null, bands = pb ? [pb] : [];
     var meanOk = !!(pb && inGoe(pb, E.goe.mean));
@@ -1423,8 +1428,22 @@
         hyb = { k: deg === 'слабка' ? 'mid' : 'bad', t: 'Ймовірна помісь: ' + raceUk(best.rc).toLowerCase() + ' з домішкою ' + (HD_MIX[oth] || oth), s: deg + (deg === 'слабка' ? ', варто перевірити' : ''), c: oth === 'C' }; }
       hyb.own = own; hyb.m = m;
     }
-    var unk = !hits.length && !steppeLike && n >= 10 && w.length === done.filter(function (x) { return x.r && x.r.ci_goetze != null; }).length;
-    return { E: E, n: n, w: w, best: best, hits: hits, prim: prim, meanOk: meanOk, steppeLike: steppeLike, inN: inN, bands: bands, c: c, ssp: ssp, lin: lin, hyb: hyb, unk: unk, foc: foc };
+    var unk = !hits.length;
+    // Найближчий підвид із таблиці Ruttner 1988 (слайди 6-7): середній КІ в межах середнє ± SD, серед таких - за формою крила (класифікатор), інакше найменше відхилення.
+    var near = null;
+    if (unk) {
+      var pOf = {}; if (c) c.subspecies.forEach(function (x) { pOf[x.name] = x.p; });
+      var cand = E.races.filter(function (o) { return (o.rc.group || 'ua') === 'intl'; }).map(function (o) {
+        var r = o.rows.filter(function (x) { return x.hasCi && /Ruttner/.test(x.src.name || ''); })[0]; var b = r ? ciGoe(r) : null; if (!b || b[0] == null || b[1] == null) return null;
+        var mid = (b[0] + b[1]) / 2, sd = (b[1] - b[0]) / 2 || 1, z = Math.abs(E.goe.mean - mid) / sd;
+        var p = 0; (o.rc.near || []).forEach(function (k) { p = Math.max(p, pOf[k] || 0); });
+        return { o: o, b: b, z: z, p: p };
+      }).filter(Boolean);
+      var inside = cand.filter(function (x) { return x.z <= 1; }).sort(function (a, b) { return (b.p - a.p) || (a.z - b.z); });
+      near = inside[0] || cand.sort(function (a, b) { return a.z - b.z; })[0] || null;
+    }
+    if (unk) hyb = { k: 'na', t: 'Помісь оцінюємо лише тоді, коли раса відповідає нормам.' };
+    return { E: E, n: n, w: w, best: best, hits: hits, prim: prim, meanOk: meanOk, steppeLike: steppeLike, inN: inN, bands: bands, c: c, ssp: ssp, lin: lin, hyb: hyb, unk: unk, foc: foc, near: near };
   }
   /* Шкала одного показника: смуги норм рас, тонкі риски - окремі крила, кружок - середнє по зразку. */
   function hdScale(lo, hi, bands, vals, mean, marks) {
@@ -1439,23 +1458,23 @@
   function hdBox(done, opts) {
     opts = opts || {};
     var H = hdEval(done, opts); if (!H) return '';
-    if (opts.quick) { H.unk = false; H.hyb = { k: 'na', t: 'Помісь за орієнтовними точками не оцінюємо' }; }
+    if (opts.quick) H.hyb = { k: 'na', t: 'Помісь за орієнтовними точками не оцінюємо' };
     var E = H.E, n = H.n, b = H.best, nm = raceUk(b.rc);
     var pass = b.ok, few = n < 20, badge, kl;
     if (H.hits.length > 1) nm = H.hits.map(function (o) { return raceUk(o.rc); }).join(' або ');
     // Позначка - за правилом BMHdRule (assets/js/hdrule.js, автотест bin/test-hdrule.js): середнє й крила за однією нормою.
     var vd = window.BMHdRule.verdict({ hits: H.hits.length, unk: H.unk, quick: !!opts.quick, meanOk: H.meanOk && pass, inN: H.inN, n: n }), badge = vd.badge, kl = vd.kl;
-    var title = H.unk ? 'Імовірно, інший підвид або гібрид' : nm, alt = '';
-    // 1.38.0: те саме правило, що в сліпому тесті - якщо середній КІ з похибкою ~±0,2 заходить у межі двох рас, показуємо обидві.
-    var cr = !H.unk && H.hits.length <= 1 ? window.BMHdRule.ciRaces(E.goe.mean) : [], two = cr.length > 1;
-    if (two) {
-      title = cr[0].name.charAt(0).toUpperCase() + cr[0].name.slice(1);
-      alt = ' <span class="hd-alt">або ' + esc(cr[1].name) + '</span>';
-      if (!opts.quick) { badge = 'не розділяються за КІ'; kl = 'mid'; }
-    }
-    var sub = H.unk ? 'Найближча раса: ' + esc(raceUk(b.rc).toLowerCase()) + '. ' : '';
-    if (H.steppeLike) sub += 'Кубітальний індекс поза нормою наказу (55–60 %), але збігається з сучасними вимірами української. ';
+    // 1.39.0: суворо за нормами наказу 234 (таблиці В. Андріюка). Не відповідає жодній українській расі - так і пишемо, плюс найближчий підвид за Ruttner 1988.
+    var title = H.unk ? 'Українським нормам не відповідає' : nm, alt = '', two = false;
+    if (H.unk && opts.quick) { badge = 'попередньо'; kl = 'mid'; }
+    if (!H.unk && opts.quick) title = 'Можливо, ' + title.toLowerCase();
+    var sub = '';
+    if (H.unk && H.near) sub = 'Найближчий підвид за таблицею Ruttner 1988: <i>' + esc(H.near.o.rc.name) + '</i>' + (SSP_UK[(H.near.o.rc.near || [])[0]] ? ' (' + esc(SSP_UK[H.near.o.rc.near[0]]) + ')' : '') +
+      ', КІ ' + fmt(H.near.b[0], 2) + '–' + fmt(H.near.b[1], 2) + (H.near.z <= 1 ? ' (середнє зразка в цих межах)' : '') + '. ';
+    if (H.unk) sub += 'Норми українських рас (наказ 234): КІ 55–60 % українська, 45–50 % карпатська, 60–65 % поліська; у зразка ' + fmt(E.alp.mean, 1) + ' %. <button type="button" class="hd-i" data-hdi="nr" aria-label="Про норми">i</button>';
     var share = H.inN != null ? '<span class="hd-pc"' + (H.prim ? ' title="Норма: ' + esc(H.prim.src.name || '') + '"' : '') + '><b>' + H.inN + ' з ' + n + '</b> крил у межах норми КІ</span>' : '';
+    if (H.unk) { var nb = H.near ? H.w.filter(function (x) { return x.r.ci_goetze >= H.near.b[0] - 1e-9 && x.r.ci_goetze <= H.near.b[1] + 1e-9; }).length : null;
+      share = nb != null ? '<span class="hd-pc" title="Ruttner 1988, середнє ± SD"><b>' + nb + ' з ' + n + '</b> крил у межах КІ ' + esc(H.near.o.rc.name) + '</span>' : ''; }
     var lat = (H.ssp ? '<i>' + esc(sspName(H.ssp)) + '</i>' + (SSP_UK[H.ssp] ? ' (' + esc(SSP_UK[H.ssp]) + ')' : '') : '') +
       (H.lin ? (H.ssp ? ' · ' : '') + 'еволюційна лінія ' + esc(H.lin) : '') + (opts.line ? ' · лінія матки: ' + esc(opts.line) : '');
     // «Бакфаст» за самим крилом не пишемо (звіт 16): лише коли власник указав походження матки.
@@ -1468,7 +1487,8 @@
       (hy.c ? '<p class="small muted hd-note">Бакфаст дає такий самий результат: за крилом їх не розрізнити.</p>' : '');
     // Головні індекси: КІ (Гетце), гантельний, дискоїдальне зміщення.
     var ci = E.goe.mean, cis = H.w.map(function (x) { return x.r.ci_goetze; }), sp = window.BMHdRule.span(cis);   // шкала вміщає всі крила, не обрізає їх
-    var bands = H.foc.map(function (o) { var bb = mainRows(o).filter(function (r) { return r.hasCi; }).map(ciGoe).filter(Boolean)[0]; return bb ? { lo: bb[0], hi: bb[1], col: HD_COL[o.rc.id] || '#888', name: raceUk(o.rc) } : null; }).filter(Boolean);
+    var bands0 = H.near ? [{ lo: H.near.b[0], hi: H.near.b[1], col: HD_COL[H.near.o.rc.id] || '#6b8fd6', name: H.near.o.rc.name }] : [];
+    var bands = H.foc.map(function (o) { var bb = mainRows(o).filter(function (r) { return r.hasCi; }).map(ciGoe).filter(Boolean)[0]; return bb ? { lo: bb[0], hi: bb[1], col: HD_COL[o.rc.id] || '#888', name: raceUk(o.rc) } : null; }).filter(Boolean).concat(bands0);
     var hv = H.w.map(hantel).filter(function (v) { return v != null; }), hm = stats(hv).mean;
     var wd = H.w.filter(function (x) { return x.r.ds_sign != null; }), pos = wd.length ? 100 * wd.filter(function (x) { return x.r.ds_sign > 0; }).length / wd.length : null;
     // 1.36.0: індекси - маленькими плитками-метриками в ряд (назва дрібно, число, тонка шкала з точкою).
@@ -1482,7 +1502,7 @@
     var cloud = opts.cloud !== false ? hdCloud(H.w) : '';
     return '<div class="hd hd-' + kl + '"><div class="hd-top"><h3>' + esc(title) + alt + '</h3><span class="hd-bd">' + esc(badge) + '</span>' + share + '</div>' +
       (sub ? '<p class="small hd-sub">' + sub + '</p>' : '') + (lat ? '<p class="hd-lat">' + lat + '</p>' : '') +
-      (opts.quick ? '<p class="small muted hd-note">Певність: низька. Крила дрібні, точки орієнтовні (' + n + ' ' + plural(n, 'крило', 'крила', 'крил') + '): це швидка перевірка, не висновок. Точніше буде, якщо сфотографувати скельце ближче або поправити точки вручну.</p>' :
+      (opts.quick ? '<p class="small muted hd-note">Певність: низька. Крила дрібні, точки орієнтовні (' + n + ' ' + plural(n, 'крило', 'крила', 'крил') + '): це швидка перевірка, не висновок. Точніше буде, якщо сфотографувати скельце ближче або поправити точки вручну. <button type="button" class="hd-i" data-hdi="qk" aria-label="Чому припущення">i</button></p>' :
       '<p class="small muted hd-note">Певність: ' + (two ? 'низька, за кубітальним індексом ці раси не розділяються' + (H.lin ? ' (лінія ' + esc(H.lin) + ' певніша)' : '') : window.BMHdRule.certainty({ n: n, inN: H.inN }) + (wide ? ' (крила дуже різні)' : '')) + ', ' + (n === 1 ? 'одне крило' : n + ' ' + plural(n, 'крило', 'крила', 'крил')) + (n < 30 ? '. Що більше крил з однієї сімʼї, то точніше.' : '.') + '</p>') +
       (opts.lab && n < ((S.limits && S.limits.hyb_min_wings) || 30) ? '<p class="small warn-t hd-note">Відхилення від наказу 234: крил менше ' + ((S.limits && S.limits.hyb_min_wings) || 30) + '. Рішення за науковим керівником.</p>' : '') +
       (n > 1 ? hyH : '') + '<div class="hd-body' + (cloud ? ' two' : '') + '"><div>' + ind + '</div>' + cloud + '</div></div>';
@@ -1555,6 +1575,8 @@
   /* Пояснення за іконкою «i»: коротко, як рахується рядок про помісь. */
   document.addEventListener('click', function (e) {
     var b = e.target.closest && e.target.closest('[data-hdi]'); if (!b) return;
+    if (b.getAttribute('data-hdi') === 'qk') return alertBox('Чому раса лише припущення', '<p>На дрібних крилах (скельце сфотографоване здалеку) точки ставить мала мережа, і кубітальний індекс у неї зміщений до середини: справжні 2,17 вона показує приблизно як 2,36, а 2,85 як 2,69. Тому за такими крилами раса - лише припущення.</p><p>Точніше буде, якщо сфотографувати скельце ближче або поправити точки вручну.</p>');
+    if (b.getAttribute('data-hdi') === 'nr') return alertBox('Норми, за якими визначаємо расу', '<p>Українські раси - за наказом Мінагрополітики № 234 (2015), додаток 1: кубітальний індекс 55–60 % (українська), 45–50 % (карпатська), 60–65 % (поліська), у шкалі a/b умовно 1,67–1,82, 2,00–2,22, 1,54–1,67. Якщо зразок не входить у жодну, ми не вигадуємо расу, а показуємо найближчий підвид за таблицями Ruttner (1988), межі - середнє ± SD.</p><p class="small muted">Довідково: методичні рекомендації 2009 дають для української 2,2–2,5, для карпатської 2,4–2,6, для поліської 1,4–1,9 (за Гетце); у висновку ці межі не беруть участі.</p>');
     var th = (S.limits && S.limits.hyb_th) || 0.75;
     alertBox('Як рахуються ознаки помісі', '<p>Форму кожного крила порівнюємо з еталоном еволюційних ліній (A, C, M, O). Якщо до лінії раси належить щонайменше ' +
       Math.round(th * 100) + ' % крил, ознак помісі немає. Менше - ймовірна помісь; ступінь: слабка, помітна, сильна.</p>' +
@@ -5955,7 +5977,7 @@
   var NF = [['ci_min', 'КІ від'], ['ci_max', 'КІ до'], ['pos_min', 'ДЗ+ від, %'], ['pos_max', 'ДЗ+ до, %'], ['neg_min', 'ДЗ− від, %'], ['neg_max', 'ДЗ− до, %'],
     ['prob_min', 'Хоботок від, мм'], ['prob_max', 'Хоботок до, мм'], ['t3_min', 'T3 від, мм'], ['t3_max', 'T3 до, мм'],
     ['wm_min', 'Дзеркальце S5 вигнуте від, %'], ['wm_max', 'Дзеркальце S5 вигнуте до, %'], ['hair_min', 'Волоски T5 від, мм'], ['hair_max', 'Волоски T5 до, мм'],
-    ['mass_min', 'Маса від, мг'], ['mass_max', 'Маса до, мг'], ['wl_min', 'Крило від, мм'], ['wl_max', 'Крило до, мм'], ['hi_min', 'Гантельний від'], ['hi_max', 'Гантельний до']];
+    ['mass_min', 'Маса від, мг'], ['mass_max', 'Маса до, мг'], ['wl_min', 'Крило від, мм'], ['wl_max', 'Крило до, мм'], ['hi_min', 'Гантельний від'], ['hi_max', 'Гантельний до'], ['t34_min', 'T3+T4 від, мм'], ['t34_max', 'T3+T4 до, мм']];
   var COLOURS = ['сірий', 'світло-сірий', 'темно-сірий'];
   function adminNorms(host) {
     var PREV = null;
@@ -6413,28 +6435,25 @@
   }
   function help() {
     set('<h1>Довідка</h1><p><a class="btn" href="' + PUB('criteria') + '">Параметри визначення раси і джерела</a></p>' +
-      '<h2>Фото крила</h2><ul><li>Праве переднє крило робочої бджоли, розправлене між предметними стеклами, без складок і бульбашок.</li>' +
+      '<h2>19 точок на крилі</h2><div id="pts"></div>' +
+      '<p class="small"><b>Розмір центроїда</b>: корінь із суми квадратів відстаней 19 точок до їхнього центру, у мм за масштабом.</p>' +
+      '<div class="hlp-g"><details class="hlp"><summary>Фото крила</summary><ul><li>Праве переднє крило робочої бджоли, розправлене між предметними стеклами, без складок і бульбашок.</li>' +
       '<li>Сканер 2400 dpi (94,488 пікс/мм) або 1200 dpi (47,244 пікс/мм), чи камера мікроскопа з фото лінійки при тому самому збільшенні.</li>' +
-      '<li>Орієнтація як у IdentiFly: основа крила праворуч, передній край угору. Бік крила записують під час препарування: на фото праве й ліве не розрізнити.</li></ul>' +
-      '<h2>19 точок</h2><p>Точки ставлять у центри перетинів жилок у стандартному порядку IdentiFly (Nawrocka et al. 2018). Зразок порядку показано на маленькому крилі над фото, наступна точка червона.</p>' +
-      '<img src="' + BMApi.base + 'assets/demo/landmarks.webp" width="1600" height="549" loading="lazy" decoding="async" alt="Порядок 19 точок на крилі" style="max-width:100%;border-radius:8px;background:#222">' +
-      '<h2>Що рахується</h2><ul>' +
-      '<li><b>Кубітальний індекс</b>: a - довга жилка (точки 2–4), b - коротка (1–2). За Гетце a/b, за Алпатовим b/a·100 % (як у наказі № 234/2015). Сирі a і b зберігаються, тож індекс можна перерахувати в будь-яку шкалу.</li>' +
-      '<li><b>Дискоїдальне зміщення</b>: готується, формулу для 19 точок звіряємо з перевіреним джерелом.</li>' +
-      '<li><b>Розмір центроїда</b>: корінь із суми квадратів відстаней 19 точок до їхнього центру, у мм за масштабом.</li></ul>' +
-      '<h2>Скельце з багатьма крилами</h2><ul><li>Світло крізь матову плівку, кальку або LED-панель, не голий екран.</li>' +
+      '<li>Орієнтація як у IdentiFly: основа крила праворуч, передній край угору. Бік крила записують під час препарування: на фото праве й ліве не розрізнити.</li></ul>' + '</details>' +
+      '<details class="hlp"><summary>Скельце з багатьма крилами</summary><ul><li>Світло крізь матову плівку, кальку або LED-панель, не голий екран.</li>' +
       '<li>Телефон на опорі, 10–15 см до скельця, без зуму; фокус - дотиком на крила.</li>' +
-      '<li>Фото передавайте файлом (пошта, диск), не через месенджер: він стискає фото, і точки стають орієнтовними.</li></ul>' +
-      '<h2>Як читати результат</h2><ul>' +
-      '<li>Велико - раса (українська, карпатська, поліська, карніка). Якщо середній кубітальний індекс із похибкою близько ±0,2 заходить у межі двох рас, показано обидві («карніка або карпатська»), певність низька: за самим індексом їх не розділити.</li>' +
+      '<li>Фото передавайте файлом (пошта, диск), не через месенджер: він стискає фото, і точки стають орієнтовними.</li></ul>' + '</details>' +
+      '<details class="hlp"><summary>Як читати результат</summary><ul>' +
+      '<li>Велико - раса, суворо за нормами наказу № 234 (кубітальний індекс 55–60 % українська, 45–50 % карпатська, 60–65 % поліська). Якщо зразок не входить у жодну, так і пишемо й показуємо найближчий підвид за таблицями Ruttner (1988).</li>' +
       '<li>Дрібніше - підвид латиною й еволюційна лінія (A, C, M, O) за формою всіх 19 точок; лінія визначається певніше, ніж раса.</li>' +
       '<li>«Проходить» - коли середнє в нормі раси і в нормі хоча б половина крил. Якщо крила дуже різні, помісь не оцінюємо: перевірте, чи всі фото з однієї сімʼї.</li>' +
       '<li>На фото крила світлі цятки - знайдені точки всіх крил проби. Щільна цятка - крила однакові, розсип - розкид.</li>' +
-      '<li>Це оцінка за крилом, без ДНК; висновок для племінного обліку дає лише лабораторна перевірка.</li></ul>' +
-      '<h2>Керування</h2><ul><li>Дотик - наступна точка; потягнути точку - перемістити (зʼявиться лупа).</li><li>Два пальці або коліщатко миші - масштаб; потягнути фото - зсув.</li>' +
-      '<li>На компʼютері: стрілки зсувають вибрану точку на 1 піксель, Shift+стрілка на 10, Ctrl+Z скасовує.</li></ul>' +
-      '<h2>Вивантаження</h2><p>TPS і CSV координат відкриваються в IdentiFly, MorphoJ, tpsRelw, R (geomorph) і сумісні з відкритою базою крил Oleksa et al. 2023 (Zenodo, DOI 10.5281/zenodo.7244070). ' +
-      'Таблиці XLSX/CSV мають колонки шаблону методичних рекомендацій.</p>');
+      '<li>Це оцінка за крилом, без ДНК; висновок для племінного обліку дає лише лабораторна перевірка.</li></ul>' + '</details>' +
+      '<details class="hlp"><summary>Керування</summary><ul><li>Дотик - наступна точка; потягнути точку - перемістити (зʼявиться лупа).</li><li>Два пальці або коліщатко миші - масштаб; потягнути фото - зсув.</li>' +
+      '<li>На компʼютері: стрілки зсувають вибрану точку на 1 піксель, Shift+стрілка на 10, Ctrl+Z скасовує.</li></ul>' + '</details>' +
+      '<details class="hlp"><summary>Вивантаження</summary><p>TPS і CSV координат відкриваються в IdentiFly, MorphoJ, tpsRelw, R (geomorph) і сумісні з відкритою базою крил Oleksa et al. 2023 (Zenodo, DOI 10.5281/zenodo.7244070). ' +
+      'Таблиці XLSX/CSV мають колонки шаблону методичних рекомендацій.</p></details></div>');
+    if (window.BMPoints && qs('#pts')) try { BMPoints.mount(qs('#pts')); } catch (e) {}
   }
 
   // ───────────────────────────────────────────── запуск ───

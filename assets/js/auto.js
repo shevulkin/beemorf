@@ -16,7 +16,7 @@
   var MODEL = null, loading = null;
   // Версія модуля (MAJOR.MINOR.PATCH). MAJOR — змінилися точки чи визначення раси (старі й нові виміри не порівнювати без перерахунку);
   // MINOR — додано можливість без зміни попередніх результатів; PATCH — дрібне виправлення. Історія — CHANGELOG.md.
-  var VERSION = '4.4.1';
+  var VERSION = '4.4.2';
   function versions() { return { auto: VERSION, model: MODEL && MODEL.semver || null, nn: NN && NN.semver || null, ref: REF && REF.semver || null }; }
   var CANW = 900, FIXWEAK = !(global.BMAuto && global.BMAuto.noFixWeak);
 
@@ -1380,13 +1380,13 @@
     var a = smallDetect1(g0, cd), P = a.pts, mx = 0, my = 0; P.forEach(function (p) { mx += p[0] / 19; my += p[1] / 19; });
     if (!(a.spanPx > 8)) return a;
     if (cd.memb && api._onePass) return a;
-    var ang = Math.atan2(P[16][1] - P[18][1], P[16][0] - P[18][0]) - 6.7 * Math.PI / 180;
-    var b = smallDetect1(g0, { cx: mx, cy: my, ang: ang, len: 2.25 * a.spanPx / 1.29 });
+    var ang = Math.atan2(P[16][1] - P[18][1], P[16][0] - P[18][0]) - (cd.mir ? -6.7 : 6.7) * Math.PI / 180;
+    var b = smallDetect1(g0, { cx: mx, cy: my, ang: ang, len: 2.25 * a.spanPx / 1.29, mir: cd.mir });
     b.pass = 2; return b.peakMean >= 0.9 * a.peakMean ? b : a;
   }
   function smallDetect1(g0, cd) {
     var Wc = 1.29 * cd.len, sc = Wc / 256, ca = Math.cos(cd.ang), sa = Math.sin(cd.ang), inp = new Float32Array(256 * 128);
-    var map = function (x, y) { var u = (x + 0.5 - 128) * sc, v = (y + 0.5 - 64) * sc; return [cd.cx + u * ca - v * sa - 0.5, cd.cy + u * sa + v * ca - 0.5]; };
+    var mv = cd.mir ? -1 : 1, map = function (x, y) { var u = (x + 0.5 - 128) * sc, v = mv * (y + 0.5 - 64) * sc; return [cd.cx + u * ca - v * sa - 0.5, cd.cy + u * sa + v * ca - 0.5]; };
     for (var y = 0; y < 128; y++) for (var x = 0; x < 256; x++) { var p = map(x, y); inp[y * 256 + x] = bilin(g0, Math.max(0, Math.min(g0.w - 1, p[0])), Math.max(0, Math.min(g0.h - 1, p[1]))) / 255; }
     var f = smallForward(inp), H = f.H, W = f.W, pts = [], pk = [];
     for (var k = 0; k < 19; k++) {
@@ -1700,7 +1700,8 @@
     if (cd.shapeWing) cd.wingLike = true;
     // 4.4.1: на скельці з багатьма крилами ділянка, знайдена лише за жилками (не за пластинкою), — найчастіше підпис, край екрана чи сміття;
     // шаблони там марно шукали ~30 с. Спершу мала мережа (~0,3 с): немає крила — одразу відмова, є — звичайний шлях.
-    if (cd.onSlide && !cd.memb && sub.small !== false && !sub.thorough) return smallReady().then(function () {
+    // 4.4.2: так само для дрібної (< 200 пікс.) ділянки лише за жилками на будь-якому фото: шаблони там не дають точного КІ, а марно шукають ~17 с
+    if ((cd.onSlide || cd.len < 200) && !cd.memb && sub.small !== false && !sub.thorough) return smallReady().then(function () {
       var q = smallDetect(grayOf(imageData), cd); if (api._dbgGate) api._dbgGate(cd, q);
       if (q.peakMean >= SMACC.findPk && q.sd <= SMACC.findSd) { cd.onSlide = false; return rotDetect(imageData, cd, sub); }
       cd.small = { peakMean: +q.peakMean.toFixed(3), shapeDist: +q.sd.toFixed(1) }; cd.deep = true;
