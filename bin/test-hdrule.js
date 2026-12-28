@@ -1,0 +1,22 @@
+// Автотест правила позначки підсумку: node bin/test-hdrule.js
+const path = require('path');
+const ctx = {};
+new Function('root', require('fs').readFileSync(path.join(__dirname, '../assets/js/hdrule.js'), 'utf8').replace('})(this);', '})(root);'))(ctx);
+const V = ctx.BMHdRule.verdict;
+let fail = 0;
+const check = (n, ok, v) => { console.log((ok ? 'OK   ' : 'FAIL ') + n + ' = ' + JSON.stringify(v)); if (!ok) fail++; };
+let r = V({ meanOk: true, inN: 0, n: 30 });
+check('0 з 30 у нормі - не «проходить»', !r.pass && r.badge.indexOf('проходить') < 0, r);
+r = V({ meanOk: true, inN: 14, n: 30 });
+check('14 з 30 - не «проходить»', !r.pass, r);
+r = V({ meanOk: true, inN: 15, n: 30 });
+check('15 з 30 і середнє в нормі - «проходить»', r.pass && r.kl === 'ok', r);
+r = V({ meanOk: false, inN: 20, n: 30 });
+check('середнє поза нормою - «не проходить»', !r.pass && r.kl === 'low', r);
+r = V({ meanOk: true, inN: 1, n: 1 });
+check('одне крило в нормі - «проходить», певність нижча', r.pass && r.kl === 'mid', r);
+r = V({ meanOk: true, inN: 30, n: 30, quick: true });
+check('орієнтовні точки - лише «попередньо»', !r.pass && r.badge === 'попередньо', r);
+r = V({ meanOk: true, inN: 30, n: 30, hits: 2 });
+check('дві раси - «норми перекриваються»', !r.pass, r);
+process.exit(fail ? 1 : 0);

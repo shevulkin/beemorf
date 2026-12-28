@@ -1123,3 +1123,37 @@ details.hv > summary { cursor: pointer; }
   .hd-ind td:nth-child(3) { grid-column: 1 / -1; padding: .15rem 0 0; }
   .hd-ind th, .hd-ind td.num { width: auto; padding: 0; }
 }
+.hv-cmp h3 { margin: 0 0 .4rem; }
+.hv-cmp .hv-cr { cursor: pointer; }
+.hv-cmp .hv-cr:hover { background: rgba(224,138,0,.08); }
+/* 1.36.0: легший підсумок - жирна лише раса, індекси плитками, знімок точок поруч */
+h1.smp-h { font-size: 1.15rem; font-weight: 600; margin: .2rem 0 .1rem; }
+h1.smp-h .badge { font-size: .7rem; vertical-align: 2px; }
+.s-dates { font-size: .78rem; }
+.hd-top h3 { font-size: 1.25rem; }
+.hd-bd { font-size: .72rem; font-weight: 600; padding: .05rem .5rem; }
+.hd-pc { font-size: .82rem; color: var(--muted, #666); }
+.hd-pc b { color: var(--text, #222); font-weight: 600; }
+.hd-lat { font-size: .82rem; }
+.hd .hd-note, .hd .hd-sub { font-size: .76rem; }
+.hd-hy { font-size: .85rem; margin-top: .35rem; }
+.hd-hy b { font-weight: 600; }
+.hd-hy span { font-size: .78rem; }
+.hd-body { margin-top: .5rem; }
+.hd-body.two { display: grid; grid-template-columns: minmax(0, 1fr); gap: .6rem; }
+@media (min-width: 860px) { .hd-body.two { grid-template-columns: minmax(0, 1fr) minmax(0, 360px); align-items: start; } }
+.hd-mt { display: grid; grid-template-columns: repeat(auto-fit, minmax(98px, 1fr)); gap: .4rem; }
+.hd-tile { border: 1px solid var(--line, #e5e5e0); border-radius: 8px; padding: .35rem .5rem .45rem; background: var(--card, #fff); min-width: 0; }
+.hd-tn { font-size: .68rem; color: var(--muted, #666); line-height: 1.2; min-height: 1.6em; }
+.hd-tn span { opacity: .8; }
+.hd-tv { font-size: 1rem; font-weight: 600; margin: .1rem 0 .3rem; white-space: nowrap; }
+.hd-tv small { font-size: .7rem; font-weight: 400; color: var(--muted, #666); }
+.hd-tile .hd-sc { height: 8px; min-width: 0; border-radius: 4px; }
+.hd-tile .hd-d { width: 8px; height: 8px; margin: -4px 0 0 -4px; box-shadow: 0 0 4px 1px #fff9; }
+.hd-tile .hd-t { top: 1px; bottom: 1px; }
+.hd-leg { font-size: .7rem; gap: .1rem .6rem; margin: .3rem 0 0; }
+.hd-leg i { width: .6rem; height: .6rem; }
+.hd-cl .wc-svg { max-width: 360px; margin: 0; }
+details.hd-more > summary { font-size: .85rem; }
+.sub-c h3 { font-size: .95rem; }
+.sub-c .btn { font-size: .85rem; padding: .35rem .8rem; }
