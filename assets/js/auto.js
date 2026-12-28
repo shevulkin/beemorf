@@ -16,7 +16,7 @@
   var MODEL = null, loading = null;
   // Версія модуля (MAJOR.MINOR.PATCH). MAJOR — змінилися точки чи визначення раси (старі й нові виміри не порівнювати без перерахунку);
   // MINOR — додано можливість без зміни попередніх результатів; PATCH — дрібне виправлення. Історія — CHANGELOG.md.
-  var VERSION = '4.3.0';
+  var VERSION = '4.4.0';
   function versions() { return { auto: VERSION, model: MODEL && MODEL.semver || null, nn: NN && NN.semver || null, ref: REF && REF.semver || null }; }
   var CANW = 900, FIXWEAK = !(global.BMAuto && global.BMAuto.noFixWeak);
 
@@ -1310,6 +1310,64 @@
       sd: shapeDist(res.pts), sdFix: sdFix, pass: pass, spanPx: Math.hypot(res.pts[18][0] - res.pts[16][0], res.pts[18][1] - res.pts[16][1]) };
   }
 
+  /* ---------- мала точна мережа для дрібних і розмитих крил (4.4.0, wing_small.json) ---------- */
+  // Вхід: ділянка одного крила 256×128 (вісь крила горизонтальна, будь-який напрямок), 19 теплових карт 128×64.
+  // Вантажиться лише тоді, коли звичайний пошук на ділянці не впорався.
+  var SMN = null, smnLoading = null;
+  function smallUrl() { if (global.BMAuto && global.BMAuto.smallUrl) return global.BMAuto.smallUrl; return modelUrl().replace(/wing_model\.json(\?.*)?$/, 'wing_small.json'); }
+  function f16(b64) {
+    var bin = atob(b64), n = bin.length >> 1, out = new Float32Array(n);
+    for (var i = 0; i < n; i++) { var h = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8), sg = h & 0x8000 ? -1 : 1, e = (h >> 10) & 31, m = h & 1023;
+      out[i] = e === 0 ? sg * m * Math.pow(2, -24) : e === 31 ? (m ? NaN : sg * Infinity) : sg * (1 + m / 1024) * Math.pow(2, e - 15); }
+    return out;
+  }
+  function smallReady() {
+    if (SMN) return Promise.resolve(SMN);
+    if (!smnLoading) smnLoading = fetch(smallUrl()).then(function (r) { if (!r.ok) throw new Error('wing_small.json'); return r.json(); }).then(function (j) {
+      var cv = function (L) { return { cin: L.cin, cout: L.cout, s: L.s, d: L.d, W: f16(L.w), B: f16(L.b) }; };
+      SMN = { version: j.version, e1: j.e1.map(cv), e2: j.e2.map(cv), e3: j.e3.map(cv), ctx: j.ctx.map(cv), u2: cv(j.u2), u1: cv(j.u1), head: { cin: j.head.cin, cout: j.head.cout, W: f16(j.head.w), B: f16(j.head.b) } };
+      return SMN;
+    });
+    return smnLoading;
+  }
+  function smCat(a, b) { var x = new Float32Array(a.x.length + b.x.length); x.set(a.x); x.set(b.x, a.x.length); return { x: x, C: a.C + b.C, H: a.H, W: a.W }; }
+  function smUp(t) { var H = t.H * 2, W = t.W * 2, x = new Float32Array(t.C * H * W);
+    for (var c = 0; c < t.C; c++) for (var y = 0; y < H; y++) { var si = c * t.H * t.W + (y >> 1) * t.W, di = c * H * W + y * W; for (var X = 0; X < W; X++) x[di + X] = t.x[si + (X >> 1)]; }
+    return { x: x, C: t.C, H: H, W: W }; }
+  function smallForward(inp) { // inp: Float32Array 128×256 (рядки), 0..1
+    var M = SMN, run = function (t, Ls) { Ls.forEach(function (L) { t = conv3(t.x, t.C, t.H, t.W, L); }); return t; };
+    var a = run({ x: inp, C: 1, H: 128, W: 256 }, M.e1), b = run(a, M.e2), c = run(run(b, M.e3), M.ctx);
+    c = smUp(c); b = conv3(smCat(c, b).x, c.C + b.C, b.H, b.W, M.u2); b = smUp(b); var u = conv3(smCat(b, a).x, b.C + a.C, a.H, a.W, M.u1);
+    var n = u.H * u.W, hd = M.head, out = new Float32Array(19 * n);
+    for (var o = 0; o < 19; o++) { var ob = o * n; for (var q = 0; q < n; q++) out[ob + q] = hd.B[o]; for (var ci = 0; ci < hd.cin; ci++) { var w = hd.W[o * hd.cin + ci], ib = ci * n; for (q = 0; q < n; q++) out[ob + q] += w * u.x[ib + q]; } }
+    return { hm: out, H: u.H, W: u.W };
+  }
+  // g0 — сірий знімок (Img), cd — ділянка {cx, cy, ang, len}. Повертає точки в координатах знімка.
+  // Два проходи: перший — за рамкою ділянки, другий — рамка за знайденими точками (центр, вісь 19→17, масштаб як під час навчання).
+  function smallDetect(g0, cd) {
+    var a = smallDetect1(g0, cd), P = a.pts, mx = 0, my = 0; P.forEach(function (p) { mx += p[0] / 19; my += p[1] / 19; });
+    if (!(a.spanPx > 8)) return a;
+    if (cd.memb && api._onePass) return a;
+    var ang = Math.atan2(P[16][1] - P[18][1], P[16][0] - P[18][0]) - 6.7 * Math.PI / 180;
+    var b = smallDetect1(g0, { cx: mx, cy: my, ang: ang, len: 2.25 * a.spanPx / 1.29 });
+    b.pass = 2; return b.peakMean >= 0.9 * a.peakMean ? b : a;
+  }
+  function smallDetect1(g0, cd) {
+    var Wc = 1.29 * cd.len, sc = Wc / 256, ca = Math.cos(cd.ang), sa = Math.sin(cd.ang), inp = new Float32Array(256 * 128);
+    var map = function (x, y) { var u = (x + 0.5 - 128) * sc, v = (y + 0.5 - 64) * sc; return [cd.cx + u * ca - v * sa - 0.5, cd.cy + u * sa + v * ca - 0.5]; };
+    for (var y = 0; y < 128; y++) for (var x = 0; x < 256; x++) { var p = map(x, y); inp[y * 256 + x] = bilin(g0, Math.max(0, Math.min(g0.w - 1, p[0])), Math.max(0, Math.min(g0.h - 1, p[1]))) / 255; }
+    var f = smallForward(inp), H = f.H, W = f.W, pts = [], pk = [];
+    for (var k = 0; k < 19; k++) {
+      var off = k * H * W, bi = 0, bv = -1e9; for (var q = 0; q < H * W; q++) if (f.hm[off + q] > bv) { bv = f.hm[off + q]; bi = q; }
+      var gy = Math.floor(bi / W), gx = bi - gy * W, sx = 0, sy = 0, A, B, C, d;
+      if (gx > 0 && gx < W - 1) { A = f.hm[off + bi - 1]; B = bv; C = f.hm[off + bi + 1]; d = A - 2 * B + C; sx = d < 0 ? 0.5 * (A - C) / d : 0; }
+      if (gy > 0 && gy < H - 1) { A = f.hm[off + bi - W]; B = bv; C = f.hm[off + bi + W]; d = A - 2 * B + C; sy = d < 0 ? 0.5 * (A - C) / d : 0; }
+      var px = (gx + sx + 0.5) * 2 - 0.5, py = (gy + sy + 0.5) * 2 - 0.5, P = map(px, py); pts.push([P[0], P[1]]); pk.push(bv);
+    }
+    var pm = pk.reduce(function (s, v) { return s + v; }, 0) / 19;
+    return { pts: pts, peaks: pk, peakMean: pm, sd: shapeDist(pts), spanPx: Math.hypot(pts[18][0] - pts[16][0], pts[18][1] - pts[16][1]) };
+  }
+
   // Оцінка положень точок, яких немає в кадрі (vis[i] = false), за моделлю форми й видимими точками.
   // Потрібна лише для перевірки форми; назовні такі точки не віддаємо (там null).
   function modelFill(pts, vis) {
@@ -1505,26 +1563,81 @@
   }
   // Кандидати крил з напрямком (4.1.0): на фото скелець крила лежать як завгодно (часто вертикально), а пошук точок шукає крило
   // лише з нахилом до ±25°. Тому для кожної плями жилок беремо головну вісь (метод головних компонент) і довжину вздовж неї.
+  function membraneMask(g) {
+    var w = g.w, h = g.h, bg = blur(g, 12, 36), d = new Float32Array(w * h), i, hist = new Float64Array(64), n = 0;
+    for (i = 0; i < w * h; i++) { d[i] = bg.d[i] - g.d[i]; }
+    var sm = blur({ w: w, h: h, d: d }, 2, 6).d;
+    // поріг: шум тла (медіана |різниці|) × 3, не менше 4 рівнів; з гістерезисом — пляма росте від упевнених пікселів до половини порогу
+    // (бліде крило на просвіт ледь темніше за тло, упевнено видно лише жилки й край)
+    var ab = []; for (i = 0; i < w * h; i += 7) ab.push(Math.abs(sm[i])); ab.sort(function (a, b) { return a - b; });
+    var T = Math.max(4, 3 * ab[ab.length >> 1]), T2 = 0.5 * T, m = new Uint8Array(w * h), st = [];
+    for (i = 0; i < w * h; i++) if (sm[i] > T) { m[i] = 1; st.push(i); }
+    while (st.length) { var p = st.pop(), x = p % w, y = (p - x) / w;
+      for (var k = 0; k < 4; k++) { var xx = x + (k === 0 ? 1 : k === 1 ? -1 : 0), yy = y + (k === 2 ? 1 : k === 3 ? -1 : 0);
+        if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue; var q = yy * w + xx; if (!m[q] && sm[q] > T2) { m[q] = 1; st.push(q); } } }
+    m = morph(morph(m, w, h, false), w, h, true); // прибрати дрібні цятки
+    return { m: m, d: sm };
+  }
   function wingCands(g0, maxN) {
     var f = 1000 / Math.max(g0.w, g0.h), g = resize(g0, f), w = g.w, h = g.h;
-    var CA = candidates(g), CB = candidatesBH(g), m = new Uint8Array(w * h), i;
-    for (i = 0; i < w * h; i++) m[i] = CA.mask[i] || CB.mask[i] ? 1 : 0;
-    m = morph(m, w, h, true);
-    var lab = new Int32Array(w * h), stack = [], n = 0, L = Math.max(w, h), out = [];
-    for (i = 0; i < w * h; i++) {
-      if (!m[i] || lab[i]) continue; n++; lab[i] = n; stack.push(i);
-      var a = 0, sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1, px = [];
-      while (stack.length) { var p = stack.pop(), x = p % w, y = (p - x) / w; a++; sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y; px.push(p);
-        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
-        for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) { var xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue; var q = yy * w + xx; if (m[q] && !lab[q]) { lab[q] = n; stack.push(q); } } }
-      var bw = x1 - x0 + 1, bh = y1 - y0 + 1; if (Math.max(bw, bh) < 0.04 * L || a < 150) continue;
-      var cx = sx / a, cy = sy / a, vxx = sxx / a - cx * cx, vyy = syy / a - cy * cy, vxy = sxy / a - cx * cy, th = 0.5 * Math.atan2(2 * vxy, vxx - vyy);
-      var c = Math.cos(th), sn = Math.sin(th), lo = 1e9, hi = -1e9, lo2 = 1e9, hi2 = -1e9;
-      px.forEach(function (p) { var x = p % w - cx, y = (p - p % w) / w - cy, u = x * c + y * sn, v = -x * sn + y * c; if (u < lo) lo = u; if (u > hi) hi = u; if (v < lo2) lo2 = v; if (v > hi2) hi2 = v; });
-      var len = hi - lo, wid = hi2 - lo2; if (len < 0.04 * L || a / (len * Math.max(wid, 1)) > 0.6) continue; // суцільна пляма (тінь, крапля, тіло) — не крило
-      var mu = (lo + hi) / 2, mv = (lo2 + hi2) / 2;
-      out.push({ cx: (cx + mu * c - mv * sn) / f, cy: (cy + mu * sn + mv * c) / f, ang: th, len: len / f, wid: wid / f, a: a });
+    var CA = candidates(g), CB = candidatesBH(g), m0 = new Uint8Array(w * h), i;
+    for (i = 0; i < w * h; i++) m0[i] = CA.mask[i] || CB.mask[i] ? 1 : 0;
+    var L = Math.max(w, h);
+    // зв'язні плями маски; only — обмежити пікселями з позначкою only[i] === onlyId
+    function comps(m, minFrac, only, onlyId, maxFill) { maxFill = maxFill || 0.6;
+      var lab = new Int32Array(w * h), stack = [], n = 0, res = [];
+      for (var i = 0; i < w * h; i++) {
+        if (!m[i] || lab[i] || (only && only[i] !== onlyId)) continue; n++; lab[i] = n; stack.push(i);
+        var a = 0, sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1, px = [];
+        while (stack.length) { var p = stack.pop(), x = p % w, y = (p - x) / w; a++; sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y; px.push(p);
+          if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+          for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) { var xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue; var q = yy * w + xx; if (m[q] && !lab[q] && (!only || only[q] === onlyId)) { lab[q] = n; stack.push(q); } } }
+        var bw = x1 - x0 + 1, bh = y1 - y0 + 1; if (Math.max(bw, bh) < minFrac * L || a < 60) continue;
+        var cx = sx / a, cy = sy / a, vxx = sxx / a - cx * cx, vyy = syy / a - cy * cy, vxy = sxy / a - cx * cy, th = 0.5 * Math.atan2(2 * vxy, vxx - vyy);
+        var c = Math.cos(th), sn = Math.sin(th), lo = 1e9, hi = -1e9, lo2 = 1e9, hi2 = -1e9;
+        px.forEach(function (p) { var x = p % w - cx, y = (p - p % w) / w - cy, u = x * c + y * sn, v = -x * sn + y * c; if (u < lo) lo = u; if (u > hi) hi = u; if (v < lo2) lo2 = v; if (v > hi2) hi2 = v; });
+        var len = hi - lo, wid = hi2 - lo2; if (len < minFrac * L || a / (len * Math.max(wid, 1)) > maxFill) continue; // суцільна пляма (тінь, крапля, тіло) — не крило
+        var mu = (lo + hi) / 2, mv = (lo2 + hi2) / 2;
+        res.push({ cx: (cx + mu * c - mv * sn) / f, cy: (cy + mu * sn + mv * c) / f, ang: th, len: len / f, wid: wid / f, a: a, px: px });
+      }
+      return res;
     }
+    var m = morph(m0, w, h, true), out = comps(m, 0.04);
+    // 4.4.0: на густому скельці сусідні крила зливаються в одну пляму. Пляму, удвічі довшу за типове крило, ділимо:
+    // спершу без розширення маски, далі з одним стисканням; беремо частини, не коротші за половину типового крила.
+    var lens = out.map(function (c) { return c.len; }).sort(function (u, v) { return u - v; }), med = lens.length >= 3 ? lens[lens.length >> 1] : 0;
+    if (med > 0) {
+      var res = [];
+      out.forEach(function (c) {
+        if (c.len <= 2 * med) { res.push(c); return; }
+        var tag = new Uint8Array(w * h); c.px.forEach(function (p) { tag[p] = 1; });
+        var parts = comps(m0, 0.5 * med * f / L, tag, 1);
+        if (!(parts.length >= 2)) { var er = morph(m0, w, h, false); parts = comps(er, 0.5 * med * f / L, tag, 1); }
+        var good = parts.filter(function (q) { return q.len <= 2 * med; });
+        if (good.length >= 2) { good.forEach(function (q) { q.split = true; res.push(q); }); } else res.push(c);
+      });
+      out = res;
+    }
+    // 4.4.0: силуети крил за мембраною (крило темніше за світле тло; на просвіт це видно навіть на блідих крилах)
+    var MB = membraneMask(g), mo = comps(MB.m, 0.03, null, 0, 0.78); // силует крила суцільний (заповнює ~0,6–0,7 рамки), тож межа вища, ніж для жилок if (api._dbgMemb) api._dbgMemb(MB, w, h, f);
+    mo.forEach(function (q) { var t = 0; q.px.forEach(function (p) { t += MB.d[p]; }); q.memb = true; q.dk = t / q.px.length; var vn = 0; q.px.forEach(function (p) { if (m0[p]) vn++; }); q.vein = vn / q.px.length; q.fill = q.a / (q.len * f * Math.max(q.wid * f, 1)); });
+    // ділянка жилок усередині силуету — те саме крило: лишаємо силует (його довжина — повна довжина крила)
+    // крило на просвіт — бліда пляма (цифри й чорнило значно темніші), видовжена, але не смуга (край скла, лінійка)
+    mo = mo.filter(function (q) { var r = q.len / Math.max(q.wid, 1); var ex = Math.abs(Math.cos(q.ang)) * q.len / 2 + Math.abs(Math.sin(q.ang)) * q.wid / 2, ey = Math.abs(Math.sin(q.ang)) * q.len / 2 + Math.abs(Math.cos(q.ang)) * q.wid / 2, bd = 3 / f;
+      if (q.cx - ex < bd || q.cy - ey < bd || q.cx + ex > g0.w - bd || q.cy + ey > g0.h - bd) return false; // обрізане краєм кадру (рамка екрана, край столу)
+      return q.dk <= 24 && r >= 1.8 && r <= 7 && q.fill >= 0.28; });
+    // ще й не надто бліда відносно інших: слабкі плями (нерівність тла, пил) — у кілька разів світліші за крила на тому ж фото
+    var dks = mo.map(function (q) { return q.dk; }).sort(function (u, v) { return u - v; }), dmed = dks.length ? dks[dks.length >> 1] : 0;
+    mo = mo.filter(function (q) { return q.dk >= Math.max(8, 0.55 * dmed); });
+    var ml = mo.map(function (q) { return q.len; }).sort(function (u, v) { return u - v; }), mmed = ml.length ? ml[ml.length >> 1] : 0;
+    // лише форма (без підтвердження мережею) — коли на фото явно скельце з багатьма однаковими крилами (від 8 схожих плям);
+    // на фото з хоботками й лінійкою таких плям менше, і там крило має підтвердити мала мережа
+    var cons = mo.filter(function (q) { return q.len >= 0.55 * mmed && q.len <= 1.6 * mmed; });
+    if (cons.length >= 8) cons.forEach(function (q) { q.shapeWing = true; });
+    // коли крил за пластинкою знайдено кілька, великі плями жилок (усе скельце, злиплі купи, край скла) лише забирають час
+    if (ml.length >= 3) out = out.filter(function (c) { return c.len <= 2 * mmed; });
+    out = out.filter(function (c) { return !mo.some(function (q) { return Math.hypot(c.cx - q.cx, c.cy - q.cy) < 0.35 * q.len && c.len < 1.3 * q.len; }); }).concat(mo);
+    out.forEach(function (c) { delete c.px; }); if (api._dbgCands) api._dbgCands(out);
     out.sort(function (u, v) { return v.a - u.a; });
     return out.slice(0, maxN);
   }
@@ -1544,6 +1657,9 @@
   }
   // Найкраще з двох напрямків (основа зліва чи справа). Ранг: код ok > partial > uncertain, далі менше відхилення форми.
   function rotDetect(imageData, cd, sub) {
+    // 4.4.0: дрібне крило, знайдене за пластинкою (скельце з багатьма крилами): шаблони тут не працюють і забирають ~10 с на крило,
+    // а точного КІ на такому розмірі однаково не буде — одразу мала мережа (~1 с).
+    if (cd.memb && cd.len < 400) return smallOnly(imageData, cd, sub);
     var rank = { ok: 3, partial: 2, uncertain: 1 }, best = null;
     var tryAng = function (k) {
       if (k > 1 || (best && best.r.info.code === 'ok')) return Promise.resolve(best); // друга орієнтація — лише коли першої не вистачило
@@ -1557,7 +1673,23 @@
       });
     };
     return tryAng(0).then(function (b) {
-      if (!b) {
+      if (!b && sub.small !== false && cd.len >= 60) return smallReady().then(function () {
+        var q = smallDetect(grayOf(imageData), cd); cd.small = { peakMean: +q.peakMean.toFixed(3), shapeDist: +q.sd.toFixed(1) };
+        if (q.peakMean >= SMACC.findPk && q.sd <= SMACC.findSd) { cd.wingLike = true; cd.smallFound = true; }
+      // орієнтовні точки — лише як початок для ручного виправлення на сайті, у виміри не йдуть
+      if (cd.wingLike && q.peakMean >= SMACC.findPk && q.sd <= SMACC.findSd) cd.approx = q.pts.map(function (p) { return p ? [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10] : null; });
+        if (!(q.peakMean >= SMACC.peakMean && q.sd <= SMACC.sd)) return null;
+        var info = { code: 'uncertain', method: 'мала мережа для дрібних крил', nn: { small: true, peakMean: q.peakMean, shapeDist: q.sd }, wingLengthPx: q.spanPx,
+          shapeDist: q.sd, missing: [], weakPts: [], issues: ['uncertain'], raceOk: false, version: VERSION, wingsFound: 1,
+          raceNote: 'Точки поставила мала мережа для дрібних крил: лише швидка перевірка.' };
+        info.rotated = { angleDeg: +(((cd.ang * 180 / Math.PI) % 360 + 360) % 360).toFixed(1), upscale: 1 };
+        lowRes(info);
+        return { landmarks: q.pts, landmarksMeasure: q.pts, raceOk: false, reliable: false, info: info, box: null };
+      }, function () { return null; }).then(function (r) { return r || noPts(); });
+      return b ? withPts(b) : noPts();
+    });
+    function noPts() {
+      {
         if (cd.wingLike || sub.nn === false) return null;
         // точок немає; чи бачить крило мережа? Тоді причина — якість фото, а не «крила немає»
         return nnReady().then(function () {
@@ -1566,13 +1698,40 @@
           return null;
         }, function () { return null; });
       }
+    }
+    function withPts(b) {
       var r = b.r, info = r.info, L = r.landmarks.map(b.rc.back), LM = info.aspectFix ? api.toMeasure(L, info) : L;
       info.rotated = { angleDeg: +(((cd.ang * 180 / Math.PI) % 360 + 360) % 360).toFixed(1), upscale: +b.rc.scale.toFixed(2) };
       if (info.wingLengthPx) info.wingLengthPx = info.wingLengthPx / b.rc.scale; // довжина в пікселях самого фото, а не збільшеної ділянки
       lowRes(info);
       return { landmarks: L, landmarksMeasure: LM, raceOk: r.raceOk, reliable: r.reliable && info.code === 'ok', info: info, box: null };
-    });
+    }
   }
+  var grayCache = typeof WeakMap === 'function' ? new WeakMap() : null;
+  function grayOf(id) { if (!grayCache) return toGray(id); var g = grayCache.get(id); if (!g) { g = toGray(id); grayCache.set(id, g); } return g; }
+  function smallOnly(imageData, cd, sub) {
+    if (cd.shapeWing) cd.wingLike = true; // форма й блідість крила на просвіт — уже ознака крила (4.4.0)
+    if (sub && sub.small === false) return Promise.resolve(null);
+    return smallReady().then(function () {
+      var q = smallDetect(grayOf(imageData), cd); cd.small = { peakMean: +q.peakMean.toFixed(3), shapeDist: +q.sd.toFixed(1) };
+      if (q.peakMean >= SMACC.findPk && q.sd <= SMACC.findSd) { cd.wingLike = true; cd.smallFound = true; }
+      // орієнтовні точки — лише як початок для ручного виправлення на сайті, у виміри не йдуть
+      if (cd.wingLike && q.peakMean >= SMACC.findPk && q.sd <= SMACC.findSd) cd.approx = q.pts.map(function (p) { return p ? [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10] : null; });
+      if (!(q.peakMean >= SMACC.peakMean && q.sd <= SMACC.sd)) return null;
+      var info = { code: 'uncertain', method: 'мала мережа для дрібних крил', nn: { small: true, peakMean: q.peakMean, shapeDist: q.sd }, wingLengthPx: q.spanPx,
+        shapeDist: q.sd, missing: [], weakPts: [], issues: ['uncertain'], raceOk: false, version: VERSION, wingsFound: 1,
+        raceNote: 'Точки поставила мала мережа для дрібних крил: лише швидка перевірка.' };
+      info.rotated = { angleDeg: +(((cd.ang * 180 / Math.PI) % 360 + 360) % 360).toFixed(1), upscale: 1 };
+      lowRes(info);
+      var xs = q.pts; return { landmarks: q.pts, landmarksMeasure: q.pts, raceOk: false, reliable: false, info: info,
+        box: [Math.min.apply(null, xs.map(function (p) { return p[0]; })), Math.min.apply(null, xs.map(function (p) { return p[1]; })), Math.max.apply(null, xs.map(function (p) { return p[0]; })), Math.max.apply(null, xs.map(function (p) { return p[1]; }))].map(Math.round) };
+    }, function () { return null; });
+  }
+  // Поріг прийняття точок малої мережі (підібрано на окремому наборі крил va, не на перевірочному te і не на фото 222)
+  // Пороги малої мережі (підібрано на окремому наборі va, не на перевірочному te і не на фото 222):
+  // точки показуємо при peakMean ≥ 0,75 і shapeDist ≤ 6 (11 з 12 крил із точками 1, 2, 4 у межах 6 % розміру крила);
+  // «це крило» (рахуємо й нумеруємо, без точок) — при peakMean ≥ 0,6 і shapeDist ≤ 20.
+  var SMACC = { peakMean: 0.75, sd: 6, findPk: 0.6, findSd: 20 };
   // Замале крило на фото: точки знайдено на збільшеній ділянці, але 1 піксель фото — це вже кілька відсотків КІ.
   function lowRes(info) {
     // Імітація 24.12.2026 (40 крил бази, зменшених до потрібного розміру, + розмиття й JPEG): похибка КІ медіана / p90
@@ -1598,21 +1757,20 @@
   //   var plan = BMAuto.manyPlan(imageData)            // [{cx, cy, ang, len, wid, a}] — ділянки-кандидати
   //   BMAuto.manyOne(imageData, plan[i]) -> Promise(r)  // у кожному воркері; r = результат крила або null; plan[i].wingLike оновлюється
   //   BMAuto.manyFinish(plan, results)                 // results[i] = { r, wingLike } у тому самому порядку → те саме, що detectMany
-  function manyPlan(imageData, opts) { opts = opts || {}; return wingCands(toGray(imageData), opts.maxWings || 30).map(function (c) { return { cx: c.cx, cy: c.cy, ang: c.ang, len: c.len, wid: c.wid, a: c.a }; }); }
+  function manyPlan(imageData, opts) { opts = opts || {}; return wingCands(toGray(imageData), opts.maxWings || 30).map(function (c) { return { cx: c.cx, cy: c.cy, ang: c.ang, len: c.len, wid: c.wid, a: c.a, memb: !!c.memb, shapeWing: !!c.shapeWing }; }); }
   function manyOne(imageData, cd, opts) {
     opts = opts || {}; var sub = {}; for (var k in opts) if (k !== 'onProgress' && k !== 'maxWings') sub[k] = opts[k];
     return ready().then(function () {
-      if (cd.len < 120) return nnReady().then(function () {
-        var q = nnDetect(toGray(rotCrop(imageData, cd, cd.ang).id)); if (q && q.peakMean >= 0.6 && q.sdFix < 300) cd.wingLike = true; return null;
-      }, function () { return null; });
+      if (cd.len < 60) return Promise.resolve(null);
+      if (cd.len < 120) return smallOnly(imageData, cd, sub);
       return rotDetect(imageData, cd, sub).then(function (r) {
         if (r) { var xs = r.landmarks.filter(Boolean); r.box = [Math.min.apply(null, xs.map(function (p) { return p[0]; })), Math.min.apply(null, xs.map(function (p) { return p[1]; })), Math.max.apply(null, xs.map(function (p) { return p[0]; })), Math.max.apply(null, xs.map(function (p) { return p[1]; }))].map(Math.round); }
         return r;
       });
-    }).then(function (r) { return { r: r, wingLike: !!cd.wingLike }; });
+    }).then(function (r) { return { r: r, wingLike: !!cd.wingLike, approx: cd.approx || null }; });
   }
   function manyFinishApi(plan, results, t0) {
-    var out = []; plan.forEach(function (c, i) { var x = results[i] || {}; c.wingLike = !!x.wingLike; if (x.r) out.push(x.r); });
+    var out = []; plan.forEach(function (c, i) { var x = results[i] || {}; c.wingLike = !!x.wingLike; c.approx = x.approx || null; if (x.r) out.push(x.r); });
     return manyFinish(plan, out, t0 || Date.now(), null);
   }
   function manyFinish(cands, out, t0, prog) {
@@ -1634,8 +1792,8 @@
         // кожне виміряне крило належить рівно одній ділянці — найближчій за центром (сусідні крила на скельці не отримують чужий статус)
         // власник — ділянка, у повернуту рамку якої потрапляє найбільше точок крила (за рівності — довша)
         var inBox = function (c, p) { var dx = p[0] - c.cx, dy = p[1] - c.cy, a = dx * Math.cos(c.ang) + dy * Math.sin(c.ang), b = -dx * Math.sin(c.ang) + dy * Math.cos(c.ang); return Math.abs(a) <= 0.6 * c.len && Math.abs(b) <= 0.75 * Math.max(c.wid, 0.25 * c.len); };
-        var owner = keep.map(function (w) { var L = w.landmarks.filter(Boolean), bi = -1, bn = 0;
-          cands.forEach(function (c, ci) { var n = L.filter(function (p) { return inBox(c, p); }).length; if (n > bn || (n === bn && n > 0 && c.len > cands[bi].len)) { bn = n; bi = ci; } }); return bn >= 10 ? bi : -1; });
+        var owner = keep.map(function (w) { var L = w.landmarks.filter(Boolean), bi = -1, bn = 0, sp0 = 1.8 * (span(w) || 100); // за рівності — рамка, найближча за розміром до крила (не все скельце)
+          cands.forEach(function (c, ci) { var n = L.filter(function (p) { return inBox(c, p); }).length; if (n > bn || (n === bn && n > 0 && Math.abs(Math.log(c.len / sp0)) < Math.abs(Math.log(cands[bi].len / sp0)))) { bn = n; bi = ci; } }); return bn >= 10 ? bi : -1; });
         // частина вже виміряного крила (центр усередині рамки його точок) — не окреме крило
         var partOf = function (c) { return keep.some(function (w) { var L = w.landmarks.filter(Boolean), xs = L.map(function (p) { return p[0]; }), ys = L.map(function (p) { return p[1]; });
           var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs), y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys), mx = 0.1 * (x1 - x0), my = 0.1 * (y1 - y0);
@@ -1650,7 +1808,9 @@
           var r = { poly: poly, angleDeg: Math.round(c.ang * 180 / Math.PI), lengthPx: Math.round(c.len),
             status: m ? 'measured' : c.wingLike && !partOf(c) ? 'not_measurable' : 'other', code: m ? m.info.code : null,
             reasonCode: m ? null : c.wingLike && !partOf(c) ? (stuck ? 'stuck_together' : c.len < 250 ? 'too_small' : 'unclear_wing') : null };
-          r.reasonText = r.reasonCode ? CAND_TXT[r.reasonCode].replace('{px}', r.lengthPx) : null; return r;
+          r.reasonText = r.reasonCode ? CAND_TXT[r.reasonCode].replace('{px}', r.lengthPx) : null;
+          if (!m && r.status === 'not_measurable' && c.approx) r.approxLandmarks = c.approx; // 4.4.0: орієнтовні точки для ручного виправлення
+          return r;
         });
         mi.notMeasured = mi.candidates.filter(function (c) { return c.status === 'not_measurable'; }).length;
         // Сталі номери (4.2.0): крила (виміряні й невиміряні) нумеруються рядами згори вниз, у ряду зліва направо: К1, К2… (kind 'wing', n).
@@ -1687,9 +1847,8 @@
         // ділянка, що лежить усередині вже знайденого крила, — це частина того самого крила
         if (out.some(function (w) { var c = w.landmarks.filter(Boolean), x = 0, y = 0; c.forEach(function (p) { x += p[0] / c.length; y += p[1] / c.length; }); return w.info.code === 'ok' && Math.hypot(cd.cx - x, cd.cy - y) < 0.35 * (w.info.wingLengthPx || 100); })) return next();
         // ділянка коротша за 120 пікс.: точок там не знайти (імітація: від 150 пікс.), тож лише швидка перевірка мережею, чи це крило (4.2.0, пришвидшення)
-        if (cd.len < 120) return nnReady().then(function () {
-          var q = nnDetect(toGray(rotCrop(imageData, cd, cd.ang).id)); if (q && q.peakMean >= 0.6 && q.sdFix < 300) cd.wingLike = true; return next();
-        }, function () { return next(); });
+        if (cd.len < 60) return next();
+        if (cd.len < 120) return smallOnly(imageData, cd, sub).then(function (r) { if (r) out.push(r); return next(); });
         return rotDetect(imageData, cd, sub).then(function (r) {
           if (r) { var xs = r.landmarks.filter(Boolean); r.box = [Math.min.apply(null, xs.map(function (p) { return p[0]; })), Math.min.apply(null, xs.map(function (p) { return p[1]; })), Math.max.apply(null, xs.map(function (p) { return p[0]; })), Math.max.apply(null, xs.map(function (p) { return p[1]; }))].map(Math.round); out.push(r); }
           return next();
@@ -1798,7 +1957,7 @@
     var fx = a.axis === 'x' ? 1 / a.factor : 1, fy = a.axis === 'y' ? 1 / a.factor : 1;
     return L.map(function (p) { return p ? [(p[0] + 0.5) * fx - 0.5, (p[1] + 0.5) * fy - 0.5] : null; }); };
   api._diag = function (imageData) { return ready().then(nnReady).then(function () { var g0 = toGray(imageData); return diagMetrics(g0, nnDetect(g0)); }); };
-  api.manyPlan = manyPlan; api.manyOne = manyOne; api.manyFinish = manyFinishApi; api.refReady = refReady; api._sub = function (keep) { return subsetModel(keep); };
+  api._smacc = SMACC; api._smallDetect = function (id, cd) { return ready().then(smallReady).then(function () { return smallDetect(toGray(id), cd); }); }; api.manyPlan = manyPlan; api.manyOne = manyOne; api.manyFinish = manyFinishApi; api.refReady = refReady; api._sub = function (keep) { return subsetModel(keep); };
   api._wingCands = function (id) { return ready().then(function () { return wingCands(toGray(id), 30); }); }; api._rotDetect = function (id, cd, o) { return ready().then(function () { return rotDetect(id, cd, o || {}); }); };
   api._rotCrop = function (id, cd, a) { return rotCrop(id, cd, a); };
   api.ready = ready; api.detect = detect; api.indices = indices; api.classify = classify; api.analyze = analyze; api.colony = colony; api.detectMany = detectMany;

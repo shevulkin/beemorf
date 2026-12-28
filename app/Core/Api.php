@@ -165,7 +165,9 @@ class Api
             'limits' => ['max_upload_mb' => (int)Settings::get('max_upload_mb'),
                          'p_min_bees' => (int)Settings::get('p_min_bees'),
                          'p_min_wings' => (int)Settings::get('p_min_wings'),
-                         'o_min_wings' => (int)Settings::get('o_min_wings')]]);
+                         'o_min_wings' => (int)Settings::get('o_min_wings'),
+                         'hyb_th' => max(0.5, min(0.95, (float)str_replace(',', '.', (string)Settings::get('hyb_th')))),
+                         'hyb_min_wings' => max(10, (int)Settings::get('hyb_min_wings'))]]);
     }
 
     /** Свої налаштування: ім'я і режим інтерфейсу (простий / повний). */
@@ -447,7 +449,9 @@ class Api
         $colony = $s['colony_id'] ? DB::row('SELECT * FROM colonies WHERE id = ?', [$s['colony_id']]) : null;
         $apiary = $colony ? DB::row('SELECT * FROM apiaries WHERE id = ?', [$colony['apiary_id']]) : null;
         if (!$colony && $s['order_id']) $s['lab_order'] = DB::row('SELECT id, code FROM orders WHERE id = ?', [$s['order_id']]);
-        json_response(['ok' => true, 'sample' => $s, 'colony' => $colony, 'apiary' => $apiary,
+        // Селекційна лінія й походження чинної матки (1.35.0): показуємо в підсумку, лише якщо їх записали.
+        $queen = $colony ? DB::row('SELECT line, origin, breed FROM queens WHERE colony_id = ? AND removed_at IS NULL ORDER BY id DESC LIMIT 1', [$colony['id']]) : null;
+        json_response(['ok' => true, 'sample' => $s, 'colony' => $colony, 'apiary' => $apiary, 'queen' => $queen,
                        'wings' => $wings, 'traits' => $traits, 'dna' => $dna,
                        'summary' => $sheets['conclusion'][0], 'morph' => Morph::cached($id, $cache, $sheets, $manual),
                        'can_edit' => (int)$s['user_id'] === (int)$u['id'] && $s['status'] !== 'approved',
@@ -1189,8 +1193,9 @@ class Api
             if ($d['type'] === 'secret' && ($v === '' || $v === null)) continue;   // порожнє = не змінювати
             if ($d['type'] === 'bool') $v = $v ? '1' : '0';
             elseif ($d['type'] === 'number') {
+                if (!empty($d['decimal'])) $v = str_replace(',', '.', (string)$v);
                 if (!is_numeric($v) || $v < 0) throw new InvalidArgumentException('«' . $d['label'] . '»: потрібне число.');
-                $v = (string)(int)$v;
+                $v = !empty($d['decimal']) ? (string)(float)str_replace(',', '.', (string)$v) : (string)(int)$v;
             } elseif ($d['type'] === 'select') {
                 if (!isset($d['options'][$v])) throw new InvalidArgumentException('«' . $d['label'] . '»: невідоме значення.');
             } else $v = trim((string)$v);

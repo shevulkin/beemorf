@@ -438,6 +438,7 @@
     var u = autoUrls(), url = document.body.getAttribute('data-worker'), key = 'k' + Date.now() + Math.random(), ws = [], dead = false;
     var hc = navigator.hardwareConcurrency || 2, mem = navigator.deviceMemory || 4;
     var N = Math.max(1, Math.min(hc - 1, mem <= 2 ? 1 : mem <= 4 ? 2 : 4, 6));   // телефон: 1-2 потоки (памʼять), ноутбук: до 4
+    if (data && data.width * data.height > 16e6) N = Math.min(N, mem <= 4 ? 1 : 2);   // оригінал 8160×4592 - ~150 МБ на кожен потік
     var mk = function () { var w = new Worker(url), q = {}, n = 0; w.onmessage = function (e) { var cb = q[e.data.id]; if (!cb || e.data.progress) return; delete q[e.data.id]; cb(e.data); };
       w.onerror = function () { Object.keys(q).forEach(function (k) { var cb = q[k]; delete q[k]; cb({ error: 'worker' }); }); };
       var o = { w: w, sent: false, call: function (msg) { return new Promise(function (res, rej) { var id = ++n; q[id] = function (d) { if (d.error) rej(new Error(d.error)); else res(d.result); }; msg.id = id; msg.autoUrl = u.autoUrl; msg.modelUrl = u.modelUrl; w.postMessage(msg); }); } };
@@ -457,7 +458,15 @@
           if (next >= plan.length) return Promise.resolve();
           var i = next++, msg = { one: plan[i], key: key };
           if (!o.sent) { msg.image = data; o.sent = true; }
-          return o.call(msg).then(function (r) { results[i] = r; done++; if (onProg) onProg('wing', done / plan.length, done, plan.length); return run(o); });
+          // 1.35.0: одна ділянка не тримає все скельце. Зависла (понад 90 с) чи впала - потік замінюємо новим, ділянка лишається без точок.
+          var tm, guard = new Promise(function (_, rj) { tm = setTimeout(function () { rj(new Error('slow')); }, 90000); });
+          var step = function () { done++; if (onProg) onProg('wing', done / plan.length, done, plan.length); };
+          return Promise.race([o.call(msg), guard]).then(function (r) { clearTimeout(tm); results[i] = r; step(); return run(o); }, function () {
+            clearTimeout(tm); if (dead) return; results[i] = null; step();
+            try { o.w.terminate(); } catch (e) {}
+            var ix = ws.indexOf(o); if (ix >= 0) ws.splice(ix, 1);
+            return run(mk());
+          });
         };
         return Promise.all(ws.map(run)).then(function () {
           if (dead) return;
@@ -759,7 +768,7 @@
   function mH(x) { return BMWing.measureH(x.h, x.asp); }
   function calc(it) {
     needRef(it.landmarks);
-    it.r = it.landmarks ? BMWing.compute(mL(it), parseFloat(Q.ppm) || null) : null;
+    it.r = it.landmarks ? BMWing.compute(mL(it), (parseFloat(Q.ppm) || 0) * (it.shrunk && it.shrunk.k ? it.shrunk.k : 1) || null) : null;
     it.cls = it.landmarks && !rough(it) && !it.atyp ? classifyLm([mL(it)]) : null;
     it.iss = photoIssues(it);
     it.ind = null;
@@ -840,8 +849,7 @@
     if (t) t.textContent = (it.stageTxt || (STAGES[it.stage] ? STAGES[it.stage][0] : 'Аналіз')) + ' · ' + Math.round(it.pct || 0) + ' %';
     if (now - ppAll < 250) return;
     ppAll = now;
-    var n = Q.items.filter(function (x) { return x.st !== 'stop'; }).length;
-    var done = Q.items.filter(function (x) { return x.st !== 'stop' && x.st !== 'wait' && x.st !== 'run'; }).length;
+    var pc = qPhotos(), n = pc.n - pc.stopped, done = n - pc.busy;
     var part = Q.items.reduce(function (a, x) { return a + (x.st === 'run' ? (x.pct || 0) / 100 : 0); }, 0);
     var all = n ? 100 * (done + part) / n : 0;
     var ob = document.getElementById('pb-all'), ot = document.getElementById('ps-all');
@@ -872,10 +880,47 @@
     }
     if (started) renderSoon();
   }
+  /* 1.35.0: великий оригінал (понад 16 Мп, напр. 8160×4592) до пошуку крил зводимо до 4080 пікс. по довшій стороні.
+     У повному розмірі одне скельце - 8-10 хв і ~470 МБ памʼяті. Поворот за EXIF враховує createImageBitmap.
+     Далі всі точки й рамки - у пікселях зменшеної копії; сам файл людини не змінюється. */
+  var BIG_PX = 16e6, BIG_SIDE = 4080;
+  function shrinkBig(it) {
+    if (it.shrunk != null || !it.blob || !window.createImageBitmap || it.blob.size < 1e6) return Promise.resolve();
+    return createImageBitmap(it.blob, { imageOrientation: 'from-image' }).then(function (bm) {
+      var W = bm.width, H = bm.height;
+      if (W * H <= BIG_PX) { it.shrunk = 0; bm.close(); return; }
+      var k = BIG_SIDE / Math.max(W, H), c = document.createElement('canvas'); c.width = Math.round(W * k); c.height = Math.round(H * k);
+      c.getContext('2d').drawImage(bm, 0, 0, c.width, c.height); bm.close();
+      return new Promise(function (r) { c.toBlob(r, 'image/jpeg', 0.92); }).then(function (b) {
+        c.width = c.height = 1; if (!b) { it.shrunk = 0; return; }
+        try { URL.revokeObjectURL(it.src); } catch (e) {}
+        it.blob = new File([b], it.file, { type: 'image/jpeg' }); it.src = URL.createObjectURL(it.blob); it.shrunk = { w: W, h: H, k: k };
+      });
+    }).catch(function () { it.shrunk = 0; });
+  }
+  /* 1.35.0: фото хоботків (з карткою-лінійкою) спершу пізнаємо через objects.js (~1 с) і не шукаємо на них крил (понад хвилину).
+     Хоботок рахуємо, лише коли є довжина: помилкові об'єкти на фото крил довжини не мають. */
+  function probCheck(it) {
+    var b = document.body; if (!b.getAttribute('data-objworker') || !b.getAttribute('data-objects') || !it.blob) return Promise.resolve(false);
+    return Promise.race([objectsDetect(it.blob, {}), new Promise(function (r) { setTimeout(function () { r(null); }, 20000); })]).then(function (o) {
+      if (!o) return false;
+      var P = (o.P || []).filter(function (p) { return p.lengthMm != null && (p.status === 'ok' || p.status === 'range'); });
+      if (P.length >= 2 || (P.length >= 1 && o.r && o.r.scale && o.r.scale.card) || (o.P || []).length >= 6) { it.prob = { n: (o.P || []).length }; return true; }
+      return false;
+    }).catch(function () { return false; });
+  }
   function runOne(it) {
     nRun++; it.st = 'run'; it.pct = 0; it.stage = 'load'; setStage(it, 'load', 0);
+    shrinkBig(it).then(function () { return it.prob === undefined ? probCheck(it) : !!it.prob; }).then(function (isP) {
+      nRun--;
+      if (isP) { it.st = 'need'; it.pct = 100; run(); renderSoon(); return; }
+      runOneW(it);
+    });
+  }
+  function runOneW(it) {
+    nRun++; it.st = 'run'; it.pct = 0; it.stage = 'load'; setStage(it, 'load', 0);
     var timer = null, real = false;
-    loadImage(it.src).then(function (img) {
+    shrinkBig(it).then(function () { return loadImage(it.src); }).then(function (img) {
       it.w = img.naturalWidth; it.h = img.naturalHeight;
       setStage(it, 'prep', 0);
       var est = 6000 + it.w * it.h / 1e6 * 1500, t0 = Date.now();
@@ -901,8 +946,10 @@
   /* Кілька крил на одному фото (auto.js 2.2, detectMany): кожне знайдене крило стає окремим рядком
      «назва · крило k»; координати - у пікселях усього фото. Скасування зупиняє фоновий потік, фото лишається як було. */
   /* Карта скельця: рамки й номери К1, К2… на самому фото, ті самі, що в списку (виміряні - зелені, невиміряні - червоні). */
+  // Скельце розгорнуте: людина відкрила сама, а якщо скельце одне - відкрите одразу.
+  function gOpen(id) { var o = Q.openG || {}; if (o[id] != null) return !!o[id]; var g = {}; Q.items.forEach(function (x) { if (x.manyOf) g[x.manyOf] = 1; }); return Object.keys(g).length === 1; }
   function mapsBlock() {
-    var ks = Object.keys(Q.maps || {}).filter(function (id) { return Q.items.some(function (x) { return x.manyOf === +id; }); });
+    var ks = Object.keys(Q.maps || {}).filter(function (id) { return gOpen(+id) && Q.items.some(function (x) { return x.manyOf === +id; }); });
     return ks.map(function (id) { var m = Q.maps[id];
       return '<div class="card q-mapc"><h3>Номери крил на фото ' + esc(m.file) + '</h3><canvas class="q-map" data-m="' + id + '"></canvas>' +
         '<p class="small muted">Нумерація: рядами згори вниз, у ряду зліва направо. На тому самому фото номери ті самі за кожного аналізу. Зелена рамка - виміряно, червона - не виміряно (причина в списку).</p></div>'; }).join('');
@@ -953,7 +1000,7 @@
       Q.maps[it.id] = { src: it.src, blob: it.blob, file: it.file, w: it.w, h: it.h, cands: cands, rule: mi.numbering || null };
       var at = Q.items.indexOf(it), rows = ws.map(function (w, k) {
         var info = w.info || {}, lab = w.label || ('К' + (k + 1)), cd = cands.filter(function (c) { return c.label === lab; })[0] || null, n = {
-          id: ++Q.seq, file: it.file + ' · ' + lab, wlabel: lab, blob: it.blob, cand: cd ? { cx: cd.cx, cy: cd.cy, lengthPx: cd.lengthPx } : null, rel: it.rel, src: it.src, hash: it.hash, w: it.w, h: it.h, manyOf: it.id,
+          id: ++Q.seq, file: it.file + ' · ' + lab, wlabel: lab, blob: it.blob, cand: cd ? { cx: cd.cx, cy: cd.cy, lengthPx: cd.lengthPx } : null, rel: it.rel, src: it.src, hash: it.hash, w: it.w, h: it.h, manyOf: it.id, shrunk: it.shrunk,
           landmarks: w.landmarks.map(function (p) { return p ? [+(+p[0]).toFixed(2), +(+p[1]).toFixed(2)] : null; }),
           asp: info.aspectFix || null, st: w.reliable ? 'ok' : 'check', info: info, warn: info.warning || '', pct: 100,
           atyp: (info.issues || []).indexOf('atypical') >= 0, ciWeak: info.ciReliable === false, ciNote: info.ciNote || '', raceNote: info.raceNote || '' };
@@ -962,8 +1009,8 @@
       });
       // Невиміряні крила теж у списку, зі своїм номером і причиною.
       nm.forEach(function (c) {
-        rows.push({ id: ++Q.seq, file: it.file + ' · ' + c.label, wlabel: c.label, blob: it.blob, cand: { cx: c.cx, cy: c.cy, lengthPx: c.lengthPx }, rel: it.rel, src: it.src, hash: it.hash, w: it.w, h: it.h, manyOf: it.id,
-          landmarks: null, st: 'need', pct: 100, info: { code: 'not_measurable', reasonCode: c.reasonCode, reasonText: c.reasonText, quality: 'none', qualityText: c.reasonText } });
+        rows.push({ id: ++Q.seq, file: it.file + ' · ' + c.label, wlabel: c.label, blob: it.blob, cand: { cx: c.cx, cy: c.cy, lengthPx: c.lengthPx }, rel: it.rel, src: it.src, hash: it.hash, w: it.w, h: it.h, manyOf: it.id, shrunk: it.shrunk,
+          approx: c.approxLandmarks && c.approxLandmarks.length === 19 ? c.approxLandmarks : null, landmarks: null, st: 'need', pct: 100, info: { code: 'not_measurable', reasonCode: c.reasonCode, reasonText: c.reasonText, quality: 'none', qualityText: c.reasonText } });
       });
       rows.sort(function (a, b) { return (parseInt((a.wlabel || '').slice(1), 10) || 1e9) - (parseInt((b.wlabel || '').slice(1), 10) || 1e9); });
       Q.items.splice.apply(Q.items, [at, 1].concat(rows));
@@ -974,7 +1021,9 @@
     });
   }
   // Точки з нечіткого фото без ручного виправлення: у результат і середні не входять.
-  function rough(x) { return !!x.noRace && x.st !== 'fixed'; }
+  function rough(x) { return !!x.noRace && x.st !== 'fixed' && !smallQ(x); }
+  // auto.js 4.4.0: дрібне крило скельця з точками малої мережі (якість «Швидка перевірка», raceOk=false) - не розмите, а орієнтовне.
+  function smallQ(x) { return !!(x.manyOf && x.landmarks && x.st !== 'fixed' && (x.info || {}).quality === 'quick'); }
   // Кубітальний індекс надійний, якщо точки 1, 2, 4 знайдено впевнено (auto.js 2.2) або людина перевірила точки.
   function ciOk(x) { return !(x.ciWeak && x.st !== 'fixed'); }
   /* Анонімна статистика вимірів: один рядок на вимір, коли всі фото оброблено. Без фото, назв файлів, точок і IP.
@@ -1283,6 +1332,130 @@
       'Раса «відповідає», коли пройдено всі показники, для яких є норма. Якщо підходять кілька рас, показуємо всі. <b>Натисніть на расу</b>, щоб побачити, що пройшло, а що ні. ' +
       'Хоботок і ширину 3-го тергіта можна внести вручну в пробі в кабінеті.</p></div>';
   }
+  /* Підсумок зразка (1.35.0), згори вниз: раса (проходить чи ні, частка крил у нормі КІ) → підвид латиною й еволюційна лінія →
+     ознаки помісі → головні індекси на шкалі → точки всіх крил на темному тлі. Перевірки по расах - згорнуті нижче.
+     Раса - одна з тих, що цікавлять пасічника в Україні: українська степова, карпатська, поліська, карніка (норми з адмінки). */
+  var HD_FOCUS = ['steppe', 'carp', 'polis', 'carnica'];
+  var HD_LIN = { polis: 'M', carp: 'C', carnica: 'C', mellifera: 'M', ligustica: 'C', macedonica: 'C', caucasica: 'O' };
+  var HD_MIX = { C: 'бджолою лінії C (карніка, італійська або Бакфаст)', M: 'темною лісовою (поліською)', O: 'кавказькою', A: 'африканською лінією' };
+  var HD_COL = { steppe: '#e0a526', carp: '#2bb3a3', polis: '#5b8f3a', carnica: '#4a7fd6' };
+  /* Межі КІ раси в шкалі Гетце (a/b). Норма в % за Алпатовим (100·b/a) переводиться як 100 / % (той самий перерахунок, що на слайді 8). */
+  function ciGoe(r) {
+    var g = r.g; if (g.ci_min == null && g.ci_max == null) return null;
+    if (r.scale === 'goe') return [g.ci_min != null ? g.ci_min : null, g.ci_max != null ? g.ci_max : null];
+    return [g.ci_max != null ? 100 / g.ci_max : null, g.ci_min != null ? 100 / g.ci_min : null];
+  }
+  function inGoe(b, v) { var e = 1e-9; return (b[0] == null || v >= b[0] - e) && (b[1] == null || v <= b[1] + e); }
+  function hdEval(done, opts) {
+    opts = opts || {};
+    var E = normEval(done); if (!E) return null;
+    var w = done.filter(function (x) { return x.r && x.r.ci_goetze != null && !x.atyp && ciOk(x); }), n = w.length;
+    var foc = E.races.filter(function (o) { return HD_FOCUS.indexOf(o.rc.id) >= 0 && !o.noIntl; });
+    var ciRows = function (o) { return mainRows(o).filter(function (r) { return r.hasCi; }); };
+    var dist = function (o) { var v = E.goe.mean, d = Infinity;
+      ciRows(o).forEach(function (r) { var b = ciGoe(r); if (!b) return; var x = b[0] != null && v < b[0] ? b[0] - v : b[1] != null && v > b[1] ? v - b[1] : 0; d = Math.min(d, x); }); return d; };
+    var hits = foc.filter(function (o) { return o.ok; });
+    var best = hits.length ? hits[0] : foc.slice().sort(function (a, b) { return dist(a) - dist(b); })[0];
+    if (!best) return null;
+    // Українська степова: норма наказу (КІ 55–60 %) розходиться з опублікованими вимірами (Galatyuk 2023, 2,16–2,47 за Гетце; звіт 13).
+    var gal = best.rc.id === 'steppe' ? best.rows.filter(function (r) { return /Galatyuk/.test(r.src.name || '') && r.hasCi; })[0] : null;
+    var steppeLike = !!(gal && !best.ok && gal.ciOk);
+    var bands = ciRows(best).map(ciGoe).filter(Boolean);
+    var inN = n > 1 && bands.length ? w.filter(function (x) { return bands.every(function (b) { return inGoe(b, x.r.ci_goetze); }); }).length : null;
+    var c = classifyLm(w.map(mL));
+    var ssp = c && n && c.subspecies[0].p >= sspTh(n) ? c.subspecies[0].name : null, lin = c && n && c.lineage[0].p >= linTh(n) ? c.lineage[0].name : null;
+    // Ознаки помісі: за формою крила кожної бджоли (лінія з класифікатора), лише для зразка від hyb_min_wings крил.
+    // Наказ 234 (30 бджіл) обовʼязковий лише для платних замовлень лабораторії (opts.lab); у звичайній перевірці - від 10 крил, з певністю словами.
+    // Стандарт - рекомендація: не блокуємо, а для замовлення показуємо відхилення, рішення за керівником.
+    var th = (S.limits && S.limits.hyb_th) || 0.75, minW = 10, hyb;
+    if (n < minW) hyb = { k: 'na', t: 'Замало крил, щоб судити про помісь (' + n + ', потрібно хоча б ' + minW + ').' };
+    else {
+      var cnt = {}, m = 0;
+      w.forEach(function (x) { var k = x.cls || classifyLm([mL(x)]); if (!k) return; var l = k.lineage[0].name; cnt[l] = (cnt[l] || 0) + 1; m++; });
+      var ord = Object.keys(cnt).sort(function (a, b) { return cnt[b] - cnt[a]; });
+      // Очікувана лінія раси; для степової еталона немає, тож для неї рахуємо лише домішку темної лісової (лінія M).
+      var exp = best.rc.id === 'steppe' ? null : HD_LIN[best.rc.id] || ord[0];
+      var own = exp ? (cnt[exp] || 0) / (m || 1) : 1 - (cnt.M || 0) / (m || 1);
+      var oth = ord.filter(function (l) { return exp ? l !== exp : l === 'M'; })[0];
+      var s2 = oth ? cnt[oth] / (m || 1) : 0;
+      if (!m) hyb = { k: 'na', t: 'Ознаки помісі оцінити не вдалося.' };
+      else if (own >= th || !oth) hyb = { k: 'ok', t: 'Ознак помісі немає', s: 'за крилом, без ДНК' };
+      else if (s2 >= 0.4 && own < 0.6) hyb = { k: 'bad', t: 'Сильна помісь, раси не визначено', s: 'з ' + HD_MIX[oth] };
+      else { var deg = own >= th - 0.1 ? 'слабка' : 'помітна';
+        hyb = { k: deg === 'слабка' ? 'mid' : 'bad', t: 'Ймовірна помісь: ' + raceUk(best.rc).toLowerCase() + ' з домішкою ' + (HD_MIX[oth] || oth), s: deg + (deg === 'слабка' ? ', варто перевірити' : ''), c: oth === 'C' }; }
+      hyb.own = own; hyb.m = m;
+    }
+    var unk = !hits.length && !steppeLike && n >= 10 && w.length === done.filter(function (x) { return x.r && x.r.ci_goetze != null; }).length;
+    return { E: E, n: n, w: w, best: best, hits: hits, steppeLike: steppeLike, inN: inN, bands: bands, c: c, ssp: ssp, lin: lin, hyb: hyb, unk: unk, foc: foc };
+  }
+  /* Шкала одного показника: смуги норм рас, тонкі риски - окремі крила, кружок - середнє по зразку. */
+  function hdScale(lo, hi, bands, vals, mean, marks) {
+    var P = function (v) { return Math.max(0, Math.min(100, 100 * (v - lo) / (hi - lo))).toFixed(1); };
+    var h = '<div class="hd-sc" aria-hidden="true">';
+    bands.forEach(function (b) { var a = b.lo == null ? lo : b.lo, z = b.hi == null ? hi : b.hi; h += '<i class="hd-b" style="left:' + P(a) + '%;width:' + (P(z) - P(a)).toFixed(1) + '%;background:' + b.col + '" title="' + esc(b.name) + '"></i>'; });
+    (marks || []).forEach(function (m) { h += '<i class="hd-m" style="left:' + P(m) + '%"></i>'; });
+    if (vals.length > 1) vals.forEach(function (v) { h += '<i class="hd-t" style="left:' + P(v) + '%"></i>'; });
+    if (mean != null) h += '<i class="hd-d" style="left:' + P(mean) + '%"></i>';
+    return h + '</div>';
+  }
+  function hdBox(done, opts) {
+    opts = opts || {};
+    var H = hdEval(done, opts); if (!H) return '';
+    if (opts.quick) { H.unk = false; H.hyb = { k: 'na', t: 'Помісь за орієнтовними точками не оцінюємо' }; }
+    var E = H.E, n = H.n, b = H.best, nm = raceUk(b.rc);
+    var pass = b.ok, few = n < 20, badge, kl;
+    if (H.hits.length > 1) { nm = H.hits.map(function (o) { return raceUk(o.rc); }).join(' або '); badge = 'норми перекриваються'; kl = 'mid'; }
+    else if (H.unk) { badge = 'не відповідає нормам'; kl = 'low'; }
+    else if (opts.quick) { badge = 'попередньо'; kl = 'mid'; }
+    else if (pass) { badge = '✓ проходить'; kl = n < 10 ? 'mid' : 'ok'; }
+    else { badge = '✗ не проходить'; kl = 'low'; }
+    var title = H.unk ? 'Імовірно, інший підвид або гібрид' : nm;
+    var sub = H.unk ? 'Найближча раса: ' + esc(raceUk(b.rc).toLowerCase()) + '. ' : '';
+    if (H.steppeLike) sub += 'Кубітальний індекс поза нормою наказу (55–60 %), але збігається з сучасними вимірами степової. ';
+    var share = H.inN != null ? '<span class="hd-pc"><b>' + H.inN + ' з ' + n + '</b> крил у межах норми КІ</span>' : '';
+    var lat = (H.ssp ? '<i>' + esc(sspName(H.ssp)) + '</i>' + (SSP_UK[H.ssp] ? ' (' + esc(SSP_UK[H.ssp]) + ')' : '') : '') +
+      (H.lin ? (H.ssp ? ' · ' : '') + 'еволюційна лінія ' + esc(H.lin) : '') + (opts.line ? ' · лінія матки: ' + esc(opts.line) : '');
+    // «Бакфаст» за самим крилом не пишемо (звіт 16): лише коли власник указав походження матки.
+    if (opts.buck) lat += (lat ? ' · ' : '') + 'походження матки за даними власника: Бакфаст (за крилом не перевіряється)';
+    var hy = H.hyb, hyH = '<p class="hd-hy hd-' + hy.k + '"><b>' + esc(hy.t) + '</b>' + (hy.s ? ' <span>' + esc(hy.s) + '</span>' : '') +
+      (hy.k !== 'na' ? ' <button type="button" class="hd-i" data-hdi="hy" aria-label="Як це рахується">i</button>' : '') + '</p>' +
+      (hy.c ? '<p class="small muted hd-note">Бакфаст дає такий самий результат: за крилом їх не розрізнити.</p>' : '');
+    // Головні індекси: КІ (Гетце), гантельний, дискоїдальне зміщення.
+    var ci = E.goe.mean, cis = H.w.map(function (x) { return x.r.ci_goetze; });
+    var bands = H.foc.map(function (o) { var bb = mainRows(o).filter(function (r) { return r.hasCi; }).map(ciGoe).filter(Boolean)[0]; return bb ? { lo: bb[0], hi: bb[1], col: HD_COL[o.rc.id] || '#888', name: raceUk(o.rc) } : null; }).filter(Boolean);
+    var hv = H.w.map(hantel).filter(function (v) { return v != null; }), hm = stats(hv).mean;
+    var wd = H.w.filter(function (x) { return x.r.ds_sign != null; }), pos = wd.length ? 100 * wd.filter(function (x) { return x.r.ds_sign > 0; }).length / wd.length : null;
+    var row = function (name, val, sc, note) { return '<tr><th>' + name + '</th><td class="num">' + val + '</td><td>' + sc + '</td>' + (note ? '<td class="small muted">' + note + '</td>' : '<td></td>') + '</tr>'; };
+    var leg = bands.map(function (x) { return '<span><i style="background:' + x.col + '"></i>' + esc(x.name.toLowerCase()) + '</span>'; }).join('');
+    var ind = '<table class="hd-ind">' +
+      row('Кубітальний індекс', fmt(ci, 2) + ' <span class="small muted">' + fmt(E.alp.mean, 1) + ' %</span>', hdScale(1.3, 3.2, bands, cis, ci)) +
+      (hm != null ? row('Гантельний індекс', fmt(hm, 2), hdScale(0.75, 1.15, [{ lo: null, hi: 0.923, col: HD_COL.polis, name: 'темна лісова' }], hv, hm), 'попередньо') : '') +
+      (DS_ON && pos != null ? row('Дискоїдальне зміщення', (n === 1 ? (pos ? '+' : wd[0].r.ds_sign < 0 ? '−' : '0') : '+ ' + Math.round(pos) + ' %'), hdScale(0, 100, [{ lo: 80, hi: null, col: HD_COL.steppe, name: 'степова, карпатська' }], [], pos), 'попередньо') : '') +
+      '</table><p class="hd-leg small">' + leg + '<span><i class="hd-dl"></i>зразок</span>' + (n > 1 ? '<span><i class="hd-tl"></i>окремі крила</span>' : '') + '</p>';
+    var cloud = n >= 3 && opts.cloud !== false && !opts.quick ? hdCloud(H.w) : '';
+    return '<div class="hd hd-' + kl + '"><div class="hd-top"><h3>' + esc(title) + '</h3><span class="hd-bd">' + esc(badge) + '</span>' + share + '</div>' +
+      (sub ? '<p class="small hd-sub">' + sub + '</p>' : '') + (lat ? '<p class="hd-lat">' + lat + '</p>' : '') +
+      (opts.quick ? '<p class="small muted hd-note">Певність: низька. Крила дрібні, точки орієнтовні (' + n + ' ' + plural(n, 'крило', 'крила', 'крил') + '): це швидка перевірка, не висновок. Точніше буде, якщо сфотографувати скельце ближче або поправити точки вручну.</p>' :
+      '<p class="small muted hd-note">Певність: ' + (n >= 30 ? 'висока' : n >= 10 ? 'середня' : 'низька') + ', ' + (n === 1 ? 'одне крило' : n + ' ' + plural(n, 'крило', 'крила', 'крил')) + (n < 30 ? '. Що більше крил з однієї сімʼї, то точніше.' : '.') + '</p>') +
+      (opts.lab && n < ((S.limits && S.limits.hyb_min_wings) || 30) ? '<p class="small warn-t hd-note">Відхилення від наказу 234: крил менше ' + ((S.limits && S.limits.hyb_min_wings) || 30) + '. Рішення за науковим керівником.</p>' : '') +
+      (n > 1 ? hyH : '') + ind + cloud + '</div>';
+  }
+  function hdCloud(w) {
+    var seen = {}, list = w.filter(function (x) { var L0 = x.landmarks && mL(x); if (!L0 || L0.some(function (p) { return !p; })) return false;
+      var key = L0.map(function (p) { return Math.round(p[0]) + ',' + Math.round(p[1]); }).join(';'); if (seen[key]) return false; seen[key] = 1; return true; });
+    if (list.length < 3) return '';
+    return '<div class="hd-cl">' + wingCloud(list.map(function (x) { return { L: mL(x), label: x.file || x.label || '', href: x.href }; })) + '</div>';
+  }
+  /* Пояснення за іконкою «i»: коротко, як рахується рядок про помісь. */
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('[data-hdi]'); if (!b) return;
+    var th = (S.limits && S.limits.hyb_th) || 0.75;
+    alertBox('Як рахуються ознаки помісі', '<p>Форму кожного крила порівнюємо з еталоном еволюційних ліній (A, C, M, O). Якщо до лінії раси належить щонайменше ' +
+      Math.round(th * 100) + ' % крил, ознак помісі немає. Менше - ймовірна помісь; ступінь: слабка, помітна, сильна.</p>' +
+      '<p>Це ознаки за крилом, а не аналіз ДНК. Частку чужої крові за крилом не виміряти, тому відсотка немає. Слабку помісь варто перевірити, а не бракувати сімʼю.</p>' +
+      '<p class="small muted">Попередньо: перевірка на 200 польських сімʼях показала, що при такому порозі третину чистих сімей усе одно названо помісями. Для української степової еталона немає, тож для неї рахуємо лише домішку темної лісової.</p>');
+  });
+  function alertBox(title, html) { var d = document.createElement('div'); d.hidden = true; d.className = 'card'; d.innerHTML = html; document.body.appendChild(d); opPop(title, d); }
   /* Перевірки однієї раси простими словами: ознака, стан (відповідає / не відповідає / не вдалося виміряти).
      Діапазони норм і назви джерел тут не показуємо - вони в «Детальніше» і в адмінці. */
   function raceChecks(o, E) {
@@ -1439,14 +1612,14 @@
     var head = !full ? '<tr><th></th><th>Файл</th><th>Відповідає нормам</th><th>КІ a/b</th>' + (DS_ON ? '<th>' + L('ДЗ, °', 'DS, °') + '</th>' : '') + '<th>' + L('Статус', 'Status') + '</th></tr>' : '<tr><th></th><th>' + L('Файл', 'File') + '</th><th>' + L('Лінія', 'Lineage') + '</th><th>%</th><th>' + L('Підвид', 'Subspecies') + ' 1</th><th>%</th><th>' + L('Підвид', 'Subspecies') + ' 2</th><th>%</th><th>' + L('Підвид', 'Subspecies') + ' 3</th><th>%</th>' +
       '<th>' + L('КІ a/b (90 % межі)', 'CI a/b (90 % range)') + '</th><th>' + L('Алпатов, %', 'Alpatov, %') + '</th>' + (DS_ON ? '<th>' + L('ДЗ, °', 'DS, °') + '</th>' : '') + '<th>' + L('Статус', 'Status') + '</th></tr>';
     var dsv = function (a) { return a == null ? '' : (a > 0.05 ? '+' : a < -0.05 ? '−' : '') + fmt(Math.abs(a), 1); };
-    var rows = Q.items.map(function (it) {
+    var one = function (it) {
       var r = it.r;
       if (it.st === 'run') return '<tr><td><canvas class="q-mini" data-t="' + it.id + '"></canvas></td><th>' + esc(it.file) + '</th><td colspan="' + nc + '">' +
         '<div class="q-bar sm"><i id="pb-' + it.id + '" style="width:' + Math.round(it.pct || 0) + '%"></i></div><span class="small" id="ps-' + it.id + '">' + (STAGES[it.stage] ? STAGES[it.stage][0] : '') + '</span>' +
         (it.manyRun ? ' <button type="button" class="btn xs" id="q-many-stop">Скасувати</button>' : '') + '</td></tr>';
       if (it.bad || it.st === 'need') { var fw = it.bad ? { t: 'Не вдалося відкрити фото: файл пошкоджений або це не JPG/PNG.', a: '' } : failWhy(it);
         return '<tr class="q-fail"><td><canvas class="q-mini" data-t="' + it.id + '"></canvas></td><th>' + esc(it.file) + '</th><td colspan="' + nc + '">' + qBadge({ lv: 'none' }) + '</td></tr>' +
-        msgRow('bad', '<span class="bad-t">✗ ' + esc(fw.t) + '</span>' + (fw.a ? ' ' + esc(fw.a) : '') + ' <span class="muted">Не входить у результат.</span> <button type="button" class="btn sm q-del" data-del="' + it.id + '">✕ Видалити</button>' + chkHtml(qual(it)), nc + 2) +
+        msgRow('bad', '<span class="bad-t">✗ ' + esc(fw.t) + '</span>' + (fw.a ? ' ' + esc(fw.a) : '') + ' <span class="muted">Не входить у результат.</span> ' + (it.manyOf && it.cand ? '<button type="button" class="btn sm primary" data-q="' + it.id + '">Поставити точки вручну</button> ' : '') + '<button type="button" class="btn sm q-del" data-del="' + it.id + '">✕ Видалити</button>' + chkHtml(qual(it)), nc + 2) +
         // auto.js 4.1: на фото кілька схожих на крило ділянок (скельце з крилами) - пропонуємо шукати всі крила окремо.
         (!it.bad && !it.manyOf && !single() && window.BMAuto && window.BMAuto.detectMany && ((it.info || {}).wingLike || 0) >= 2 ? msgRow('info', '<b>На фото, схоже, кілька крил.</b> <button type="button" class="btn sm primary" data-many="' + it.id + '">Шукати кожне крило окремо</button> ' +
           '<span class="small muted">Може тривати до 1–2 хвилин, сторінкою можна користуватись.</span>', nc + 2) : ''); }
@@ -1456,13 +1629,27 @@
       if (!r) return '<tr><td><canvas class="q-mini" data-t="' + it.id + '"></canvas></td><th>' + esc(it.file) + '</th><td colspan="' + (nc - 1) + '"></td><td class="' + (it.st === 'need' || it.bad ? 'bad-t' : 'muted') + '">' +
         (it.bad ? L('не вдалося відкрити фото', 'could not open the photo') : it.st === 'need' ? '✗ ' + esc(reasonTxt(it.reason) || NOWING) :
           it.st === 'run' ? '<div class="q-bar sm"><i id="pb-' + it.id + '" style="width:' + Math.round(it.pct || 0) + '%"></i></div><span class="small" id="ps-' + it.id + '">' + (STAGES[it.stage] ? STAGES[it.stage][0] : '') + '</span>' :
+          it.st === 'manyq' ? 'скельце' + (it.planN ? ' (~' + it.planN + ' крил)' : '') + ': у черзі на розбір усіх крил' :
           AUTO_ST[it.st] ? AUTO_ST[it.st][0] : '') + '</td></tr>';
       return '<tr class="q-row' + (Q.open[it.id] ? ' open' : '') + '" data-row="' + it.id + '" title="' + L('Натисніть, щоб побачити точки й виміри', 'Click to see landmarks and measurements') + '"><td><canvas class="q-mini" data-t="' + it.id + '" title="' + L('Збільшити', 'Enlarge') + '"></canvas></td><th>' + esc(it.file) + '</th>' + cells(it.cls, it) + '<td class="num">' + (full ? ciTxt(it) + '</td><td class="num">' + fmt(r.ci_alpatov, 1) : fmt(r.ci_goetze, 2)) +
         '</td>' + (DS_ON ? '<td class="num">' + dsv(r.ds_angle) + '</td>' : '') + '<td>' + stTxt(it) + (it.demo ? '' : ' <button type="button" class="btn xs q-fixb" data-q="' + it.id + '" title="Пересунути точки вручну, якщо котрась стоїть не на перетині жилок">✎ Виправити точки</button>') + '</td></tr>' +
-        (stMsgs(it).length || qual(it).lv === 'quick' ? msgRow('bad', '<span class="bad-t">⚠ Швидка перевірка: у середнє й висновок про расу не входить.</span> ' + (qual(it).text && !stMsgs(it).length ? esc(qual(it).text) : msgList(stMsgs(it))) + chkHtml(qual(it)), nc + 2) : '') +
+        (!smallQ(it) && (stMsgs(it).length || qual(it).lv === 'quick') ? msgRow('bad', '<span class="bad-t">⚠ Швидка перевірка: у середнє й висновок про расу не входить.</span> ' + (qual(it).text && !stMsgs(it).length ? esc(qual(it).text) : msgList(stMsgs(it))) + chkHtml(qual(it)), nc + 2) : '') +
         (it.multi && !it.demo && !it.manyOf && !single() ? msgRow('info', '<b>На фото, схоже, кілька крил</b>, а пораховано одне. <button type="button" class="btn sm primary" data-many="' + it.id + '">Розпізнати всі крила</button> ' +
           '<span class="small muted">Приблизно 5 секунд на крило, сторінкою можна користуватись. Крила, що торкаються одне одного, рахуються як одне: розкладіть їх окремо.</span>', nc + 2) : '') +
         (Q.open[it.id] ? detailRow(it) : '');
+    };
+    // 1.35.0: крила одного скельця згорнуті під одним рядком фото (на 37 скельцях - сотні рядків).
+    var gseen = {};
+    var grp = function (id) {
+      var g = Q.items.filter(function (x) { return x.manyOf === id; }), nL = g.filter(function (x) { return x.landmarks; }).length, nq = g.filter(smallQ).length, h = hiveOf(g[0]);
+      return '<tr class="q-grp"><td></td><th>' + esc(String(g[0].file).split(' · ')[0]) + (h ? ' <span class="small muted">вулик ' + esc(h) + '</span>' : '') + '</th><td colspan="' + nc + '">скельце: <b>' + g.length + '</b> ' + plural(g.length, 'крило', 'крила', 'крил') +
+        ', з точками ' + nL + (nq ? ' (орієнтовні: ' + nq + ')' : '') + (g.length - nL ? ', без точок ' + (g.length - nL) : '') +
+        ' <button type="button" class="btn xs" data-grp="' + id + '">' + (gOpen(id) ? 'Сховати крила й карту' : 'Показати крила й карту') + '</button></td></tr>';
+    };
+    var rows = Q.items.map(function (it) {
+      var gh = '';
+      if (it.manyOf && !gseen[it.manyOf]) { gseen[it.manyOf] = 1; gh = grp(it.manyOf); }
+      return gh + (it.manyOf && !gOpen(it.manyOf) ? '' : one(it));
     }).join('');
     if (done.length > 1) {
       var mean = function (k) { return stats(done.map(function (x) { return x.r[k]; })).mean; };
@@ -1491,6 +1678,7 @@
   };
   function failWhy(it) {
     var inf = it.info || {}, r = it.reason || '';
+    if (it.prob) return { k: 'proboscis', known: true, t: 'Це фото хоботків (знайдено ' + it.prob.n + '), крил тут не шукаємо.', a: 'Довжину хоботків міряє сторінка «Хоботок».' };
     // auto.js 4.1: крило є, але виміряти не вдалося. Текст модуля точніший (у ньому розмір крила в пікселях), порада - наша.
     if (inf.code === 'not_measurable') { var fc = FAIL_CODE[inf.reasonCode] || FAIL_CODE.unclear_wing; return { k: inf.reasonCode || 'unclear_wing', known: true, t: inf.reasonText || inf.reason || fc[0], a: (inf.reasonText || inf.reason) ? '' : fc[1] }; }
     // auto.js 2.0: info.code (not_found, not_apis, no_veins, blurry); старіше поле reasonCode теж приймаємо.
@@ -1513,7 +1701,7 @@
     return { k: 'unknown', t: 'Сайт не зміг розпізнати крило на цьому фото.', a: '' };
   }
   function failHelp() {
-    var fails = Q.items.filter(function (x) { return x.st === 'need' && !x.bad; });
+    var fails = Q.items.filter(function (x) { return x.st === 'need' && !x.bad && !x.manyOf && !x.prob; });   // дрібні крила скельця без точок - не «фото не розпізнано»
     if (!fails.length) return '';
     var W = fails.map(failWhy), allKnown = W.every(function (w) { return w.known; }), why = {};
     W.forEach(function (w) { if (w.known) why[w.t + ' ' + w.a] = 1; });
@@ -1562,20 +1750,30 @@
   function sure(p) { return p >= 0.9 ? { k: 'ok', t: 'Висока впевненість' } : p >= 0.7 ? { k: 'mid', t: 'Середня впевненість' } : { k: 'low', t: 'Низька впевненість' }; }
   var TABS = [['std', 'Шкали норм'], ['ci', 'Кубітальний індекс'], ['prob', 'Для фахівців: форма крила'], ['cv', 'Діаграма CV']];
   function summary(done) {
-    if (!done.length) return '';
+    // Дрібні крила зі скельця без точок (1.35.0): не відмова, а місце для «Швидкої перевірки» по всьому зразку.
+    // Оцінку за орієнтовними точками auto.js 4.4.0 покажемо тут, коли перевірять, чи їй можна вірити.
+    if (!done.length) { var qw = qDone().filter(function (x) { return !x.excl && smallQ(x); });
+      // Швидка перевірка за орієнтовними точками: раса лише «попередньо», певність низька, у висновок не йде.
+      if (qw.length) { var qh = hdBox(qw.map(function (x) { return Object.assign({}, x, { ciWeak: false }); }), { quick: true }); /* КІ дрібних крил орієнтовний - саме це й показуємо */ if (qh) return '<div class="card q-sum">' + qh + '</div>'; }
+      var sm = Q.items.filter(function (x) { return x.manyOf && !x.landmarks; }).length;
+      return sm ? '<div class="card q-sum"><div class="hd hd-mid"><div class="hd-top"><h3>Швидка перевірка</h3><span class="hd-bd">готується</span></div>' +
+        '<p class="small hd-sub">Знайдено ' + sm + ' ' + plural(sm, 'крило', 'крила', 'крил') + ' на скельцях, але вони дрібні: точок на них немає або вони лише орієнтовні, тож у висновок не входять. ' +
+        'Приблизну оцінку по всьому зразку додамо, щойно перевіримо її точність. Зараз точки можна поставити чи виправити вручну: кнопка біля крила в таблиці.</p></div></div>' : ''; }
     var c = classifyLm(done.map(mL));
     // Вкладки «Детальніше» згорнуті, доки людина сама не відкриє одну: перший екран - лише висновок і схема по расах.
     var tab = Q.tab && TABS.some(function (t) { return t[0] === Q.tab; }) ? Q.tab : null, n = done.length;
-    var head = stdVerdict(done), ib = indicesBox(done);
-    // Порядок: висновок → показники компактно → перевірки по расах → сімʼя → координати.
-    head = head.indexOf('<div class="q-races">') >= 0 ? head.replace('<div class="q-races">', ib + '<div class="q-races">') : head + ib;
+    // 1.35.0: згори короткий підсумок (hdBox); старий висновок, перевірки по расах і показники - у «Подробицях».
+    var hd = hdBox(done), old = stdVerdict(done), ib = indicesBox(done);
+    old = old.indexOf('<div class="q-races">') >= 0 ? old.replace('<div class="q-races">', ib + '<div class="q-races">') : old + ib;
+    var head = hd ? hd + '<details class="hd-more"' + (Q.more ? ' open' : '') + '><summary>Перевірка по расах і подробиці</summary>' + old : old;
     var body = tab === 'cv' ? cvPlot(done, c) : tab === 'ci' ? ciHist(done) : tab === 'prob' ? probBars(c, n, n > 1 ? Q.col : null) + uaHint(done) : tab === 'std' ? stdScheme(done) : '';
-    if (single()) return '<div class="card q-sum">' + head + '</div>';
+    if (single()) return '<div class="card q-sum">' + head + (hd ? '</details>' : '') + '</div>';
     return '<div class="card q-sum">' + head + familyBox(done) +
       '<details class="q-coords-d"><summary>Координати 19 точок (для фахівців)</summary>' + coordTable(done) + '</details>' + meanWingBox(done) +
       '<p class="small muted" style="margin:.8rem 0 0">Детальніше (для фахівців):</p><nav class="tabs q-tabs">' + TABS.map(function (t) { return '<a role="button" tabindex="0" data-tab="' + t[0] + '"' + (t[0] === tab ? ' class="on"' : '') + '>' + t[1] + '</a>'; }).join('') + '</nav>' +
-      (body ? '<div class="q-panel">' + body + '</div>' : '') + '</div>';
+      (body ? '<div class="q-panel">' + body + '</div>' : '') + (hd ? '</details>' : '') + '</div>';
   }
+  document.addEventListener('toggle', function (e) { if (e.target.classList && e.target.classList.contains('hd-more') && e.target.closest('#q-out')) Q.more = e.target.open; }, true);
 
   /* Висновок по сімʼї: скільки крил, застереження, коли менше 10, розкид КІ і крила, що випадають з решти.
      Крила, що випадають, фото навскоси, помісь і незвичну форму визначає модуль розпізнавання (BMAuto.colony, auto.js 2.2). */
@@ -1775,9 +1973,14 @@
       'Червона лінія - середнє, смуга - ± одне стандартне відхилення.</p>';
   }
   /* Прогрес для великої папки: «Аналіз: 12 з 40» і «Зупинити»; зупинені фото можна дорахувати. */
+  // Рахуємо фото, а не рядки: скельце після розбору - це багато рядків-крил одного фото.
+  function qPhotos() {
+    var g = {}, n = 0, busy = 0, stopped = 0;
+    Q.items.forEach(function (x) { if (x.manyOf) { g[x.manyOf] = 1; return; } n++; if (x.st === 'wait' || x.st === 'run' || x.st === 'manyq') busy++; else if (x.st === 'stop') stopped++; });
+    return { n: n + Object.keys(g).length, busy: busy, stopped: stopped };
+  }
   function progress() {
-    var n = Q.items.length, busy = Q.items.filter(function (x) { return x.st === 'wait' || x.st === 'run'; }).length;
-    var stopped = Q.items.filter(function (x) { return x.st === 'stop'; }).length;
+    var pc = qPhotos(), n = pc.n, busy = pc.busy, stopped = pc.stopped;
     if (busy) return '<div class="card q-prog"><div><b>' + L('Оброблено ', 'Done ') + '<span id="pn-all">' + (n - busy - stopped) + '</span>' + L(' з ', ' of ') + (n - stopped) + L(' фото', ' photos') + '</b> <span class="small muted">' + L('готові результати зʼявляються одразу; уже пораховане лишається, навіть якщо зупинити', 'results appear as they are ready; stopping keeps what is done') + '</span></div>' +
       '<div class="q-bar"><i id="pb-all" style="width:' + Math.round(100 * (n - busy - stopped) / Math.max(1, n - stopped)) + '%"></i></div><b class="small" id="ps-all"></b>' +
       '<button class="btn" id="q-stop">' + L('Зупинити', 'Stop') + '</button></div>';
@@ -1795,7 +1998,7 @@
   }
   /* Автозбереження «Крила» (1.25.0): фото й результати лежать на пристрої, після F5, «Назад» чи закритої вкладки
      сторінка пропонує «Продовжити / Почати заново». Зберігаємо не частіше, ніж раз на 1,5 с. */
-  var QKEEP = ['id', 'file', 'rel', 'blob', 'hash', 'st', 'landmarks', 'w', 'h', 'asp', 'info', 'warn', 'atyp', 'ciWeak', 'ciNote', 'raceNote', 'noRace', 'excl', 'keepFam', 'bad', 'wlabel', 'cand', 'manyOf', 'multi'];
+  var QKEEP = ['id', 'file', 'rel', 'blob', 'hash', 'st', 'landmarks', 'w', 'h', 'asp', 'info', 'warn', 'atyp', 'ciWeak', 'ciNote', 'raceNote', 'noRace', 'excl', 'keepFam', 'bad', 'wlabel', 'cand', 'manyOf', 'multi', 'approx', 'shrunk', 'prob'];
   var qSaveT = null;
   function qSave() {
     if (qSaveT) return;
@@ -1806,17 +2009,161 @@
       // Дуже велика папка (понад 400 МБ фото) на пристрій не копіюється: браузер може відмовити або стерти все сховище.
       if (items.reduce(function (a, x) { return a + (x.blob.size || 0); }, 0) > 400 * 1048576) return;
       var maps = {}; Object.keys(Q.maps || {}).forEach(function (k) { var m = Q.maps[k]; maps[k] = { blob: m.blob, file: m.file, w: m.w, h: m.h, cands: m.cands, rule: m.rule }; });
-      BMApi.workPut('quick', { at: Date.now(), ppm: Q.ppm, sample: Q.sample, seq: Q.seq, ack: !!Q.ack, maps: maps,
+      BMApi.workPut('quick', { at: Date.now(), ppm: Q.ppm, sample: Q.sample, seq: Q.seq, ack: !!Q.ack, maps: maps, hive: Q.hive || {},
         items: items.map(function (x) { var o = {}; QKEEP.forEach(function (k) { if (x[k] !== undefined) o[k] = x[k]; }); if (o.st === 'run') o.st = 'wait'; return o; }) });
     }, 1500);
   }
   function qRestore(w) {
+    Q.hive = w.hive || {};
     Q.ppm = w.ppm || Q.ppm; Q.sample = w.sample || Q.sample; Q.seq = Math.max(Q.seq || 0, w.seq || 0); Q.ack = !!w.ack;
     Q.maps = {}; Object.keys(w.maps || {}).forEach(function (k) { var m = w.maps[k]; Q.maps[k] = Object.assign({}, m, { src: m.blob ? URL.createObjectURL(m.blob) : '' }); });
     var urls = {};
     Q.items = (w.items || []).map(function (o) {
       var it = Object.assign({}, o); it.src = urls[it.hash] || (urls[it.hash] = URL.createObjectURL(it.blob)); it.pct = it.st === 'wait' ? 0 : 100;
       if (it.landmarks) calc(it); return it;
+    });
+  }
+  /* Пачка фото по вуликах (1.35.0). Номер вулика - на фото (на склі знизу по центру): поки його вписує людина,
+     модуль читання номера (BMHive.read, якщо підключено) лише пропонує. Номер тримаємо за фото (hash), тож усі крила
+     одного скельця йдуть в один вулик. Нічого не пишемо на сервер, доки людина не натисне «Зберегти дані». */
+  function hiveOf(it) { return (Q.hive && Q.hive[it.hash]) || ''; }
+  function hiveNorm(v) { return String(v || '').toLowerCase().replace(/[\s№#-]+/g, ''); }
+  function hiveList() { var s = {}; Q.items.forEach(function (it) { var h = hiveOf(it); if (h) s[h] = 1; });
+    return Object.keys(s).sort(function (a, b) { return (parseFloat(a) || 0) - (parseFloat(b) || 0) || (a < b ? -1 : 1); }); }
+  function hiveFilter(done) { var h = Q.hsel; if (!h || hiveList().indexOf(h) < 0) return done; return done.filter(function (x) { return hiveOf(x) === h; }); }
+  function hiveTabs() {
+    var hs = hiveList(); if (!hs.length) return '';
+    var cur = hs.indexOf(Q.hsel) >= 0 ? Q.hsel : '';
+    return '<div class="op-tabs hv-tabs" role="tablist"><button type="button" class="ob-tab' + (!cur ? ' on' : '') + '" data-hsel="">Усі фото</button>' +
+      hs.map(function (h) { return '<button type="button" class="ob-tab' + (cur === h ? ' on' : '') + '" data-hsel="' + esc(h) + '">Вулик ' + esc(h) + '</button>'; }).join('') + '</div>';
+  }
+  function hivePanel() {
+    if (single() || !S.me) return '';
+    var photos = [], seen = {};
+    Q.items.forEach(function (it) { if (it.demo || seen[it.hash]) return; seen[it.hash] = 1; photos.push(it); });
+    if (!photos.length) return '';
+    var wn = function (h) { return Q.items.filter(function (x) { return x.hash === h && x.landmarks && !x.excl; }).length; };
+    var hs = hiveList(), aps = Q.aps || null, ap = Q.ap || (aps && aps.length === 1 ? aps[0].id : '');
+    var cols = Q.apCols || [], match = function (h) { return cols.filter(function (c) { return hiveNorm(c.code) === hiveNorm(h); })[0]; };
+    var grp = hs.map(function (h) { var ph = photos.filter(function (p) { return hiveOf(p) === h; }), c = ap ? match(h) : null;
+      return '<tr><th>Вулик ' + esc(h) + '</th><td>' + ph.length + ' фото, ' + ph.reduce(function (a, p) { return a + wn(p.hash); }, 0) + ' крил</td><td>' +
+        (!ap ? '' : c ? 'сімʼя № ' + esc(c.code) + ' на пасіці' : '<span class="badge warn">нова сімʼя</span>') + '</td><td>' +
+        (ap && !c ? '<input class="hv-q" data-hq="' + esc(h) + '" placeholder="Матка, необовʼязково" maxlength="120" value="' + esc((Q.hq || {})[h] || '') + '">' : '') + '</td></tr>'; }).join('');
+    var none = photos.filter(function (p) { return !hiveOf(p); }).length;
+    return '<details class="card hv"' + (Q.hvOpen || hs.length ? ' open' : '') + ' id="hv"><summary><b>Вулики й збереження</b> <span class="small muted">' +
+      (hs.length ? hs.length + ' ' + plural(hs.length, 'вулик', 'вулики', 'вуликів') : 'розкласти фото по вуликах') + (none ? ', без номера: ' + none + ' фото' : '') + '</span></summary>' +
+      '<p class="small muted">Впишіть номер вулика біля фото (той, що на склі). Крила одного фото йдуть в один вулик. Поки не збережете, нічого не записується.</p>' +
+      '<div class="tbl-wrap hv-ph"><table class="tbl"><thead><tr><th>Фото</th><th>Крил</th><th>Вулик</th></tr></thead><tbody>' +
+      photos.map(function (p) { var base = String(p.file).split(' · ')[0];
+        var g = p.hiveGuess && !hiveOf(p);
+        return '<tr><td>' + esc(base) + '</td><td class="num">' + wn(p.hash) + '</td><td class="hv-c"><input class="hv-in" data-hh="' + esc(p.hash) + '" inputmode="numeric" maxlength="20" value="' + esc(hiveOf(p)) + '" placeholder="№">' +
+          (g ? ' <canvas class="hv-crop" data-hc="' + esc(p.hash) + '"></canvas><button type="button" class="btn xs" data-hok="' + esc(p.hash) + '">' + esc(p.hiveGuess) + (p.hiveSure ? '' : '?') + ' ✓</button>' : '') + '</td></tr>'; }).join('') + '</tbody></table></div>' +
+      (photos.some(function (p) { return p.hiveGuess && !hiveOf(p); }) ? '<p class="small"><button type="button" class="btn sm" id="hv-all">Підтвердити всі запропоновані номери</button> <span class="muted">Номер прочитано з фото; звірте з вирізаним підписом.</span></p>' : '') +
+      (hs.length ? '<div class="hv-save"><label class="small">Пасіка <select id="hv-ap">' + (aps ? (aps.length !== 1 ? '<option value="">Оберіть пасіку</option>' : '') +
+          aps.map(function (a) { return '<option value="' + a.id + '"' + (String(a.id) === String(ap) ? ' selected' : '') + '>' + esc(a.name) + '</option>'; }).join('') : '<option value="">Завантаження…</option>') + '</select></label>' +
+        (aps && !aps.length ? '<span class="small">Пасік ще немає: <a href="#/cabinet">створіть у кабінеті</a>.</span>' : '') +
+        (grp ? '<div class="tbl-wrap"><table class="tbl hv-g"><tbody>' + grp + '</tbody></table></div>' : '') +
+        '<button type="button" class="btn primary" id="hv-go"' + (ap ? '' : ' disabled') + '>Зберегти дані</button> <span class="small muted" id="hv-st"></span></div>' : '') + '</details>';
+  }
+  function hiveBind(host) {
+    var hv = qs('#hv', host); if (!hv) return;
+    hv.addEventListener('toggle', function () { Q.hvOpen = hv.open; });
+    if (!Q.aps && !Q.apsLoading) { Q.apsLoading = true; BMApi.get('/apiaries').then(function (d) { Q.aps = d.items || []; Q.apsLoading = false;
+      if (!Q.ap && Q.aps.length === 1) Q.ap = Q.aps[0].id; hiveCols().then(render); }).catch(function () { Q.apsLoading = false; Q.aps = []; }); }
+    qsa('.hv-in', hv).forEach(function (x) { x.addEventListener('change', function () { Q.hive = Q.hive || {}; var v = x.value.trim(); if (v) Q.hive[x.getAttribute('data-hh')] = v; else delete Q.hive[x.getAttribute('data-hh')]; qSave(); render(); }); });
+    var setH = function (h, v) { Q.hive = Q.hive || {}; Q.hive[h] = v; };
+    qsa('[data-hok]', hv).forEach(function (x) { var h = x.getAttribute('data-hok'), it = Q.items.filter(function (q) { return q.hash === h; })[0]; x.addEventListener('click', function () { setH(h, it.hiveGuess); qSave(); render(); }); });
+    qsa('canvas[data-hc]', hv).forEach(function (c) { var it = Q.items.filter(function (q) { return q.hash === c.getAttribute('data-hc'); })[0]; if (it) hiveCrop(c, it); });
+    var ha = qs('#hv-all', hv); if (ha) ha.addEventListener('click', function () { Q.items.forEach(function (q) { if (q.hiveGuess && !hiveOf(q)) setH(q.hash, q.hiveGuess); }); qSave(); render(); });
+    setTimeout(hiveRead, 300);
+    qsa('.hv-q', hv).forEach(function (x) { x.addEventListener('input', function () { Q.hq = Q.hq || {}; Q.hq[x.getAttribute('data-hq')] = x.value; }); });
+    var sel = qs('#hv-ap', hv); if (sel) sel.addEventListener('change', function () { Q.ap = sel.value; hiveCols().then(render); });
+    var go = qs('#hv-go', hv); if (go) go.addEventListener('click', function () { go.disabled = true; hiveSave(qs('#hv-st', hv)).then(function () { go.disabled = false; }, function (e) { go.disabled = false; fail(e); }); });
+  }
+  /* Номер вулика з фото (number.js 0.1.0 у фоновому потоці): раз на фото, коли решта обробки вже закінчилась.
+     known - номери сімей вибраної пасіки й уже вписані номери. Номер лише пропонуємо; підтверджує людина. */
+  var NUMW = null;
+  function hiveRead() {
+    if (Q.numBusy || !S.me || single() || !window.Worker) return;
+    if (Q.items.some(function (x) { return x.st === 'run' || x.st === 'wait' || x.st === 'manyq'; })) return;
+    var seen = {}, todo = Q.items.filter(function (x) { if (x.demo || x.bad || !x.blob || seen[x.hash] || x.numTried) return false; seen[x.hash] = 1; return !hiveOf(x); })[0];
+    if (!todo) return;
+    var b = document.body, wu = b.getAttribute('data-numworker'), mu = b.getAttribute('data-number'); if (!wu || !mu) return;
+    Q.numBusy = true;
+    var known = (Q.apCols || []).map(function (c) { return String(c.code); }).concat(hiveList()).filter(function (v, i, a) { return v && a.indexOf(v) === i; });
+    var done = function (r) { Q.numBusy = false; Q.items.forEach(function (x) { if (x.hash !== todo.hash) return; x.numTried = true;
+        var l = r && r.labels && r.labels[0]; if (l) { x.hiveGuess = String(l.number); x.hiveSure = !!l.read; x.hiveBox = l.box; } });
+      render(); setTimeout(hiveRead, 50); };
+    loadImage(todo.src).then(function (img) {
+      // number.js 0.1.1: досить 2560 пікс. по довшій стороні (оригінали 8160×4592 інакше займають ~150 МБ); box перераховуємо назад.
+      var nk = Math.min(1, 2560 / Math.max(img.naturalWidth, img.naturalHeight));
+      var c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * nk); c.height = Math.round(img.naturalHeight * nk); var g = c.getContext('2d'); g.drawImage(img, 0, 0, c.width, c.height);
+      var id = g.getImageData(0, 0, c.width, c.height); c.width = c.height = 1;
+      if (nk < 1) { var d0 = done; done = function (r) { if (r && r.labels) r.labels.forEach(function (l) { if (l.box) l.box = l.box.map(function (v) { return v / nk; }); }); d0(r); }; }
+      if (!NUMW) NUMW = new Worker(wu);
+      var t = setTimeout(function () { NUMW.terminate(); NUMW = null; done(null); }, 15000);
+      NUMW.onmessage = function (e) { clearTimeout(t); done(e.data && e.data.result); };
+      NUMW.onerror = function () { clearTimeout(t); NUMW = null; done(null); };
+      NUMW.postMessage({ id: todo.id, url: new URL(mu, location.href).href, image: id, known: known }, [id.data.buffer]);
+    }).catch(function () { done(null); });
+  }
+  /* Вирізаний підпис (box) поруч із запропонованим номером, щоб людина порівняла очима. */
+  function hiveCrop(cv, it) {
+    loadImage(it.src).then(function (img) { var b = it.hiveBox; if (!b) return; var pd = 6, x0 = Math.max(0, b[0] - pd), y0 = Math.max(0, b[1] - pd), w = Math.min(img.naturalWidth, b[2] + pd) - x0, h = Math.min(img.naturalHeight, b[3] + pd) - y0;
+      var k = Math.min(1, 34 / h, 90 / w); cv.width = Math.max(1, Math.round(w * k)); cv.height = Math.max(1, Math.round(h * k)); cv.getContext('2d').drawImage(img, x0, y0, w, h, 0, 0, cv.width, cv.height); });
+  }
+  function hiveCols() { if (!Q.ap) { Q.apCols = []; return Promise.resolve(); }
+    return BMApi.get('/apiaries/' + Q.ap + '/colonies').then(function (d) { Q.apCols = d.items || []; }, function () { Q.apCols = []; }); }
+  /* Мініатюра крила для сервера: для крила зі скельця - рамка навколо 19 точок (або навколо знайденої ділянки), інакше все фото. */
+  function hiveThumb(it) {
+    return loadImage(it.src).then(function (img) {
+      var W = img.naturalWidth, H = img.naturalHeight, box = null;
+      if (it.manyOf) {
+        var P = (it.landmarks || []).filter(Boolean);
+        if (P.length >= 3) { var xs = P.map(function (p) { return p[0]; }), ys = P.map(function (p) { return p[1]; }); box = [Math.min.apply(null, xs), Math.min.apply(null, ys), Math.max.apply(null, xs), Math.max.apply(null, ys)]; }
+        else if (it.cand && it.cand.lengthPx) { var L = it.cand.lengthPx; box = [it.cand.cx - 0.6 * L, it.cand.cy - 0.35 * L, it.cand.cx + 0.6 * L, it.cand.cy + 0.35 * L]; }
+        if (box) { var pd = 0.12 * Math.max(box[2] - box[0], box[3] - box[1]); box = [Math.max(0, box[0] - pd), Math.max(0, box[1] - pd), Math.min(W, box[2] + pd), Math.min(H, box[3] + pd)].map(function (v) { return Math.round(v * 10) / 10; }); }
+      }
+      var b = box || [0, 0, W, H], cw = b[2] - b[0], ch = b[3] - b[1], k = Math.min(1, 480 / Math.max(cw, ch));
+      var cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(cw * k)); cv.height = Math.max(1, Math.round(ch * k));
+      cv.getContext('2d').drawImage(img, b[0], b[1], cw, ch, 0, 0, cv.width, cv.height);
+      return new Promise(function (r) { cv.toBlob(r, 'image/webp', 0.82); }).then(function (t) { return { thumb: t, box: box, W: W, H: H }; });
+    });
+  }
+  function hiveSave(st) {
+    var groups = {}, say = function (t) { if (st) st.textContent = t; };
+    Q.items.forEach(function (it) { var h = hiveOf(it); if (!h || it.bad || it.demo || it.excl) return; if (!it.landmarks && !it.manyOf) return; (groups[h] = groups[h] || []).push(it); });
+    var hs = Object.keys(groups); if (!hs.length) return Promise.resolve(say('Немає крил із номером вулика.'));
+    var day = localDay(), made = [], skip = 0;
+    return hs.reduce(function (pr, h, gi) {
+      return pr.then(function () {
+        var c = (Q.apCols || []).filter(function (x) { return hiveNorm(x.code) === hiveNorm(h); })[0];
+        say('Вулик ' + h + ' (' + (gi + 1) + ' з ' + hs.length + ')…');
+        var colP = c ? Promise.resolve(c) : BMApi.post('/colonies', { apiary_id: Q.ap, code: h, queen: (Q.hq || {})[h] || '', allow_same_code: 1 }).then(function (r) { Q.apCols.push(r.item); return r.item; });
+        return colP.then(function (col) {
+          return BMApi.post('/samples', { colony_id: col.id, purpose: 'O', date: day, code: 'UA-' + day.replace(/-/g, '') + '-' + String(h).replace(/\W+/g, '') + '-' + Math.random().toString(36).slice(2, 6).toUpperCase() });
+        }).then(function (r) {
+          var sid = r.item ? r.item.id : r.id; made.push({ h: h, id: sid, n: 0 });
+          return groups[h].reduce(function (p2, it, k) {
+            return p2.then(function () {
+              say('Вулик ' + h + ': крило ' + (k + 1) + ' з ' + groups[h].length);
+              return hiveThumb(it).then(function (t) {
+                var fd = new FormData(), base = String(it.file).split(' · ')[0];
+                fd.append('thumb', t.thumb, 'thumb.webp'); fd.append('sha256', it.hash); fd.append('width', t.W); fd.append('height', t.H); fd.append('mime', (it.blob && it.blob.type) || 'image/jpeg');
+                fd.append('orig_name', base); fd.append('rel_path', it.rel || ''); fd.append('side', 'R'); fd.append('px_per_mm', Q.ppm || '');
+                if (it.manyOf && t.box) fd.append('frame', JSON.stringify({ n: parseInt(String(it.wlabel || '').replace(/\D+/g, ''), 10) || (k + 1), box: t.box }));
+                if (it.landmarks) { fd.append('landmarks', JSON.stringify(it.landmarks.map(function (p) { return p ? [+(+p[0]).toFixed(2), +(+p[1]).toFixed(2)] : null; })));
+                  fd.append('lm_source', it.st === 'check' ? 'check' : 'auto'); var asp = BMWing.aspStr(it.asp); if (asp) fd.append('aspect_fix', asp); }
+                return BMApi.upload('/samples/' + sid + '/wings', fd).then(function () { made[made.length - 1].n++; }, function () { skip++; });
+              });
+            });
+          }, Promise.resolve());
+        });
+      });
+    }, Promise.resolve()).then(function () {
+      say('Збережено: ' + made.map(function (m) { return 'вулик ' + m.h + ' (' + m.n + ' крил)'; }).join(', ') + (skip ? '; не вдалося: ' + skip : '') + '.');
+      st.insertAdjacentHTML('afterend', '<p class="small">' + made.map(function (m) { return '<a href="#/sample/' + m.id + '/result">Вулик ' + esc(m.h) + '</a>'; }).join(' · ') + '</p>');
+      toast('Дані збережено в кабінет');
     });
   }
   function render() {
@@ -1833,7 +2180,7 @@
       (single() ? '<label for="q-file" class="btn sm primary">Інше фото</label>' :
       '<label for="q-file" class="btn sm primary">' + L('+ Додати фото', '+ Add photos') + '</label><label for="q-dir" class="btn sm">' + L('+ Папка', '+ Folder') + '</label>') +
       '<button class="btn sm" id="q-opts-t">' + L('Масштаб і код', 'Scale and code') + '</button><button class="btn sm danger" id="q-clear">' + L('Очистити', 'Clear') + '</button></div></div>' +
-      progress() + summary(done) + resTable(done) + mapsBlock() + qWhen(done) + statsBox() +
+      progress() + hiveTabs() + summary(hiveFilter(done)) + hivePanel() + resTable(done) + mapsBlock() + qWhen(done) + statsBox() +
       (single() ? '<div class="card"><p class="small">' + esc(SINGLE_NOTE) + ' <a href="' + loginHref() + '">Увійти й попросити доступ</a></p></div>' : '') +
       (done.length && !single() ? '<div class="card q-exp"><b>' + L('Вивантажити:', 'Download:') + '</b> ' +
         '<button class="btn sm primary" id="q-xlsx">' + L('Excel за методикою', 'Excel (methodology template)') + '</button>' +
@@ -1841,6 +2188,9 @@
         '<span class="small muted">' + L('Excel: аркуші шаблону методики 09 і класифікація. CSV: формат бази крил Європи (Oleksa 2023). TPS: IdentiFly, tpsDig, MorphoJ.',
           'Excel: sheets of the BeeMorf methodology 09 template plus classification. CSV: format of the European wing database (Oleksa et al. 2023). TPS: IdentiFly, tpsDig, MorphoJ.') + '</span></div>' : '');
     qsa('canvas.q-map', host).forEach(drawMap);
+    hiveBind(host);
+    qsa('[data-grp]', host).forEach(function (t) { t.addEventListener('click', function (e) { e.stopPropagation(); var k = t.getAttribute('data-grp'); var was = gOpen(+k); Q.openG = Q.openG || {}; Q.openG[k] = !was; render(); }); });
+    qsa('[data-hsel]', host).forEach(function (t) { t.addEventListener('click', function () { Q.hsel = t.getAttribute('data-hsel'); render(); }); });
     Q.items.forEach(function (it) {
       var m = qs('canvas.q-mini[data-t="' + it.id + '"]', host); if (m) figure(m, it, 96);
       var f = qs('canvas.q-fig[data-t="' + it.id + '"]', host); if (f) figure(f, it, 420);
@@ -1889,7 +2239,7 @@
     b('q-clear', function () {
       if (!window.confirm(L('Прибрати всі крила зі сторінки?', 'Remove all wings from the page?'))) return;
       Q.items.forEach(function (x) { if (!x.demo) URL.revokeObjectURL(x.src); });
-      Q.items = []; Q.maps = {}; BMApi.workDel('quick'); Q.run = null; Q.statSig = null; Q.at = null; qs('#q-edit').innerHTML = ''; render();
+      Q.items = []; Q.maps = {}; Q.hive = {}; Q.hsel = ''; Q.hq = {}; BMApi.workDel('quick'); Q.run = null; Q.statSig = null; Q.at = null; qs('#q-edit').innerHTML = ''; render();
     });
   }
 
@@ -2139,8 +2489,10 @@
     var svg = '<svg class="wc-svg" id="' + id + '" viewBox="0 0 ' + VW + ' ' + VH + '" role="img" aria-label="Усі крила разом: точки ' + items.length + ' крил на середньому крилі">' +
       '<rect width="' + VW + '" height="' + VH + '" fill="#1b1b1a"/>' +
       '<image href="' + BMApi.base + 'assets/demo/' + D.file + '" width="' + D.width + '" height="' + D.height + '" transform="matrix(' + [ar, ai, -ai, ar, tx, ty].map(function (v) { return v.toFixed(4); }).join(' ') + ')" style="filter:grayscale(1) brightness(.38) contrast(1.2)"/>' +
-      '<g class="wc-pts">';
-    A.forEach(function (a, i) { if (out[i]) return; a.forEach(function (p) { svg += '<circle cx="' + f(X(p[0])) + '" cy="' + f(Y(p[1])) + '" r="2.3"/>'; }); });
+      // Точки як проколи голкою проти світла (1.35.0): дрібні, зі світінням.
+      '<defs><filter id="' + id + 'g" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1.6" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>' +
+      '<g class="wc-pts" filter="url(#' + id + 'g)">';
+    A.forEach(function (a, i) { if (out[i]) return; a.forEach(function (p) { svg += '<circle cx="' + f(X(p[0])) + '" cy="' + f(Y(p[1])) + '" r="1.5"/>'; }); });
     svg += '</g><g class="wc-out">';
     A.forEach(function (a, i) { if (!out[i]) return; a.forEach(function (p) { svg += '<circle cx="' + f(X(p[0])) + '" cy="' + f(Y(p[1])) + '" r="2"/>'; }); });
     svg += '</g><g class="wc-mean">';
@@ -2265,15 +2617,29 @@
   }
   function openFix(id) {
     var it = Q.items.filter(function (x) { return x.id === id; })[0];
-    if (!it || !it.landmarks) return;
-    var host = qs('#q-edit');
-    var orig = { landmarks: it.landmarks.slice(), st: it.st };
+    if (!it || (!it.landmarks && !(it.manyOf && it.cand))) return;
+    // Крило зі скельця (1.35.0): у редакторі лише його ділянка, збільшена; точки переводимо назад у координати фото.
+    if (it.manyOf && !it._crop) {
+      var P = (it.landmarks || it.approx || []).filter(Boolean), c = it.cand || {}, L = c.lengthPx || 120, bx;
+      if (P.length >= 3) { var xs = P.map(function (p) { return p[0]; }), ys = P.map(function (p) { return p[1]; }); bx = [Math.min.apply(null, xs), Math.min.apply(null, ys), Math.max.apply(null, xs), Math.max.apply(null, ys)]; L = Math.max(L, bx[2] - bx[0]); }
+      else bx = [c.cx - 0.5 * L, c.cy - 0.3 * L, c.cx + 0.5 * L, c.cy + 0.3 * L];
+      var pd = 0.35 * L;
+      return loadImage(it.src).then(function (img) {
+        var x0 = Math.max(0, Math.floor(bx[0] - pd)), y0 = Math.max(0, Math.floor(bx[1] - pd)), x1 = Math.min(img.naturalWidth, Math.ceil(bx[2] + pd)), y1 = Math.min(img.naturalHeight, Math.ceil(bx[3] + pd));
+        var cv = document.createElement('canvas'); cv.width = x1 - x0; cv.height = y1 - y0; cv.getContext('2d').drawImage(img, x0, y0, cv.width, cv.height, 0, 0, cv.width, cv.height);
+        it._crop = { x: x0, y: y0, src: cv.toDataURL('image/png') }; openFix(id);
+      });
+    }
+    var host = qs('#q-edit'), cr = it._crop && it.manyOf ? it._crop : null;
+    var toC = function (L) { return cr && L ? L.map(function (p) { return p ? [p[0] - cr.x, p[1] - cr.y] : null; }) : L; };
+    var fromC = function (L) { return cr && L ? L.map(function (p) { return p ? [p[0] + cr.x, p[1] + cr.y] : null; }) : L; };
+    var orig = { landmarks: it.landmarks ? it.landmarks.slice() : null, st: it.st };
     host.innerHTML = '<h2>Виправлення: ' + esc(it.file) + '</h2><p class="small muted" id="q-ed-live">Результат перераховується сам, щойно ви пересунете точку.</p><div id="q-ed"></div><div class="btns"><button class="btn primary" id="q-ed-done">Готово</button><button class="btn" id="q-ed-cancel">Скасувати</button></div>';
-    editorUi(qs('#q-ed', host), { src: it.src, file: it.file, points: it.landmarks ? it.landmarks.slice() : [], pxPerMm: parseFloat(Q.ppm) || null, asp: it.asp, local: true, fixOnly: true,
+    editorUi(qs('#q-ed', host), { src: cr ? cr.src : it.src, file: it.file, points: it.landmarks ? toC(it.landmarks.slice()) : it.approx ? toC(it.approx.slice()) : [], pxPerMm: parseFloat(Q.ppm) || null, asp: cr ? null : it.asp, local: true, fixOnly: true,
       bad: (it.iss && it.st !== 'fixed' && !it.demo) ? it.iss.pts : [],
       onPoints: function (pts, changed) {
         if (!changed) return;
-        if (pts.length === BMWing.N) { it.landmarks = pts.slice(); it.st = 'fixed'; }
+        if (pts.length === BMWing.N) { it.landmarks = fromC(pts.slice()); it.st = 'fixed'; }
         calc(it); render();
         // Показуємо, що перераховано: точки 5 і 19 на КІ не впливають, тож КІ може лишитись тим самим.
         var lv = qs('#q-ed-live', host), r = it.r;
@@ -2496,7 +2862,8 @@
   }
   function cabinet() {
     set('<h1>Мої пасіки</h1><div id="fam-pick"></div><div id="list"><p class="muted">Завантаження…</p></div>' +
-      '<div class="btns"><button class="btn primary" id="add">+ Додати пасіку</button></div><div id="form"></div><div id="ord-mine"></div><div id="fam-all"></div>' +
+      // 1.35.0: один вхід для пачки фото: розкласти по вуликах і зберегти в кабінет (сторінка «Крило»).
+      '<div class="btns"><a class="btn primary" href="#/quick">+ Додати фото</a><button class="btn" id="add">+ Додати пасіку</button></div><div id="form"></div><div id="ord-mine"></div><div id="fam-all"></div>' +
       (full() ? '' : '<div class="callout info small">Порядок роботи: пасіка → сімʼя → проба → фото крил → точки → результат. ' +
                      'Повний набір полів методики вмикається в <a href="#/profile">профілі</a> («Повний режим»).</div>'));
     famPicker(qs('#fam-pick'), function (c) { location.hash = '#/colony/' + c.id; });
@@ -3158,7 +3525,17 @@
   function tabResult(host, d, id, edit) {
     var s = d.sample, sum = d.summary;
     var minW = s.purpose === 'P' ? S.limits.p_min_wings : S.limits.o_min_wings;
-    host.innerHTML =
+    // 1.35.0: згори короткий підсумок (#hd), усе інше - у «Подробицях».
+    var q = d.queen || {}, line = q.line || '', orig = [q.origin, q.breed, d.colony && d.colony.queen_origin, d.colony && d.colony.breed_declared].filter(Boolean).join(' ');
+    var hdItems = d.wings.filter(function (w) { return !+w.excluded && w.ci_goetze != null; }).map(function (w) {
+      var L = w.landmarks ? BMWing.toMeasure(typeof w.landmarks === 'string' ? JSON.parse(w.landmarks) : w.landmarks, w.aspect_fix) : null;
+      if (L && w.side === 'L') { var ww = /^x:/.test(w.aspect_fix || '') ? w.width / parseFloat(w.aspect_fix.slice(2)) : w.width; L = L.map(function (p) { return p ? [ww - p[0], p[1]] : null; }); }
+      return { landmarks: L, r: { ci_goetze: +w.ci_goetze, ci_alpatov: w.ci_alpatov == null ? null : +w.ci_alpatov, ds_sign: w.ds_sign == null ? null : +w.ds_sign, ds_angle: w.ds_angle == null ? null : +w.ds_angle },
+        file: 'Бджола ' + w.bee_no, href: '#/wing/' + w.id };
+    });
+    var hdOpts = { line: line, buck: /бакфаст|buckfast/i.test(orig), lab: !d.colony };
+    var drawHd = function () { var el = qs('#hd', host); if (el) el.innerHTML = hdItems.length ? hdBox(hdItems, hdOpts) : ''; };
+    host.innerHTML = '<div id="hd"></div><details class="hd-more"' + (S.resMore ? ' open' : '') + '><summary>Подробиці: показники, висновок за нормами, лінія й підвид</summary>' +
       '<div class="grid kpis-c">' +
       kpi(sum.n_wings, 'Крил у розрахунку') +
       kpi(fmt(sum.ci_goetze_mean, 2), 'КІ за Гетце, середнє') +
@@ -3168,7 +3545,7 @@
                 kpi(fmt(sum.wm5_curved_share, 1) + ' %', 'Вигнутий край S5') : '') +
       '</div>' +
       (sum.n_wings < (minW || 0) ? '<div class="callout small">Крил менше, ніж потрібно (' + minW + '): середні значення ще ненадійні.</div>' : '') +
-      '<div id="cls"></div>' + resTabs(morphVerdict(d.morph, s, id), morphStats(d.morph)) +
+      '<div id="cls"></div>' + resTabs(morphVerdict(d.morph, s, id), morphStats(d.morph)) + '</details>' +
       (s.purpose === 'O' ? '<p class="small muted">Ознайомче дослідження: «Орієнтовна оцінка, не є підставою для племінного обліку» (методика 4.4).</p>' : '') +
       (isPro() && edit && (s.status === 'draft' || s.status === 'rejected')
         ? '<div class="card sub-c"><div class="sub-row"><div><h3>Подати пробу в базу BeeMorf</h3><details class="small"><summary>Як це відбувається</summary><ol class="small steps-mini"><li>Ви подаєте пробу.</li><li>Керівник переглядає фото крил і точки на них.</li><li>Проба або входить до еталонної бази BeeMorf, або повертається вам із поясненням, що виправити.</li></ol><p class="small muted">Прийняту пробу змінити вже не можна.</p></details></div>' +
@@ -3181,8 +3558,11 @@
       var ww = /^x:/.test(w.aspect_fix || '') ? w.width / parseFloat(w.aspect_fix.slice(2)) : w.width;
       return w.side === 'L' ? l.map(function (p) { return p ? [ww - p[0], p[1]] : null; }) : l; // ліве крило дзеркалимо до правого
     });
+    drawHd();
+    var hm = qs('details.hd-more', host); if (hm) hm.addEventListener('toggle', function () { S.resMore = hm.open; });
     if (lms.length && autoAvailable() && window.BMAuto.ready) window.BMAuto.ready().then(function () {
       var el = qs('#cls', host); if (el) el.innerHTML = clsBlock(classifyLm(lms));
+      drawHd();
     }).catch(function () {});
     bindOrderCard(host, id, s.colony_id);
     var b = qs('#submit');
@@ -3778,7 +4158,7 @@
     var r = o.r, sc = r.scale, h = '';
     if (r.fallback === 'whole') h += '<p class="small warn-t">На фото цілі хоботки, а не препарат нижньої губи. Показано довжину видимої частини, з нормами її не порівнюємо.</p>';
     if (r.scaleWarning) h += '<p class="small warn-t">Окремий знімок шкали не підійшов (інший розмір кадру або не видно поділок), його не враховано. Масштаб шукали на цьому фото.</p>';
-    var ppm = sc && sc.pxPerMm ? (sc.manual ? sc.pxPerMm : sc.pxPerMm / (o.k || 1)) : o.scale ? o.scale.pxPerMm : r.ruler && r.ruler.pxPerMm ? r.ruler.pxPerMm / (o.k || 1) : 0;
+    var ppm = sc && sc.pxPerMm ? (sc.manual ? sc.pxPerMm : sc.pxPerMm / (o.k || 1)) : o.scale ? o.scale.pxPerMm / (o.k || 1) : r.ruler && r.ruler.pxPerMm ? r.ruler.pxPerMm / (o.k || 1) : 0;
     if (sc && sc.needTick) {
       h += '<div class="obj-sc"><p><b>Знайдено шкалу' + (sc.divisions ? ', поділок: ' + sc.divisions : '') + '.</b> Скільки міліметрів в одній поділці?</p>' +
         '<div class="row-inline"><div class="field"><label for="osc-mm">Одна поділка, мм</label><input id="osc-mm" inputmode="decimal" placeholder="напр. 0,1" value="' + esc(sc.tickMm ? String(sc.tickMm).replace('.', ',') : '') + '"></div>' +
@@ -3789,7 +4169,7 @@
       h += '<div class="obj-sc"><p><b>Шкалу на фото не знайдено.</b> Хоботки показано, але без масштабу довжини немає. Позначте дві риски на шкалі чи лінійці й укажіть відстань між ними.</p>' +
         '<div class="btns"><button type="button" class="btn primary sm" data-osc="pts">Позначити дві риски</button></div></div>';
     } else {
-      var kind = sc && sc.manual ? 'задано вручну' : sc && sc.kind === 'ruler' ? 'лінійка на фото, поділка 1 мм' : sc ? 'шкала на фото, поділка ' + fmt(sc.tickMm, 3) + ' мм' : o.scale ? 'окремий знімок шкали' : 'лінійка на фото';
+      var kind = sc && sc.manual ? 'задано вручну' : sc && sc.card ? 'картка-лінійка на фото' : sc && sc.kind === 'ruler' ? 'лінійка на фото, поділка 1 мм' : sc ? 'шкала на фото, поділка ' + fmt(sc.tickMm, 3) + ' мм' : o.scale ? 'окремий знімок шкали' : 'лінійка на фото';
       h += '<p class="small">Масштаб: ' + kind + ', ' + fmt(ppm, 1) + ' пікселів на мм.' + (sc && sc.conf != null && sc.conf < 0.7 ? ' <span class="warn-t">Перевірте синю лінію шкали на фото.</span>' : '') +
         ' <button type="button" class="btn sm" data-osc="pts">Виправити масштаб</button>' + (sc && sc.kind && sc.kind !== 'ruler' && !sc.manual ? ' <button type="button" class="btn sm" data-osc="tick">Інша ціна поділки</button>' : '') + '</p>';
     }
@@ -3812,11 +4192,13 @@
     }); });
   }
   function objLen(p) { var d = p.digits === 2 ? 2 : 1; return fmt(p.lengthMm, d) + ' мм</b> ± ' + fmt(Math.max(d === 2 ? 0.01 : 0.1, p.errMm), d) + ' мм'; }
-  function imgData(file, maxSide) {   // ImageData фото; maxSide = 0 - без зменшення (препарат і шкала мають бути одного розміру)
+  function imgData(file, maxSide, maxPx, forceK) {   // ImageData фото; maxSide = 0 - без зменшення по стороні; maxPx - межа пікселів (objects.js 0.6.1: до 16 Мп)
     var url = URL.createObjectURL(file);
     return loadImage(url).then(function (im) {
       URL.revokeObjectURL(url);
       var W0 = im.naturalWidth, H0 = im.naturalHeight, k = maxSide ? Math.min(1, maxSide / Math.max(W0, H0)) : 1;
+      if (maxPx && W0 * H0 * k * k > maxPx) k = Math.sqrt(maxPx / (W0 * H0));
+      if (forceK) k = forceK;   // шкала препарату зменшується так само, як сам препарат
       var cv = document.createElement('canvas'); cv.width = Math.round(W0 * k); cv.height = Math.round(H0 * k);
       var cx = cv.getContext('2d'); cx.drawImage(im, 0, 0, cv.width, cv.height);
       return { canvas: cv, k: k, id: cx.getImageData(0, 0, cv.width, cv.height) };
@@ -3826,7 +4208,7 @@
   function objectsDetect(file, opts) {
     opts = opts || {};
     var lab = opts.prep === 'labium';
-    return Promise.all([imgData(file, lab ? 0 : 3200), lab && opts.scaleFile ? imgData(opts.scaleFile, 0) : null]).then(function (a) {
+    return imgData(file, 0, 16e6).then(function (M) { return lab && opts.scaleFile ? imgData(opts.scaleFile, 0, 0, M.k).then(function (S) { return [M, S]; }) : [M, null]; }).then(function (a) {
       var M = a[0], b = document.body, wurl = b.getAttribute('data-objworker'), murl = new URL(b.getAttribute('data-objects'), location.href).href;
       return new Promise(function (res, rej) {
         var w; try { w = new Worker(wurl); } catch (e) { w = null; }
@@ -4151,17 +4533,19 @@
         '<p class="small">Обовʼязкові ознаки виміряно в <b>' + done + '</b> з ' + M.min_bees + ' бджіл; фото крил: <b>' + wingsN + '</b> бджіл. ' +
         '<span class="muted">Методика 09: щонайменше ' + M.min_bees + ' бджіл із сімʼї (6.2.1); обовʼязкові ознаки позначено •.</span></p>' +
         '<div class="meas-bar"><span style="width:' + Math.round(100 * Math.min(done, M.min_bees) / M.min_bees) + '%"></span></div>' +
-        '<div class="chips">' + groups.map(function (x) {
+        // 1.34.1: на виду крило й хоботок; інші ознаки - лише в розширеному введенні (або якщо вже щось внесено).
+        '<div class="chips">' + groups.filter(function (x) { return x.key === 'wing' || x.fields.indexOf('proboscis') >= 0 || lsGet('bm-mext') === '1' || x.key === st.g; }).map(function (x) {
           var reqIn = x.key === 'wing' || x.fields.some(function (k) { return req.indexOf(k) >= 0; });
-          return '<button type="button" class="chip' + (x.key === st.g ? ' on' : '') + '" data-mg="' + x.key + '">' + esc(x.title) + (reqIn ? ' •' : '') + '</button>'; }).join('') + '</div>';
+          return '<button type="button" class="chip' + (x.key === st.g ? ' on' : '') + '" data-mg="' + x.key + '">' + esc(x.title) + (reqIn ? ' •' : '') + '</button>'; }).join('') +
+          '<button type="button" class="chip chip-x" id="m-ext">' + (lsGet('bm-mext') === '1' ? 'Сховати інші ознаки' : 'Інші ознаки…') + '</button></div>';
       if (g.key === 'wing') {
         h += '<p class="small">Кубітальний індекс і дискоїдальне зміщення рахуються з 19 точок на фото крила кожної бджоли. Номер бджоли на фото = номер бджоли тут.</p>' +
           // Сітка замість 30 рядків (1.32.0): номер бджоли, КІ і знак ДЗ; деталі - у підказці й на сторінці крил.
           '<p class="small muted">У клітинці: бджола, КІ %, знак ДЗ. Наведіть чи натисніть, щоб побачити деталі.</p><div class="wgrid">' + Array.apply(null, { length: st.n }).map(function (_, i) { var ws = W[i + 1] || [], w = ws[0];
             return '<div class="wg' + (!w ? ' none' : +w.excluded ? ' ex' : '') + '" title="' + esc(String(wingTxt(i + 1)).replace(/<[^>]+>/g, '')) + '"><b>' + (i + 1) + '</b>' +
               (w ? ' ' + fmt(w.ci_alpatov, 1) + '<span class="small"> ' + ({ 1: '+', 0: '0', '-1': '−' }[w.ds_sign] || '?') + '</span>' : ' <span class="small muted">–</span>') + '</div>'; }).join('') + '</div>' +
-          (can ? '<div class="meas-slide"><label class="btn sm primary"><input type="file" id="m-slide" accept="image/jpeg,image/png,image/webp" hidden>Фото скельця: крила й хоботки</label>' +
-            '<p class="small muted">Одне фото: сайт сам знайде всі крила (К1, К2…) і хоботки (Х1, Х2…). Крила стануть бджолами по порядку, хоботки зʼявляться на вкладці «Хоботок».</p><div id="m-slst" class="small"></div></div>' : '') +
+          (can ? '<div class="meas-slide"><label class="btn sm primary"><input type="file" id="m-slide" accept="image/jpeg,image/png,image/webp" hidden>Фото скельця з крилами</label>' +
+            '<p class="small muted">Сайт знайде всі крила (К1, К2…), вони стануть бджолами по порядку. Хоботки - на вкладці «Хоботок».</p><div id="m-slst" class="small"></div></div>' : '') +
           (d.order.sample ? '<p class="small"><a class="btn sm" href="#/sample/' + d.order.sample.id + '/wings">' + (can ? 'Додати або виправити фото крил' : 'Відкрити фото крил') + '</a></p>' : '');
       } else {
         h += '<div class="seg"><button type="button" data-mv="bee" class="' + (st.view === 'bee' ? 'on' : '') + '">По бджолі</button><button type="button" data-mv="table" class="' + (st.view === 'table' ? 'on' : '') + '">Таблиця</button></div>';
@@ -4185,6 +4569,7 @@
       }
       h += '<p class="small muted" id="m-state"></p></div>';
       host.innerHTML = h;
+      var mx = qs('#m-ext', host); if (mx) mx.addEventListener('click', function () { lsSet('bm-mext', lsGet('bm-mext') === '1' ? null : '1'); draw(); });
       qsa('[data-mg]', host).forEach(function (b) { b.addEventListener('click', function () { st.g = b.getAttribute('data-mg'); draw(); }); });
       qsa('[data-mv]', host).forEach(function (b) { b.addEventListener('click', function () { st.view = b.getAttribute('data-mv'); draw(); }); });
       qsa('[data-mstep]', host).forEach(function (b) { b.addEventListener('click', function () { st.bee = Math.max(1, st.bee + +b.getAttribute('data-mstep')); if (st.bee > st.n) st.n = st.bee; draw(); var f = qs('[data-mb]', host); if (f && window.innerWidth >= 700) f.focus(); }); });
@@ -4200,17 +4585,14 @@
       var sl = qs('#m-slide', host); if (sl) sl.addEventListener('change', function () {
         var f = this.files && this.files[0]; this.value = ''; if (!f) return;
         var box = qs('#m-slst', host), t0 = Date.now(), say = function (t, p) { box.innerHTML = esc(t) + (p != null ? '<div class="progress"><i style="width:' + Math.round(p * 100) + '%"></i></div>' : ''); };
-        say('Шукаю хоботки…', 0);
-        objectsDetect(f, { prep: 'labium', tickMm: tickFor() }).then(function (o) { if (!o.r.error) { objRelabel(o); o.img = objectsPreview(o); MEAS_OBJ[sid] = o; st.obj = o; } return o; }, function () { return null; })
-          .then(function (o) {
-            var nP = o && o.P ? o.P.length : 0;
-            say('Хоботків: ' + nP + '. Шукаю крила…', 0.05);
-            return slideWings(f, sid, { force: true }, function (p, t) { say('Хоботків: ' + nP + '. ' + (t || 'Шукаю крила…'), 0.05 + 0.95 * p); }).then(function (w) { return { o: o, w: w, nP: nP }; });
-          }).then(function (x) {
+        say('Шукаю крила…', 0);
+        // 1.34.1: лише крила; хоботки додаються окремо на своїй вкладці.
+        slideWings(f, sid, { force: true }, function (p, t) { say(t || 'Шукаю крила…', p); }).then(function (w) { return { w: w, nP: 0 }; })
+          .then(function (x) {
             var w = x.w, s = Math.round((Date.now() - t0) / 1000);
             var msg = 'Готово за ' + s + ' с. Крил збережено: ' + (w.single ? 0 : w.saved.length) + (w.saved.length ? ' (' + w.saved.map(function (z) { return z.label; }).join(', ') + ')' : '') +
-              (w.dup ? ', уже були: ' + w.dup : '') + (w.skipped.length ? ', не виміряно: ' + w.skipped.map(function (z) { return z.label; }).join(', ') : '') + '. Хоботків: ' + x.nP + '.';
-            toast(msg); MEAS_G[sid] = x.nP ? 'proboscis' : 'wing'; sessionStorage.setItem('bm-slmsg-' + sid, msg);
+              (w.dup ? ', уже були: ' + w.dup : '') + (w.skipped.length ? ', не виміряно: ' + w.skipped.map(function (z) { return z.label; }).join(', ') : '') + '.';
+            toast(msg); MEAS_G[sid] = 'wing'; sessionStorage.setItem('bm-slmsg-' + sid, msg);
             orderPage(orderId);
           }).catch(function (e) { say('Не вдалося обробити фото: ' + e.message); });
       });
@@ -4222,7 +4604,7 @@
       qsa('[data-mb]', host).forEach(function (el) { el.addEventListener('change', function () { save(el); }); });
     };
     // У ознаку «довжина хоботка» (з неї рахується висновок) вносимо лише виміри, які можна порівнювати з нормами (comparable).
-    var objOk = function () { return st.obj && st.obj.P ? st.obj.P.filter(function (p) { return p.status === 'ok' && p.lengthMm != null && p.comparable === true; }) : []; };
+    var objOk = function () { return st.obj && st.obj.P ? st.obj.P.filter(function (p) { return p.status === 'ok' && p.lengthMm != null && p.comparable === true && !p.suspect; }) : []; };
     st.om = st.om || 'labium';
     var objBox = function () {
       var o = st.obj, lab = st.om === 'labium';
@@ -4239,10 +4621,15 @@
         var ok = objOk();
         h += '<div id="m-objres"><p><img class="meas-obj-img" src="' + o.img + '" alt="Знайдені хоботки з номерами"></p>' + (o.P.length ? '<p class="small"><b>Торкніться хоботка на фото</b>, щоб виправити його точки.</p>' : '') + objScaleHtml(o) + '</div>';
         if (!o.P.length) h += '<p class="small">Хоботків на фото не знайдено. Потрібне кольорове фото, хоботки окремо один від одного.</p>';
-        else h += '<ul class="small meas-obj-l">' + o.P.map(function (p) {
+        // objects.js 0.6.0: підсумок; понад 15 хоботків - список згорнуто. «Підозрілі» (suspect) у середнє не входять.
+        var good = o.P.filter(function (p) { return p.status === 'ok' && p.lengthMm != null && !p.suspect; });
+        var avg = good.length ? good.reduce(function (a, p) { return a + p.lengthMm; }, 0) / good.length : null;
+        if (o.P.length) h += '<p class="small obj-sum"><b>Знайдено ' + o.P.length + '</b>, добре видно ' + good.length + (avg != null ? ', середня довжина ' + fmt(avg, 2) + ' мм' + (good.some(function (p) { return p.comparable !== true; }) ? ' <span class="muted">(видима частина, з нормами не порівнюється)</span>' : '') : '') + '.</p>';
+        if (o.P.length > 15) h += '<details class="small"><summary>Усі хоботки (' + o.P.length + ')</summary>';
+        if (o.P.length) h += '<ul class="small meas-obj-l">' + o.P.map(function (p) {
           return '<li data-pl="' + esc(p.label) + '"' + (o.sel === p.label ? ' class="sel"' : '') + '><b class="obj-lb">' + esc(p.label) + '</b> ' + (p.bee ? '<span class="muted">(було внесено в бджолу ' + p.bee + ')</span> ' : '') + (p.status === 'ok' && p.lengthMm != null ? '<b>' + objLen(p) + (p.comparable ? '' : ' <span class="muted">(видима частина, не для норм)</span>')
             : p.status === 'ok' ? 'знайдено, але без шкали довжину не виміряно' : esc(OBJ_WHY[p.status] || 'довжину не міряно')) + (p.count > 1 ? ' (щонайменше ' + p.count + ')' : '') +
-            (p.manual ? ' <span class="badge">вручну</span>' : '') + ' <button type="button" class="btn sm" data-me="' + o.P.indexOf(p) + '">✎ Точки</button></li>'; }).join('') + '</ul>' +
+            (p.manual ? ' <span class="badge">вручну</span>' : '') + (p.suspect ? ' <span class="warn-t">перевірте лінію</span>' : '') + ' <button type="button" class="btn sm" data-me="' + o.P.indexOf(p) + '">✎ Точки</button></li>'; }).join('') + '</ul>' + (o.P.length > 15 ? '</details>' : '') +
           '<div class="btns"><button type="button" class="btn sm" id="m-objadd">+ Хоботок, якого не знайдено</button></div>';
         h += '<p class="small muted">Пробна версія: справжніх знімків під мікроскопом ще не перевіряли. Звірте значення, перш ніж вносити.</p>';
         if (ok.length) h += '<button type="button" class="btn sm primary" id="m-objin">Внести ' + ok.length + ' ' + plural(ok.length, 'значення', 'значення', 'значень') + (ok.some(function (p) { return p.bee; }) ? ' (повторні - у ті самі бджоли)' : ok.length === 1 ? ' в бджолу ' + st.bee : ' в бджіл, починаючи з ' + st.bee) + '</button>';
@@ -4275,7 +4662,7 @@
       var nx = st.bee; ok.forEach(function (p) { if (p.bee) { p.to = p.bee; return; } while (taken[nx]) nx++; p.to = nx; taken[nx] = 1; nx++; });
       var busy = ok.filter(function (p) { var v = (B[p.to] || {}).proboscis; return !p.bee && v != null && v !== ''; }).map(function (p) { return p.to; });
       if (busy.length && !window.confirm('У бджіл ' + busy.join(', ') + ' довжину хоботка вже внесено. Замінити її значеннями з фото?')) return;
-      var ppm = o.scale ? o.scale.pxPerMm : o.r.ruler ? o.r.ruler.pxPerMm / o.k : 0;   // у пікселях оригіналу фото
+      var ppm = o.scale ? o.scale.pxPerMm / o.k : o.r.ruler ? o.r.ruler.pxPerMm / o.k : 0;   // у пікселях оригіналу фото
       var state = qs('#m-state', host), left = ok.length, done = [];
       ok.forEach(function (p) {
         var bee = p.to, d = p.digits === 2 ? 100 : 10, v = Math.round(p.lengthMm * d) / d;
@@ -5506,7 +5893,7 @@
             (s.help ? '<div class="help small muted">' + esc(s.help) + '</div>' : '');
           if (s.type === 'select') return selectField(s.key, s.label, s.value, s.options, { help: s.help });
           if (s.type === 'secret') return field(s.key, s.label, '', { type: 'password', placeholder: s.is_set ? 'задано; залиште порожнім, щоб не змінювати' : 'не задано', help: s.help });
-          return field(s.key, s.label, s.value, { type: s.type === 'number' ? 'number' : 'text', textarea: s.type === 'textarea', help: s.help });
+          return field(s.key, s.label, s.value, { type: s.type === 'number' && !s.decimal ? 'number' : 'text', textarea: s.type === 'textarea', help: s.help });
         }).join('') + '</div></fieldset>';
       }).join('') + '<div class="btns st-save"><button class="btn primary">Зберегти налаштування</button><span class="small muted">зберігаються всі вкладки</span></div></form>';
       qsa('[data-stg]', host).forEach(function (b) { b.addEventListener('click', function () { S.setTab = b.getAttribute('data-stg');
@@ -5926,7 +6313,7 @@
   function warmOffline() {
     if (WARMED || !('serviceWorker' in navigator)) return; WARMED = true;
     var b = document.body, m = b.getAttribute('data-model') || '', abs = function (u) { return new URL(u, location.href).href; };
-    var urls = [m, m.replace(/wing_model\.json/, 'wing_nn.json'), m.replace(/wing_model\.json/, 'wing_ref.json'), b.getAttribute('data-worker'), b.getAttribute('data-objworker'), b.getAttribute('data-objects'), BMApi.base + 'quick']
+    var urls = [m, m.replace(/wing_model\.json/, 'wing_nn.json'), m.replace(/wing_model\.json/, 'wing_ref.json'), m.replace(/wing_model\.json/, 'wing_small.json'), b.getAttribute('data-worker'), b.getAttribute('data-objworker'), b.getAttribute('data-objects'), BMApi.base + 'quick']
       .filter(Boolean).map(abs);
     var scr = document.querySelector('script[src*="auto.js"]'); if (scr) urls.push(abs(scr.getAttribute('src')));
     var go = function () { navigator.serviceWorker.ready.then(function () {

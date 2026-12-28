@@ -50,6 +50,10 @@ class Settings
         'p_min_wings'          => ['type' => 'number', 'group' => 'Методика', 'label' => 'Племінне (P): крил для аналізу, не менше', 'default' => '20',
                                    'help' => 'Таблиця 6.1: 20 крил (не менше 10).'],
         'o_min_wings'          => ['type' => 'number', 'group' => 'Методика', 'label' => 'Ознайомче (O): крил для оцінки, не менше', 'default' => '10'],
+        'hyb_th'               => ['type' => 'number', 'decimal' => true, 'group' => 'Методика', 'label' => 'Ознаки помісі: частка крил основної лінії, від якої «ознак немає»', 'default' => '0.75',
+                                   'help' => 'Від 0,5 до 0,95. Менше значення - менше хибних «помісей», але слабку помісь сайт частіше пропустить (звіт 16: при 0,75 третину чистих сімей усе одно названо помісями).'],
+        'hyb_min_wings'        => ['type' => 'number', 'group' => 'Методика', 'label' => 'Ознаки помісі: крил у зразку, не менше', 'default' => '30',
+                                   'help' => 'Наказ 234: щонайменше 30 бджіл із сімʼї.'],
     ];
 
     /**
@@ -88,11 +92,12 @@ class Settings
             // Ruttner 1988 [2] через Tofilski [67]: середнє ± SD КІ за Гетце для робочих бджіл (09, табл. Е.1); межі = середнє ± 1 SD.
             ['name' => 'Ruttner 1988, середнє ± SD (09, табл. Е.1)', 'cite' => 'Ruttner F. Biogeography and taxonomy of honeybees. Springer, 1988. https://doi.org/10.1007/978-3-642-72649-1; значення за Tofilski A. Cubital index, https://honeybee.drawwing.org/book/cubital-index', 'enabled' => true, 'scale' => 'goe', 'ranges' => [
                 // довжина переднього крила, мм: середнє ± SD (09, табл. Е.1)
-                'carnica'    => ['ci_min' => 2.17, 'ci_max' => 3.01, 'wl_min' => 9.253, 'wl_max' => 9.553],
-                'macedonica' => ['ci_min' => 2.18, 'ci_max' => 3.00, 'wl_min' => 9.029, 'wl_max' => 9.331],
-                'ligustica'  => ['ci_min' => 2.14, 'ci_max' => 2.96, 'wl_min' => 9.033, 'wl_max' => 9.383],
-                'caucasica'  => ['ci_min' => 1.85, 'ci_max' => 2.47, 'wl_min' => 9.136, 'wl_max' => 9.502],
-                'mellifera'  => ['ci_min' => 1.56, 'ci_max' => 2.12, 'wl_min' => 9.223, 'wl_max' => 9.445]]],
+                // Хоботок, мм: середнє ± SD за Ruttner 1988, табл. 11.1, 13.1, 14.1 - як на слайді 7 В. Андріюка (2026); звірити з книгою.
+                'carnica'    => ['ci_min' => 2.17, 'ci_max' => 3.01, 'wl_min' => 9.253, 'wl_max' => 9.553, 'prob_min' => 6.25, 'prob_max' => 6.55],
+                'macedonica' => ['ci_min' => 2.18, 'ci_max' => 3.00, 'wl_min' => 9.029, 'wl_max' => 9.331, 'prob_min' => 6.31, 'prob_max' => 6.59],
+                'ligustica'  => ['ci_min' => 2.14, 'ci_max' => 2.96, 'wl_min' => 9.033, 'wl_max' => 9.383, 'prob_min' => 6.23, 'prob_max' => 6.49],
+                'caucasica'  => ['ci_min' => 1.85, 'ci_max' => 2.47, 'wl_min' => 9.136, 'wl_max' => 9.502, 'prob_min' => 6.86, 'prob_max' => 7.24],
+                'mellifera'  => ['ci_min' => 1.56, 'ci_max' => 2.12, 'wl_min' => 9.223, 'wl_max' => 9.445, 'prob_min' => 5.90, 'prob_max' => 6.20]]],
             // Племінні стандарти карніки (09, табл. Е.2): Deutscher Imkerbund 2021 [40]: середнє > 2,5; Словенія 2005 [49]: 2,4–3,0.
             ['name' => 'Стандарт карніки, Deutscher Imkerbund 2021 (09, Е.2)', 'cite' => 'Richtlinien für das Zuchtwesen des Deutschen Imkerbundes e. V., Stand 17.06.2021. https://deutscherimkerbund.de/wp-content/uploads/2024/11/zuchtrichtlinien-stand-juni-2021.pdf', 'enabled' => true, 'scale' => 'goe', 'ranges' => [
                 'carnica' => ['ci_min' => 2.5]]],
@@ -116,7 +121,7 @@ class Settings
     /** Відтінок опушення (паспорт, owner_hair_shade): ті самі значення, що в бланку. */
     public const COLOURS = ['сірий', 'світло-сірий', 'темно-сірий'];
     /** Версія набору ознак у нормах: збережені адміном норми старішої версії доповнюються новими ознаками з типових. */
-    public const NORMS_REV = 5;
+    public const NORMS_REV = 6;
 
     /** Версія норм, з якими пораховано висновок: редакція типових норм + відбиток збережених (адміністратор міг змінити). */
     public static function normsVersion(): string

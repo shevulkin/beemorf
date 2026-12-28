@@ -28,7 +28,7 @@
    path[0] — кінчик, останній — основа. */
 (function (root, factory) { if (typeof module === 'object' && module.exports) module.exports = factory(); else root.BMObjects = factory(); })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
-  var VERSION = '0.6.0', WORK = 1600;
+  var VERSION = '0.6.1', WORK = 1600;
 
   /* ---------- базові операції ---------- */
   function planes(id, work) { // зменшення усередненням до WORK по довшому боці; три канали Float32
@@ -544,23 +544,24 @@
       var F = o._F; o.conf = o.kind === 'wing' ? 0.5 : +Math.max(0.3, Math.min(1, 0.5 + (F.tail - T.tail) * 2 + (F.ratio - T.ratio) * 0.1 - (o.status === 'background' ? 0.3 : 0))).toFixed(2); if (!opts || !opts.debug) delete o._F; });
     return { version: VERSION, busy: +busy.toFixed(3), ms: Date.now() - t0, width: id.width, height: id.height, objects: objects, rejected: opts && opts.debug ? reject : undefined,
       prep: 'whole', workScale: f, scale: ruler && outScale(ruler, pl), ruler: ruler && outRuler(ruler, pl),
-      _hue: med(out.map(function (o) { return o.F.tail; })), _seeds: out.map(function (o) { return o.s; }).concat(reject.filter(function (F) { return !F.pic && F.tail > T.tail && F.frac < 0.8 && F.len > 24 && F.len < 0.15 * Math.max(w, h); })).map(function (q) { return { x: q.x, y: q.y, len: q.len }; }) };
+      _weak: out.filter(function (o) { return o.F.weak; }).length, _hue: med(out.map(function (o) { return o.F.tail; })), _seeds: out.map(function (o) { return o.s; }).concat(reject.filter(function (F) { return !F.pic && F.tail > T.tail && F.frac < 0.8 && F.len > 24 && F.len < 0.15 * Math.max(w, h); })).map(function (q) { return { x: q.x, y: q.y, len: q.len }; }) };
   }
   function zoomed(d, x0, y0, x1, y1, s) { // вирізка зі збільшенням (або зменшенням до робочого розміру)
     var w = Math.round((x1 - x0) * s), h = Math.round((y1 - y0) * s), o = new Uint8ClampedArray(w * h * 4), D = d.data, W = d.width; for (var y = 0; y < h; y++) { var Y = Math.min(d.height - 1.001, Math.max(0, y0 + (y + 0.5) / s - 0.5)), b = Y | 0, ty = Y - b;
       for (var x = 0; x < w; x++) { var X = Math.min(W - 1.001, Math.max(0, x0 + (x + 0.5) / s - 0.5)), a = X | 0, tx = X - a, p = (b * W + a) * 4, q = (y * w + x) * 4; for (var k = 0; k < 3; k++) o[q + k] = (D[p + k] * (1 - tx) + D[p + 4 + k] * tx) * (1 - ty) + (D[p + W * 4 + k] * (1 - tx) + D[p + W * 4 + 4 + k] * tx) * ty; o[q + 3] = 255; } }
     return { width: w, height: h, data: o }; }
   function detectWhole(id, opts) {
-    var t0 = Date.now(), r = whole(id, opts), f = r.workScale, S = r._seeds, H = r._hue; delete r._seeds; delete r._hue; var isP = function (o) { return o.kind === 'proboscis'; };
+    var t0 = Date.now(), r = whole(id, opts), f = r.workScale, S = r._seeds, H = r._hue, wk = 0; delete r._seeds; delete r._hue; delete r._weak; var isP = function (o) { return o.kind === 'proboscis'; };
     if (S.length >= 4 && med(S.map(function (q) { return q.len; })) < 90) { // хоботки дрібні: вирізаємо скельце й збільшуємо
       var ml = med(S.map(function (q) { return q.len; })), xs = S.map(function (q) { return q.x; }), ys = S.map(function (q) { return q.y; }), e = 1.6 * ml, x0 = Math.max(0, (Math.min.apply(null, xs) - e) * f), y0 = Math.max(0, (Math.min.apply(null, ys) - e) * f), x1 = Math.min(id.width, (Math.max.apply(null, xs) + e) * f), y1 = Math.min(id.height, (Math.max.apply(null, ys) + e) * f);
-      var s = Math.min(Math.max(1 / f, 2), 110 / (ml * f), 1600 / Math.max(x1 - x0, y1 - y0)); if (s * f > 1.15) { var z = zoomed(id, x0, y0, x1, y1, s), q = whole(z, opts, ml * f * s), mx = function (p) { return [+(p[0] / s + x0).toFixed(1), +(p[1] / s + y0).toFixed(1)]; };
-        if (q.objects.filter(isP).length > r.objects.filter(isP).length) { q.objects = q.objects.filter(isP); q.objects.forEach(function (o) { o.box = [Math.round(o.box[0] / s + x0), Math.round(o.box[1] / s + y0), Math.round(o.box[2] / s + x0), Math.round(o.box[3] / s + y0)]; o.poly = o.poly.map(mx); var c = mx([o.cx, o.cy]); o.cx = c[0]; o.cy = c[1]; o.boxLengthPx = +(o.boxLengthPx / s).toFixed(1); if (o.path) o.path = o.path.map(mx); if (o.lengthPx) o.lengthPx /= s; });
+      var s = Math.min(Math.max(1 / f, 2), Math.max(110, Math.min(170, ml * f)) / (ml * f), 2600 / Math.max(x1 - x0, y1 - y0)); if (s * f > 1.15) { var z = zoomed(id, x0, y0, x1, y1, s), q = whole(z, opts, ml * f * s), mx = function (p) { return [+(p[0] / s + x0).toFixed(1), +(p[1] / s + y0).toFixed(1)]; };
+        if (q.objects.filter(isP).length > r.objects.filter(isP).length) { q.objects = q.objects.filter(isP); wk = q._weak; q.objects.forEach(function (o) { o.box = [Math.round(o.box[0] / s + x0), Math.round(o.box[1] / s + y0), Math.round(o.box[2] / s + x0), Math.round(o.box[3] / s + y0)]; o.poly = o.poly.map(mx); var c = mx([o.cx, o.cy]); o.cx = c[0]; o.cy = c[1]; o.boxLengthPx = +(o.boxLengthPx / s).toFixed(1); if (o.path) o.path = o.path.map(mx); if (o.lengthPx) o.lengthPx /= s; });
           r.objects = number(q.objects).map(addPoints).concat(r.objects.filter(function (o) { return !isP(o); })); r.zoom = +s.toFixed(2); r.workScale = 1 / s; r.rejected = q.rejected; } } }
-    var P1 = r.objects.filter(isP); if (P1.length && P1.length < 8 && H > 0.4 && med(P1.map(function (o) { return o.boxLengthPx; })) < 0.08 * Math.max(id.width, id.height)) r.objects = r.objects.filter(function (o) { return !isP(o); }); // кілька дрібних яскравих плям — не хоботки
+    var P1 = r.objects.filter(isP); if (P1.length && (P1.length < 8 && H > 0.4 || r.zoom && P1.length - wk < 5) && med(P1.map(function (o) { return o.boxLengthPx; })) < 0.08 * Math.max(id.width, id.height)) r.objects = r.objects.filter(function (o) { return !isP(o); }); // кілька дрібних яскравих плям — не хоботки
     if (r.scale && r.ruler.ticks < 20 && r.objects.filter(isP).length < 3 && r.objects.length >= 3) r.scale = r.ruler = null; // рівний ряд крил схожий на риски
-    if (!r.scale && r.objects.filter(isP).length >= 3) { var pl = planes(id), b = findCard(pl); if (b) { r.scale = outScale(cardRuler(b, pl.w, pl.h), pl); r.ruler = outRuler(cardRuler(b, pl.w, pl.h), pl); } }
-    if (r.scale && r.zoom) r.scale.repeat = 0.4; // дрібні хоботки: розбіжність двох знімків того самого скельця, мм
+    if ((!r.scale || !r.scale.manual) && r.objects.filter(isP).length >= 3) { // картка точніша за випадковий ряд рисок, тому перевіряється першою
+      var pl = planes(id), b = findCard(pl); if (b) { r.scale = outScale(cardRuler(b, pl.w, pl.h), pl); r.ruler = outRuler(cardRuler(b, pl.w, pl.h), pl); } }
+    if (r.scale && r.zoom) r.scale.repeat = med(r.objects.filter(isP).map(function (o) { return o.boxLengthPx; })) > 200 ? 0.25 : 0.4; // оригінали (понад 200 пікс. на хоботок): неточність межі підборіддя; дрібні хоботки: розбіжність двох знімків того самого скельця, мм
     if (r.scale) r.objects.forEach(function (o) { if (isP(o) && o.lengthPx) toMm(o, r, ends(o, r)); });
     var L = r.objects.filter(function (o) { return isP(o) && o.status === 'ok' && o.lengthPx; }).map(function (o) { return o.lengthPx; }); if (L.length >= 8) { var m = med(L); r.objects.forEach(function (o) { if (isP(o) && o.status === 'ok' && o.lengthPx && Math.abs(o.lengthPx / m - 1) > 0.25) o.suspect = true; }); } // помітно відрізняється від сусідів: перевірити точки
     r.ms = Date.now() - t0; return r; }
