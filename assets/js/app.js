@@ -1908,7 +1908,11 @@
       x.setTransform(1, 0, 0, 1, 0, 0); x.fillStyle = '#222'; x.fillRect(0, 0, cv.width, cv.height);
       x.translate(cv.width / 2, cv.height / 2); x.rotate(-ang); x.scale(s, s); x.translate(-cx, -cy);
       x.filter = 'grayscale(1) brightness(0.6) contrast(1.15)'; x.drawImage(img, 0, 0); x.filter = 'none';
-      if (it.landmarks) { x.fillStyle = '#fff'; var r = (W > 200 ? 1.8 : 1.2) * d / s; it.landmarks.forEach(function (p) { if (p) x.fillRect(p[0] - r, p[1] - r, 2 * r, 2 * r); }); }
+      // 1.40.2: точки - круглі проколи, як на великому крилі (білі; червоні - підозрілі). Малюємо в пікселях екрана, з урахуванням щільності (devicePixelRatio).
+      if (it.landmarks) { var T = x.getTransform(); x.setTransform(1, 0, 0, 1, 0, 0);
+        var bd = (it.iss && it.st !== 'fixed') ? it.iss.pts || [] : [], r = (W > 200 ? 1.5 : 1.1) * d;
+        it.landmarks.forEach(function (p, i) { if (!p) return; var q = T.transformPoint(new DOMPoint(p[0], p[1])), bad = bd.indexOf(i) >= 0;
+          x.fillStyle = bad ? '#ff453a' : '#fff'; x.beginPath(); x.arc(q.x, q.y, bad ? r * 1.5 : r, 0, 7); x.fill(); }); }
     }).catch(function () {});
   }
   /* 1.40.0: одне фото з одним крилом - без таблиці, карти й номерів: вирізане крило з проколами (натиск - правка) і показники поруч. */

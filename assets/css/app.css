@@ -1333,3 +1333,10 @@ canvas.q-mini.sm { width: 48px !important; height: 36px !important; }
 }
 /* 1.40.1: телефон - межі норми в шкалі КІ не обрізаються */
 @media (max-width: 560px) { .hd-cr, .hd-cmph { grid-template-columns: minmax(96px, 1fr) minmax(0, 1.45fr); gap: 8px; } .hd-crn { font-size: 12px; } .hd-crn small { display: none; } }
+/* 1.40.2: телефон - сторінка ніколи не ширша за екран (без прокручування вбік) */
+@media (max-width: 600px) {
+  html, body { overflow-x: clip; max-width: 100%; }
+  .slp, .slp > *, .slp-grid, .slp-f { min-width: 0; max-width: 100%; }
+  .slp-map canvas, .slc canvas, .q1-cv canvas { max-width: 100%; }
+  .slp-lg { margin-left: 0; flex-basis: 100%; white-space: normal; }
+}
