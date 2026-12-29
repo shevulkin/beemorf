@@ -130,9 +130,9 @@ class Stats
 
     /** Обмеження частоти: 120 записів на годину з однієї адреси. IP у базу не пишемо:
      *  лише лічильник у файлі під солоним хешем, який змінюється щодня, файли старші за добу видаляються. */
-    public static function rateLimit(): void
+    public static function rateLimit(string $bucket = '', int $max = 120): void
     {
-        $dir = BEEMORF_ROOT . '/storage/ratelimit';
+        $dir = BEEMORF_ROOT . '/storage/ratelimit' . ($bucket !== '' ? '/' . preg_replace('/\W/', '', $bucket) : '');
         if (!is_dir($dir)) @mkdir($dir, 0775, true);
         $sf = $dir . '/.salt';
         if (!is_file($sf)) @file_put_contents($sf, bin2hex(random_bytes(16)));
@@ -142,7 +142,7 @@ class Stats
         $raw = @file_get_contents($f);
         [$h, $c] = $raw ? array_pad(explode(':', $raw), 2, 0) : [$hour, 0];
         $c = $h === $hour ? (int)$c + 1 : 1;
-        if ($c > 120) api_error('Забагато запитів.', 429);
+        if ($c > $max) api_error('Забагато запитів. Спробуйте за годину.', 429);
         @file_put_contents($f, $hour . ':' . $c, LOCK_EX);
         if (random_int(1, 50) === 1) foreach (glob($dir . '/[0-9a-f]*') ?: [] as $g) if (@filemtime($g) < time() - 86400) @unlink($g);
     }

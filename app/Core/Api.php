@@ -121,6 +121,8 @@ class Api
     public static function dispatch(string $method, string $path): void
     {
         if ($method === 'HEAD') $method = 'GET';
+        // 1.45.0: загальний ліміт запитів до API з однієї адреси (3000 на годину - з запасом для пачки фото), проти автоматичного збирання.
+        Stats::rateLimit('api', 3000);
         foreach (self::ROUTES as [$m, $re, $fn]) {
             if ($m === $method && preg_match('#^' . $re . '$#', $path, $mm)) {
                 array_shift($mm);

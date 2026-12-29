@@ -50,6 +50,13 @@ class Seo
                 'body' => '<p>Праве переднє крило робочої бджоли розправляють між предметними стеклами без складок і бульбашок і сканують з роздільністю 1200 або 2400 dpi чи фотографують під мікроскопом разом з лінійкою. Орієнтація як в IdentiFly: основа крила праворуч, передній край угору.</p>'
                     . '<p>Кубітальний індекс за Гетце - відношення довгої жилки a (точки 2–4) до короткої b (точки 1–2), за Алпатовим - b/a·100 %. Дискоїдальне зміщення визначається за положенням точки 5 відносно перпендикуляра до лінії через точки 19 і 7.</p>',
             ],
+            '/terms' => [
+                'title' => 'Умови користування | BeeMorf',
+                'description' => 'Умови користування сайтом BeeMorf: права власника, ваші дані, заборона копіювання й автоматичного збирання даних без письмової згоди.',
+                'h1' => 'Умови користування',
+                'type' => 'article', 'priority' => '0.3', 'changefreq' => 'yearly',
+                'body' => '{terms}',
+            ],
         ];
     }
 
@@ -118,7 +125,8 @@ class Seo
     public static function body(?array $p): string
     {
         if (!$p) return '<h1>Сторінку не знайдено</h1><p><a href="' . self::attr(base_url('')) . '">На головну BeeMorf</a></p>';
-        return '<h1>' . self::attr($p['h1']) . '</h1>' . str_replace('{base}', self::attr(base_url('')), $p['body']);
+        $b = $p['body'] === '{terms}' ? (string)@file_get_contents(BEEMORF_ROOT . '/assets/data/terms.html') : $p['body'];
+        return '<h1>' . self::attr($p['h1']) . '</h1>' . str_replace('{base}', self::attr(base_url('')), $b);
     }
 
     /** Поки сайт тестується, він закритий від пошуковиків: окреме налаштування або закритий тест. */
@@ -132,13 +140,34 @@ class Seo
         return max(filemtime(BEEMORF_ROOT . '/assets/js/app.js'), filemtime(__FILE__));
     }
 
+    /** Боти штучного інтелекту (навчання, пошук ШІ, запити від імені користувача ШІ). Звірено з документацією
+     *  OpenAI, Anthropic, Google, Apple, Perplexity, Common Crawl, Meta, Amazon станом на 12.2026.
+     *  Google-Extended не впливає на звичайний пошук Google. */
+    /** Редакція умов користування (assets/data/terms.html); при вході пишеться в журнал. */
+    public const TERMS_V = '2026-12-29';
+
+    private const AI_BOTS = ['GPTBot', 'OAI-SearchBot', 'ChatGPT-User', 'ClaudeBot', 'Claude-User', 'Claude-SearchBot', 'anthropic-ai',
+        'Google-Extended', 'Applebot-Extended', 'PerplexityBot', 'Perplexity-User', 'CCBot', 'Bytespider', 'Meta-ExternalAgent',
+        'Meta-ExternalFetcher', 'FacebookBot', 'Amazonbot', 'cohere-ai', 'cohere-training-data-crawler', 'Diffbot', 'DuckAssistBot',
+        'MistralAI-User', 'YouBot', 'AI2Bot'];
+
     public static function robots(): void
     {
         header('Content-Type: text/plain; charset=utf-8');
         header('Cache-Control: public, max-age=3600');
         // При noindex сторінки в robots.txt не забороняємо: інакше пошуковик їх не відкриє й не побачить noindex.
-        if (self::noindex()) { echo "User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /auth/\n"; exit; }
-        echo "User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /auth/\n\nSitemap: " . self::site() . "/sitemap.xml\n";
+        // 1.45.0 (Євген, 29.12): автоматичне тестування й збирання даних, зокрема штучним інтелектом, лише за письмової згоди власника.
+        // Ботам ШІ закрито весь сайт (без винятків за назвою); звичайним пошуковикам - публічні сторінки. robots.txt - лише прохання:
+        // справжній захист - вхід через Google, схвалення доступу й ліміт запитів до API.
+        $txt = "# BeeMorf. Автоматичне тестування та збирання даних, зокрема штучним інтелектом,\n"
+             . "# дозволено лише за письмової згоди власника сайту. Умови: " . self::site() . "/terms\n"
+             . "# Automated testing and data collection, including by artificial intelligence,\n"
+             . "# are allowed only with the written consent of the site owner. Terms: " . self::site() . "/terms\n\n";
+        foreach (self::AI_BOTS as $b) $txt .= "User-agent: $b\n";
+        $txt .= "Disallow: /\n\nUser-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /auth/\nDisallow: /assets/data/\n";
+        // При noindex сторінки не забороняємо: інакше пошуковик їх не відкриє й не побачить noindex.
+        if (!self::noindex()) $txt .= "\nSitemap: " . self::site() . "/sitemap.xml\n";
+        echo $txt;
         exit;
     }
 

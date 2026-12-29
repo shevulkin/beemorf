@@ -28,6 +28,7 @@
   <nav id="nav"></nav>
 </header>
 <main id="view" tabindex="-1"><?= Seo::body($page) ?></main>
+<footer class="foot">© 2026 BeeMorf. Усі права захищено. · <a href="<?= e(base_url('terms')) ?>">Умови користування</a></footer>
 <div id="toast" role="status" aria-live="polite"></div>
 <noscript><p class="pad">Для розрахунку BeeMorf потрібен увімкнений JavaScript.</p></noscript>
 <script src="<?= e(asset_v('js/wing.js')) ?>"></script>

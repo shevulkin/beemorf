@@ -91,6 +91,7 @@
     [/^\/proboscis$/, needUser(proboscisPage)],
     [/^\/login$/, login],
     [/^\/help$/, help],
+    [/^\/terms$/, termsPage],
     [/^\/criteria$/, criteria],
     [/^\/cabinet$/, needUser(cabinet)],
     [/^\/settings$/, needUser(settingsPage)],
@@ -294,7 +295,7 @@
     set(
       '<section class="hero hero-top"><h1>Морфологія медоносної бджоли</h1>' +
       '<p>Фото правого переднього крила: 19 точок, індекси й порівняння з нормами рас.</p>' +
-      (note ? '<p class="hero-note">' + note + '</p>' : '') +
+      (note ? '<p class="hero-note">' + note + '</p>' : '') + (!S.me ? termsLine() : '') +
       (act || sub ? '<div class="btns hero-act">' + act + sub + '</div>' : '') + verTag() + '</section>' +
       '<h2>Що визначає BeeMorf</h2>' +
       '<div class="feat">' +
@@ -344,7 +345,7 @@
       (err ? '<div class="callout">' + esc(err) + '</div>' : '') +
       '<div class="card"><p>Вхід лише через обліковий запис Google: без паролів і реєстраційних форм.</p>' +
       (S.google
-        ? '<a class="btn btn-google big" href="' + BMApi.base + 'auth/google">' + googleIcon() + 'Увійти через Google</a>'
+        ? '<a class="btn btn-google big" href="' + BMApi.base + 'auth/google">' + googleIcon() + 'Увійти через Google</a>' + termsLine()
         : '<div class="callout">Вхід через Google ще не налаштовано адміністратором.</div>') +
       '</div><p class="muted small">' + (S.closed && !S.guestSingle ? 'Сайт у закритому тестуванні: після входу попросіть доступ, і адміністратор його відкриє.' :
         S.closed ? 'Без входу можна перевірити <a href="' + PUB('quick') + '">одне крило</a>. Після входу попросіть доступ до всіх можливостей.' :
@@ -2456,6 +2457,7 @@
   /* Вікно «Зберегти»: вулик (для одного фото - тут же), куди (своя пасіка / лабораторне дослідження), підтвердження. Останній вибір памʼятаємо. */
   function openSave() {
     if (!S.me || single()) return;
+    if (Q.savedSig && !qUnsaved() && !window.confirm('Ці результати вже збережено. Зберегти ще раз? Буде створено другу пробу.')) return;
     var photos = [], seen = {}; Q.items.forEach(function (it) { if (it.demo || seen[it.hash] || !it.blob) return; seen[it.hash] = 1; photos.push(it); });
     if (!photos.length) return;
     var key = 'bm-saveto-' + S.me.id; try { if (!Q.saveTo) Q.saveTo = localStorage.getItem(key) || 'own'; } catch (e) {}
@@ -7151,6 +7153,13 @@
       '<p class="small muted">Норми редагує адміністратор у розділі «Адміністрування → Норми рас»; ця сторінка завжди показує чинні значення.</p>' +
       '<p class="small muted">Логотип: крило бджоли з фото автора BeeMorf; стики жилок звірено з відкритим набором фото крил бджоли з України (Sanzhara et al. 2026, CC BY 4.0). Шрифт логотипа й заголовків Montserrat (SIL Open Font License 1.1).</p>');
   }
+  /* 1.45.0: умови користування - один текст для сервера (SEO) і застосунку: assets/data/terms.html. */
+  var TERMS_V = '2026-12-29';
+  function termsPage() {
+    set('<h1>Умови користування</h1><div class="card terms"><p class="muted">Завантаження…</p></div>');
+    fetch(BMApi.base + 'assets/data/terms.html', { cache: 'no-cache' }).then(function (r) { return r.text(); }).then(function (t) { var c = qs('.terms'); if (c) c.innerHTML = t; });
+  }
+  function termsLine() { return '<p class="small muted">Входячи, ви приймаєте <a href="' + BMApi.base + 'terms">умови користування</a>: точки й виміри, збережені в базу, стають частиною бази BeeMorf (без ваших імен), фото лишаються вашими.</p>'; }
   function help() {
     set('<h1>Довідка</h1><p><a class="btn" href="' + PUB('criteria') + '">Параметри визначення раси і джерела</a></p>' +
       '<h2>19 точок на крилі</h2><div id="pts"></div>' +

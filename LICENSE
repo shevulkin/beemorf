@@ -1,0 +1,22 @@
+Copyright (c) 2026 BeeMorf. All rights reserved.
+
+This repository (source code, design, logo, texts and the database
+structure of the BeeMorf site) is proprietary. No permission is granted
+to copy, modify, distribute, host, sublicense or create derivative works,
+in whole or in part, without the prior written consent of the owner.
+Automated testing and data collection, including by artificial
+intelligence, are allowed only with the owner's written consent.
+
+Third-party materials keep their own licences:
+- Nawrocka et al. 2018, wing landmark data, Zenodo 10.5281/zenodo.7567336,
+  CC BY 4.0 (attribution: https://creativecommons.org/licenses/by/4.0/).
+  Used to build assets/data/wing_model.json and wing_ref.json.
+- Oleksa et al. 2023, wing landmark data, Zenodo 10.5281/zenodo.7244070,
+  public domain.
+- Regulatory norms of Ukraine quoted in the site are reproduced as is;
+  no rights are claimed over them.
+
+Українською: усі права захищено. Копіювати, змінювати, поширювати чи
+розміщувати код, дизайн, логотип і тексти BeeMorf можна лише за
+письмової згоди власника. Сторонні матеріали мають власні ліцензії
+(перелік вище).
