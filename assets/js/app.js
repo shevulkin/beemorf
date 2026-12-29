@@ -586,10 +586,12 @@
     if (CLS_MEMO.has(key)) return CLS_MEMO.get(key);
     // exact: без 300 зсувів (для лінії окремого крила в підрахунку помісі досить точного LDA; у 300 разів швидше).
     var r; try { r = window.BMAuto.classify(list.length === 1 ? list[0] : list, exact ? { exact: true } : undefined); } catch (e) { r = null; }
+    // 1.40.1: після «Продовжити» модель ще не завантажена - classify падає. Не запамʼятовуємо порожнє, вантажимо модель і перемальовуємо.
+    if (!r) { if (!CLS_WAIT && window.BMAuto.ready) { CLS_WAIT = true; window.BMAuto.ready().then(function () { CLS_MEMO.clear(); renderSoon(); }, function () {}); } return null; }
     if (CLS_MEMO.size > 400) CLS_MEMO.clear();
     CLS_MEMO.set(key, r); return r;
   }
-  var CLS_MEMO = new Map();
+  var CLS_MEMO = new Map(), CLS_WAIT = false;
   function sspName(n) { return /^[A-Z]$/.test(n) ? n : 'A. m. ' + n; }
   var LINEAGE = { A: 'A (африканська)', C: 'C (південно-східноєвропейська)', M: 'M (західно- й північноєвропейська)', O: 'O (близькосхідна)' };
   function clsShort(c) { return c && c.subspecies[0].p >= SSP_TH ? c.lineage[0].name + ' · ' + sspName(c.subspecies[0].name) + ' ' + Math.round(c.subspecies[0].p * 100) + ' %' : ''; }
