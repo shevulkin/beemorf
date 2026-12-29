@@ -138,7 +138,7 @@ class Settings
     /** Відтінок опушення (паспорт, owner_hair_shade): ті самі значення, що в бланку. */
     public const COLOURS = ['сірий', 'світло-сірий', 'темно-сірий'];
     /** Версія набору ознак у нормах: збережені адміном норми старішої версії доповнюються новими ознаками з типових. */
-    public const NORMS_REV = 7;
+    public const NORMS_REV = 8;
 
     /** Версія норм, з якими пораховано висновок: редакція типових норм + відбиток збережених (адміністратор міг змінити). */
     public static function normsVersion(): string
@@ -155,7 +155,8 @@ class Settings
         $raw = self::all()['ua_norms'] ?? '';
         $j = $raw !== '' ? json_decode($raw, true) : null;
         if (!is_array($j) || !isset($j['races'], $j['sources'])) return self::UA_NORMS_DEFAULT + ['rev' => self::NORMS_REV];
-        if ((int)($j['rev'] ?? 1) < self::NORMS_REV) {
+        $rev0 = (int)($j['rev'] ?? 1);
+        if ($rev0 < self::NORMS_REV) {
             // Доповнюємо лише ті ознаки, яких у збережених нормах ще не було; зміни адміністратора не чіпаємо.
             $def = [];
             foreach (self::UA_NORMS_DEFAULT['sources'] as $d) $def[$d['name']] = $d['ranges'];
@@ -175,6 +176,19 @@ class Settings
             // Rev 3+: нові джерела з типових норм, яких у збережених ще немає (за назвою).
             $have = array_column($j['sources'], 'name');
             foreach (self::UA_NORMS_DEFAULT['sources'] as $d) if (!in_array($d['name'], $have, true)) $j['sources'][] = $d;
+            // Rev 8 (сайт 1.44.0, Євген 29.12): основна норма КІ українських рас - методичні рекомендації 2009. Джерело вмикаємо
+            // і ставимо його межі КІ з коду; решта ознак і решта правок адміністратора лишаються. Збережений рядок у базі
+            // не переписуємо: це й є попередня версія, а «Норми рас» показують уже нові числа.
+            if ($rev0 < 8) {
+                $met = null;
+                foreach (self::UA_NORMS_DEFAULT['sources'] as $d) if ($d['name'] === 'чинна методика') $met = $d;
+                foreach ($j['sources'] as &$src) {
+                    if ($met === null || $src['name'] !== 'чинна методика') continue;
+                    $src['enabled'] = true; $src['scale'] = 'goe';
+                    foreach ($met['ranges'] as $rid => $g) { $src['ranges'][$rid]['ci_min'] = $g['ci_min']; $src['ranges'][$rid]['ci_max'] = $g['ci_max']; }
+                }
+                unset($src);
+            }
             $j['rev'] = self::NORMS_REV;
         }
         return $j;

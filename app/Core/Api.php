@@ -285,6 +285,8 @@ class Api
         if (!$data['code']) throw new InvalidArgumentException("Вкажіть номер сім'ї.");
         if ($id) {
             self::own('colonies', $id, $u);
+            // 1.44.0: поля, яких форма не надіслала (у простому режимі їх не видно), не стираємо.
+            $data = self::sent($data, $in, ['queen_name' => 'queen', 'queen_beebreed' => 'queen']);
             DB::update('colonies', $data, 'id = ?', [$id]);
         } else {
             $apiaryId = (int)($in['apiary_id'] ?? 0);
@@ -304,6 +306,12 @@ class Api
 
     /** Одне поле форми «Матка: імʼя або номер» (queen) розкладаємо на queen_name і queen_beebreed.
      *  Старі клієнти, що шлють поля окремо, працюють як раніше. */
+    /** Лише ті поля, які клієнт справді надіслав (alias: поле даних => ключ форми). */
+    private static function sent(array $data, array $in, array $alias): array
+    {
+        return array_filter($data, fn($v, $k) => array_key_exists($k, $in) || (isset($alias[$k]) && array_key_exists($alias[$k], $in)), ARRAY_FILTER_USE_BOTH);
+    }
+
     private static function queenIn(array $in, array &$data): void
     {
         if (!array_key_exists('queen', $in)) return;
@@ -405,6 +413,7 @@ class Api
             if ($id) {
                 $s = self::own('samples', $id, $u);
                 if ($s['status'] === 'approved') throw new InvalidArgumentException('Затверджену пробу змінювати не можна.');
+                $data = self::sent($data, $in, []);   // 1.44.0: приховані в простому режимі поля не стираємо
                 DB::update('samples', $data, 'id = ?', [$id]);
             } else {
                 $colonyId = (int)($in['colony_id'] ?? 0);

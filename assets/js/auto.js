@@ -16,7 +16,7 @@
   var MODEL = null, loading = null;
   // Версія модуля (MAJOR.MINOR.PATCH). MAJOR — змінилися точки чи визначення раси (старі й нові виміри не порівнювати без перерахунку);
   // MINOR — додано можливість без зміни попередніх результатів; PATCH — дрібне виправлення. Історія — CHANGELOG.md.
-  var VERSION = '6.0.1';
+  var VERSION = '6.1.0';
   function versions() { return { auto: VERSION, model: MODEL && MODEL.semver || null, nn: NN && NN.semver || null, ref: REF && REF.semver || null }; }
   var CANW = 900, FIXWEAK = !(global.BMAuto && global.BMAuto.noFixWeak);
 
@@ -1453,7 +1453,21 @@
   function smallCi(g0, P, info) { // точки малої мережі → уточнені 1, 2, 4 (якщо уточнювач є в wing_small.json)
     if (api._noCiRef) return P; var R = null; try { R = cirRefine(g0, P); } catch (e) { R = null; }
     if (!R || R.some(function (p, i) { return p && !(isFinite(p[0]) && isFinite(p[1])); })) return P;
-    if (info && info.nn) info.nn.ciRefine = true; return R;
+    if (info && info.nn) info.nn.ciRefine = true;
+    if (info) { var sp = Math.hypot(P[16][0] - P[18][0], P[16][1] - P[18][1]) || 1, dm = 0; [0, 1, 3].forEach(function (k) { dm = Math.max(dm, Math.hypot(R[k][0] - P[k][0], R[k][1] - P[k][1])); }); info.refMovePct = +(100 * dm / sp).toFixed(2); }
+    return R;
+  }
+  // 6.1.0: «нечітке» крило (info.unclear) — у середнє без підтвердження не йде. Пороги підібрано за похибкою КІ на розмічених крилах
+  // (імітація фото, валідаційні сім'ї Oleksa), перевірено на інших (Сербія, Kaur 2023): відкидає ~35 % крил малої мережі,
+  // у решти похибка КІ крила медіана / p90 6,2 / 15,0 → 4,9 / 12,9 %, у відкинутих 7,2 / 20,2 %; ловить 5 з 7 грубих промахів (> 25 %).
+  var UNCL = { minLen: 110, minPeak: 0.90, maxMove: 1.5 };
+  function unclearMark(info, q) {
+    var why = [];
+    if (info.wingLengthPx < UNCL.minLen) why.push('few_pixels');
+    if (q && q.peakMean < UNCL.minPeak) why.push('blurry');
+    if (info.refMovePct > UNCL.maxMove) why.push('off_veins');
+    info.unclear = why.length > 0; info.unclearReasons = why;
+    if (why.length) info.unclearNote = 'Нечітке крило: ' + why.map(function (w) { return { few_pixels: 'замало пікселів (крило ' + Math.round(info.wingLengthPx) + ' пікс., треба від ' + UNCL.minLen + ')', blurry: 'жилки розмиті, мережа невпевнена', off_veins: 'точки 1, 2, 4 довелося сильно зсувати — ймовірно, не на перетинах' }[w]; }).join('; ') + '. У середнє не враховується без підтвердження.';
   }
   function cirRefine(g0, P) {
     if (!SCIR || !P || !P[0] || !P[1] || !P[3] || !P[16] || !P[18]) return null;
@@ -1830,6 +1844,7 @@
         info.rotated = { angleDeg: +(((cd.ang * 180 / Math.PI) % 360 + 360) % 360).toFixed(1), upscale: 1 };
         lowRes(info);
         var rp = smallCi(grayOf(imageData), q.pts, info);
+        unclearMark(info, q);
         return { landmarks: rp, landmarksMeasure: rp, raceOk: false, reliable: false, info: info, box: null };
       }, function () { return null; }).then(function (r) { return r || noPts(); });
       return b ? withPts(b) : noPts();
@@ -1869,7 +1884,7 @@
         raceNote: 'Точки поставила мала мережа для дрібних крил: лише швидка перевірка.' };
       info.rotated = { angleDeg: +(((cd.ang * 180 / Math.PI) % 360 + 360) % 360).toFixed(1), upscale: 1 };
       lowRes(info);
-      var xs = smallCi(grayOf(imageData), q.pts, info); return { landmarks: xs, landmarksMeasure: xs, raceOk: false, reliable: false, info: info,
+      var xs = smallCi(grayOf(imageData), q.pts, info); unclearMark(info, q); return { landmarks: xs, landmarksMeasure: xs, raceOk: false, reliable: false, info: info,
         box: [Math.min.apply(null, xs.map(function (p) { return p[0]; })), Math.min.apply(null, xs.map(function (p) { return p[1]; })), Math.max.apply(null, xs.map(function (p) { return p[0]; })), Math.max.apply(null, xs.map(function (p) { return p[1]; }))].map(Math.round) };
     }, function () { return null; });
   }
@@ -2122,7 +2137,7 @@
     var fx = a.axis === 'x' ? 1 / a.factor : 1, fy = a.axis === 'y' ? 1 / a.factor : 1;
     return L.map(function (p) { return p ? [(p[0] + 0.5) * fx - 0.5, (p[1] + 0.5) * fy - 0.5] : null; }); };
   api._diag = function (imageData) { return ready().then(nnReady).then(function () { var g0 = toGray(imageData); return diagMetrics(g0, nnDetect(g0)); }); };
-  api._cirRefine = function (id, P) { return ready().then(smallReady).then(function () { return cirRefine(toGray(id), P); }); }; api._smacc = SMACC; api._smallDetect = function (id, cd) { return ready().then(smallReady).then(function () { return smallDetect(toGray(id), cd); }); }; api.manyPlan = manyPlan; api.manyOne = manyOne; api.manyFinish = manyFinishApi; api.refReady = refReady; api._sub = function (keep) { return subsetModel(keep); };
+  api._cirRefine = function (id, P) { return ready().then(smallReady).then(function () { return cirRefine(toGray(id), P); }); }; api._uncl = UNCL; api._smacc = SMACC; api._smallDetect = function (id, cd) { return ready().then(smallReady).then(function () { return smallDetect(toGray(id), cd); }); }; api.manyPlan = manyPlan; api.manyOne = manyOne; api.manyFinish = manyFinishApi; api.refReady = refReady; api._sub = function (keep) { return subsetModel(keep); };
   api._smallReady = function () { return smallReady(); }; api._smallForward = function (i) { return smallForward(i); };
   api._wingCands = function (id) { return ready().then(function () { return wingCands(toGray(id), 30); }); }; api._rotDetect = function (id, cd, o) { return ready().then(function () { return rotDetect(id, cd, o || {}); }); };
   api._rotCrop = function (id, cd, a) { return rotCrop(id, cd, a); };

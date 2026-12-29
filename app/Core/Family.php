@@ -6,7 +6,7 @@ declare(strict_types=1);
  * рахунок бджіл і середні починаються заново (бджоли нової матки - інша генетика).
  * Рахуємо за крилами: кубітальний індекс і дискоїдальне зміщення. Висновок про расу - за тим самим правилом,
  * що й на сторінці «Крило»: раса відповідає, лише коли збігаються всі її міжнародні норми КІ;
- * для українських рас основна норма - наказ № 234/2015, для інших - міжнародні джерела.
+ * для українських рас основна норма КІ - методичні рекомендації 2009 (з 1.44.0; наказ № 234/2015 - поруч, 'order'), для інших - міжнародні джерела.
  */
 class Family
 {
@@ -89,17 +89,20 @@ class Family
         $acc = [];
         foreach ($ver as $src) {
             $off = (bool)preg_match('/234\/2015/u', $src['name']);
+            $met = $src['name'] === 'чинна методика';   // 1.44.0: основна норма КІ українських рас - методичні рекомендації 2009
             foreach ($src['races'] as $r) {
                 foreach ($r['checks'] as $ch) {
                     if ($ch['trait'] !== 'ci' || $ch['ok'] === null) continue;
                     $acc[$r['id']]['name'] = $r['name'];
                     $acc[$r['id']][$off ? 'off' : 'oth'][] = (bool)$ch['ok'];
+                    if ($met) $acc[$r['id']]['met'][] = (bool)$ch['ok'];
                 }
             }
         }
         $races = [];
         foreach ($acc as $id => $a) {
-            $main = (($grp[$id] ?? 'ua') !== 'intl' && !empty($a['off'])) ? $a['off'] : ($a['oth'] ?? []);
+            $ua = ($grp[$id] ?? 'ua') !== 'intl';
+            $main = $ua && !empty($a['met']) ? $a['met'] : ($ua && !empty($a['off']) ? $a['off'] : ($a['oth'] ?? []));
             $ok = $main && !in_array(false, $main, true);
             $races[$id] = ['id' => $id, 'name' => $a['name'], 'met' => $main ? ($ok ? 1 : 0) : 0, 'total' => $main ? 1 : 0,
                            'order' => isset($a['off']) ? !in_array(false, $a['off'], true) : null];
