@@ -21,6 +21,7 @@ self.onmessage = function (e) {
     // m.many: кілька крил на одному фото (auto.js 2.2, detectMany) - етап 'wing', i з n областей.
     if (m.image && m.key) { IMG = m.image; IMGKEY = m.key; }
     BMAuto.ready().then(function () {
+      if (m.finish) return BMAuto.manyFinish(m.plan, m.results, m.t0);   // 1.40.0: підсумок скельця у потоці
       if (m.plan) return BMAuto.manyPlan(m.image);
       if (m.one) { if (IMGKEY !== m.key) throw new Error('no_image'); return BMAuto.manyOne(IMG, m.one); }
       return m.many ? BMAuto.detectMany(m.image, { onProgress: onProgress }) : BMAuto.detect(m.image, { onProgress: onProgress });
