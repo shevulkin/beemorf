@@ -2437,6 +2437,59 @@
      сторінка пропонує «Продовжити / Почати заново». Зберігаємо не частіше, ніж раз на 1,5 с. */
   var QKEEP = ['id', 'file', 'rel', 'blob', 'hash', 'st', 'landmarks', 'w', 'h', 'asp', 'info', 'warn', 'atyp', 'ciWeak', 'ciNote', 'raceNote', 'noRace', 'excl', 'keepFam', 'bad', 'wlabel', 'cand', 'manyOf', 'multi', 'approx', 'shrunk', 'prob', 'conf', 'lmAuto'];
   var qSaveT = null;
+  /* 1.44.1 (Євген, 29.12: «як саме зберегти?»): стан «збережено / не збережено» - за відбитком крил (прийнято, не враховано,
+     точки, вулик). Після будь-якої зміни відбиток інший - знову «Не збережено». */
+  function qSig(items, hive) {
+    hive = hive || {};
+    return (items || []).filter(function (x) { return !x.demo && x.landmarks; }).map(function (x) {
+      var L = x.landmarks || [], p = L[0] && L[18] ? Math.round(L[0][0]) + ',' + Math.round(L[18][1]) : '';
+      return x.id + ':' + (x.conf ? (x.conf.skip ? 's' : 'a') : '') + (x.excl || '') + x.st + p + '@' + (hive[x.hash] || ''); }).join('|');
+  }
+  function qUnsaved() { return Q.items.some(function (x) { return !x.demo && x.landmarks; }) && qSig(Q.items, Q.hive) !== Q.savedSig; }
+  function qMarkSaved() { Q.savedSig = qSig(Q.items, Q.hive); Q.savedAt = Date.now(); qSave(); render(); }
+  function saveBar() {
+    if (!S.me || single() || !Q.items.some(function (x) { return !x.demo && x.landmarks; })) return '';
+    var un = qUnsaved(), t = Q.savedAt ? new Date(Q.savedAt) : null;
+    return '<div class="card q-savebar"><span class="small">' + (un ? '<b class="bad-t">Не збережено</b>' + (Q.savedAt ? ' <span class="muted">(є зміни після ' + String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0') + ')</span>' : '') :
+      '✓ Збережено о ' + String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0')) + '</span><button type="button" class="btn ' + (un ? 'primary' : 'sm') + '" id="q-save">Зберегти</button></div>';
+  }
+  /* Вікно «Зберегти»: вулик (для одного фото - тут же), куди (своя пасіка / лабораторне дослідження), підтвердження. Останній вибір памʼятаємо. */
+  function openSave() {
+    if (!S.me || single()) return;
+    var photos = [], seen = {}; Q.items.forEach(function (it) { if (it.demo || seen[it.hash] || !it.blob) return; seen[it.hash] = 1; photos.push(it); });
+    if (!photos.length) return;
+    var key = 'bm-saveto-' + S.me.id; try { if (!Q.saveTo) Q.saveTo = localStorage.getItem(key) || 'own'; } catch (e) {}
+    if (!labUser()) Q.saveTo = 'own';
+    var d = document.createElement('div'); d.className = 'q-svd';
+    var draw = function () {
+      var hs = hiveList(), none = photos.filter(function (p) { return !hiveOf(p); }).length, one = photos.length === 1, p0 = photos[0];
+      var aps = Q.aps || [], ap = Q.ap || (aps.length === 1 ? aps[0].id : '');
+      d.innerHTML = (one ? '<div class="field"><label for="sv-h">Номер вулика</label><input id="sv-h" inputmode="numeric" maxlength="20" value="' + esc(hiveOf(p0) || p0.hiveGuess || '') + '" placeholder="№ на склі">' +
+          (p0.hiveGuess && !hiveOf(p0) ? '<div class="help small muted">Прочитано з фото, звірте.</div>' : '') + '</div>' :
+        '<p class="small">' + (hs.length ? 'Вулики: <b>' + hs.map(esc).join(', ') + '</b>. ' : '') + (none ? '<span class="bad-t">Без номера вулика: ' + none + ' фото</span> - вони не збережуться. <button type="button" class="linkbtn" id="sv-hv">Вписати номери</button>' : 'Номери вуликів вписано на всіх фото.') + '</p>') +
+        (labUser() ? '<div class="field"><label class="check"><input type="radio" name="sv-to" value="own"' + (Q.saveTo !== 'lab' ? ' checked' : '') + '> Моя пасіка</label> <label class="check"><input type="radio" name="sv-to" value="lab"' + (Q.saveTo === 'lab' ? ' checked' : '') + '> Лабораторне дослідження</label></div>' : '') +
+        (Q.saveTo === 'lab' ? '<div class="field"><label for="sv-for">Для кого</label><input id="sv-for" maxlength="190" value="' + esc(Q.labFor || '') + '" placeholder="Кафедра бджільництва"><div class="help small muted">У дослідження йдуть лише крила з підтвердженими точками.</div></div>' :
+          '<div class="field"><label for="sv-ap">Пасіка</label>' + (Q.aps ? (aps.length ? '<select id="sv-ap">' + (aps.length !== 1 ? '<option value="">Оберіть пасіку</option>' : '') + aps.map(function (a) { return '<option value="' + a.id + '"' + (String(a.id) === String(ap) ? ' selected' : '') + '>' + esc(a.name) + '</option>'; }).join('') + '</select>' :
+            '<p class="small">Пасіки ще немає. <button type="button" class="linkbtn" id="sv-hv2">Створити пасіку</button></p>') : '<p class="small muted">Завантаження…</p>') + '</div>') +
+        '<p><button type="button" class="btn primary" id="sv-go">Зберегти</button> <span class="small muted" id="sv-st"></span></p>';
+      var toHv = function () { if (OP_DLG) OP_DLG.close(); Q.hvOpen = true; render(); var h = qs('#hv'); if (h) { h.open = true; h.scrollIntoView({ block: 'start' }); } };
+      [qs('#sv-hv', d), qs('#sv-hv2', d)].forEach(function (b) { if (b) b.addEventListener('click', toHv); });
+      qsa('input[name="sv-to"]', d).forEach(function (r) { r.addEventListener('change', function () { Q.saveTo = r.value; try { localStorage.setItem(key, r.value); } catch (e) {} draw(); }); });
+      qs('#sv-go', d).addEventListener('click', function () {
+        var st = qs('#sv-st', d), btn = this, say = function (t) { st.textContent = t; };
+        if (one) { var v = String((qs('#sv-h', d) || {}).value || '').trim(); if (!v) return say('Впишіть номер вулика.'); Q.hive = Q.hive || {}; Q.hive[p0.hash] = v; }
+        if (!hiveList().length) return say('Впишіть номер вулика хоча б одному фото.');
+        try { localStorage.setItem(key, Q.saveTo); } catch (e) {}
+        btn.disabled = true;
+        var pr;
+        if (Q.saveTo === 'lab') { Q.labFor = String((qs('#sv-for', d) || {}).value || '').trim(); if (Q.labFor.length < 2) { btn.disabled = false; return say('Впишіть, для кого дослідження.'); } pr = labSave(st); }
+        else { var sel = qs('#sv-ap', d); Q.ap = sel ? sel.value : Q.ap; if (!Q.ap) { btn.disabled = false; return say('Оберіть пасіку.'); } pr = hiveCols().then(function () { return hiveSave(st); }); }
+        pr.then(function () { btn.disabled = false; if (/Збережено/.test(st.textContent)) { qMarkSaved(); } }, function (e) { btn.disabled = false; fail(e); });
+      });
+    };
+    draw(); document.body.appendChild(d); d.hidden = true; opPop('Зберегти результати', d);
+    if (!Q.aps && !Q.apsLoading) { Q.apsLoading = true; BMApi.get('/apiaries').then(function (r) { Q.aps = r.items || []; Q.apsLoading = false; if (!Q.ap && Q.aps.length === 1) Q.ap = Q.aps[0].id; draw(); }).catch(function () { Q.apsLoading = false; Q.aps = []; draw(); }); }
+  }
   function qSave() {
     if (qSaveT) return;
     qSaveT = setTimeout(function () {
@@ -2446,7 +2499,7 @@
       // Дуже велика папка (понад 400 МБ фото) на пристрій не копіюється: браузер може відмовити або стерти все сховище.
       if (items.reduce(function (a, x) { return a + (x.blob.size || 0); }, 0) > 400 * 1048576) return;
       var maps = {}; Object.keys(Q.maps || {}).forEach(function (k) { var m = Q.maps[k]; maps[k] = { blob: m.blob, file: m.file, w: m.w, h: m.h, cands: m.cands, rule: m.rule }; });
-      BMApi.workPut('quick', { at: Date.now(), ppm: Q.ppm, sample: Q.sample, seq: Q.seq, ack: !!Q.ack, maps: maps, hive: Q.hive || {}, hq: Q.hq || {},
+      BMApi.workPut('quick', { at: Date.now(), savedSig: Q.savedSig || null, savedAt: Q.savedAt || null, ppm: Q.ppm, sample: Q.sample, seq: Q.seq, ack: !!Q.ack, maps: maps, hive: Q.hive || {}, hq: Q.hq || {},
         items: items.map(function (x) { var o = {}; QKEEP.forEach(function (k) { if (x[k] !== undefined) o[k] = x[k]; }); if (o.st === 'run') o.st = 'wait'; return o; }) });
     }, 1500);
   }
@@ -2475,6 +2528,7 @@
   }
   function qRestore(w) {
     Q.hive = w.hive || {}; Q.hq = w.hq || {}; Q.ckShut = true;   // 1.44.0: відновлена робота - вікно перевірки не вискакує саме, є картка «Перевірте точки»
+    Q.savedSig = w.savedSig || null; Q.savedAt = w.savedAt || null;
     Q.ppm = w.ppm || Q.ppm; Q.sample = w.sample || Q.sample; Q.seq = Math.max(Q.seq || 0, w.seq || 0); Q.ack = !!w.ack;
     Q.maps = {}; Object.keys(w.maps || {}).forEach(function (k) { var m = w.maps[k]; Q.maps[k] = Object.assign({}, m, { src: m.blob ? URL.createObjectURL(m.blob) : '' }); });
     var urls = {};
@@ -2718,7 +2772,7 @@
     }, Promise.resolve()).then(function () {
       say('Збережено: ' + made.map(function (m) { return 'вулик ' + m.h + ' (' + m.n + ' крил)'; }).join(', ') + (skip ? '; не вдалося: ' + skip : '') + '.');
       st.insertAdjacentHTML('afterend', '<p class="small">' + made.map(function (m) { return '<a href="#/sample/' + m.id + '/result">Вулик ' + esc(m.h) + '</a>'; }).join(' · ') + '</p>');
-      toast('Дані збережено в кабінет');
+      toast('Дані збережено в кабінет'); setTimeout(qMarkSaved, 0);
     });
   }
   function labUser() { return ['scientist', 'expert', 'admin'].indexOf(role()) >= 0; }
@@ -2746,7 +2800,7 @@
         }); }, Promise.resolve()).then(function () {
           say('Збережено в замовлення ' + (r.code || '') + ': ' + made.map(function (m) { return 'вулик ' + m.h + ' (' + m.n + ' крил)'; }).join(', ') + (skip ? '; не вдалося: ' + skip : '') + '.');
           st.insertAdjacentHTML('afterend', '<p class="small"><a href="#/orders/' + r.id + '">Відкрити замовлення ' + esc(r.code || '') + '</a></p>');
-          toast('Лабораторне дослідження збережено');
+          toast('Лабораторне дослідження збережено'); setTimeout(qMarkSaved, 0);
         });
       });
     });
@@ -2795,7 +2849,7 @@
       '<label for="q-file" class="btn sm primary">' + L('+ Додати фото', '+ Add photos') + '</label><label for="q-dir" class="btn sm">' + L('+ Папка', '+ Folder') + '</label>') +
       '<button class="btn sm" id="q-opts-t">' + L('Масштаб і код', 'Scale and code') + '</button><button class="btn sm danger" id="q-clear">' + L('Очистити', 'Clear') + '</button></div></div>' +
       (gate ? progress() + gateCard(gate) + hivePanel() + mapsBlock() :
-      progress() + mixNote() + unitsBlock(done) + checkBar() + hivePanel() + (oneMode() ? oneCard() : resTable(done)) + mapsBlock() + qWhen(done) + statsBox()) +
+      progress() + mixNote() + unitsBlock(done) + saveBar() + checkBar() + hivePanel() + (oneMode() ? oneCard() : resTable(done)) + mapsBlock() + qWhen(done) + statsBox()) +
       (single() ? '<div class="card"><p class="small">' + esc(SINGLE_NOTE) + ' <a href="' + loginHref() + '">Увійти й попросити доступ</a></p></div>' : '') +
       (done.length && !single() && !gate ? '<div class="card q-exp"><b>' + L('Вивантажити:', 'Download:') + '</b> ' +
         '<button class="btn sm primary" id="q-xlsx">' + L('Excel за методикою', 'Excel (methodology template)') + '</button>' +
@@ -2872,8 +2926,11 @@
     qsa('[data-del]').forEach(function (el) { el.addEventListener('click', function (e) { e.stopPropagation(); var id = el.getAttribute('data-del'); drop(function (x) { return String(x.id) === id; }); }); });
     b('q-delbad', function () { drop(function (x) { return x.bad || x.st === 'need'; }); });
     qsa('[data-ck]', host).forEach(function (el) { el.addEventListener('click', function (e) { e.stopPropagation(); var v = el.getAttribute('data-ck'); openCheck(v ? +v : null); }); });
+    b('q-save', openSave);
     b('q-clear', function () {
-      if (!window.confirm(L('Прибрати всі крила зі сторінки?', 'Remove all wings from the page?'))) return;
+      // 1.44.1: з кількістю й тим, що фото зберігались лише на цьому пристрої.
+      var nPh = {}; Q.items.forEach(function (x) { if (!x.demo) nPh[x.hash || x.file] = 1; }); var np = Object.keys(nPh).length;
+      if (!window.confirm(L((qUnsaved() ? 'Результати НЕ збережено (кнопка «Зберегти»). ' : 'Результати збережено в кабінет. ') + 'Стерти ' + np + ' ' + plural(np, 'фото', 'фото', 'фото') + ' і ' + Q.items.length + ' ' + plural(Q.items.length, 'крило', 'крила', 'крил') + ' з цього пристрою? Фото зберігаються лише тут, повернути їх не вийде.', 'Erase all photos and wings from this device?'))) return;
       Q.items.forEach(function (x) { if (!x.demo) URL.revokeObjectURL(x.src); });
       Q.items = []; Q.maps = {}; Q.hive = {}; Q.hsel = ''; Q.hq = {}; BMApi.workDel('quick'); Q.run = null; Q.statSig = null; Q.at = null; qs('#q-edit').innerHTML = ''; render();
     });
@@ -3299,6 +3356,7 @@
       if (i >= todo.length) {
         var busy = Q.items.some(function (x) { return x.st === 'wait' || x.st === 'run' || x.st === 'manyq'; });
         var inc = L.filter(function (x) { return x.conf && !x.conf.skip; }).length, bl = L.filter(function (x) { return x.excl === 'blur' || unclear(x); }).length;
+        if (!busy && S.me && !single() && qUnsaved()) setTimeout(openSave, 400);
         close(); toast(busy ? 'Перевірено ' + done() + '. Решта крил ще рахується: вікно відкриється, коли вони будуть готові.' :
           'Враховано ' + inc + ' з ' + L.length + (bl ? ', нечітких ' + bl : '') + (inc < 20 && L.length >= 20 ? '. Для норми потрібно 20–30 чітких крил: краще перезняти нечіткі.' : '')); return;
       }
@@ -6491,7 +6549,16 @@
     });
   }
 
+  /* 1.44.1: вихід стирає з пристрою незавершену роботу «Крило» (фото на сервер не йдуть). Раніше це було мовчки - тепер попереджаємо. */
   function logout() {
+    var go2 = function () { logout2(); };
+    BMApi.workGet('quick').then(function (w) {
+      var n = w && w.items && qSig(w.items, w.hive) !== w.savedSig ? w.items.length : 0;
+      if (n && !window.confirm('На цьому пристрої є незавершена робота на сторінці «Крило»: ' + n + ' ' + plural(n, 'крило', 'крила', 'крил') + '. Результати не збережено. Скасуйте й натисніть «Зберегти» на сторінці «Крило». Вихід зітре фото з цього пристрою. Все одно вийти?')) { history.back(); return; }
+      go2();
+    }, go2);
+  }
+  function logout2() {
     if (S.editor && S.editorDirty && !window.confirm('Є незбережені зміни точок. Все одно вийти?')) { history.back(); return; }
     if ((OUTN || OUTREJ) && !window.confirm('На цьому пристрої є ненадіслані зміни (' + (OUTN + OUTREJ) + '). Вихід їх зітре. Спершу натисніть «Зберегти файлом» у смузі вгорі або дочекайтеся надсилання. Все одно вийти?')) { history.back(); return; }
     window.onbeforeunload = null;
