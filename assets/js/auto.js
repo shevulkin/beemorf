@@ -16,7 +16,7 @@
   var MODEL = null, loading = null;
   // Версія модуля (MAJOR.MINOR.PATCH). MAJOR — змінилися точки чи визначення раси (старі й нові виміри не порівнювати без перерахунку);
   // MINOR — додано можливість без зміни попередніх результатів; PATCH — дрібне виправлення. Історія — CHANGELOG.md.
-  var VERSION = '6.0.0';
+  var VERSION = '6.0.1';
   function versions() { return { auto: VERSION, model: MODEL && MODEL.semver || null, nn: NN && NN.semver || null, ref: REF && REF.semver || null }; }
   var CANW = 900, FIXWEAK = !(global.BMAuto && global.BMAuto.noFixWeak);
 
@@ -88,7 +88,12 @@
       if (sx >= 0 && sy >= 0 && sx <= src.w - 1 && sy <= src.h - 1) { o.d[y * w + x] = bilin(src, sx, sy); msk[y * w + x] = 1; } else o.d[y * w + x] = fill; }
     return { img: round8(o), inv: [i0, i1, i2, i3, i4, i5], msk: msk };
   }
+  // 6.0.1: межа часу за годинником усередині довгих кроків пошуку шаблонами (на телефоні один бік може тривати хвилину).
+  // DL — момент, після якого важкі функції кидають виняток bmTimeout; ставиться лише навколо detect() у rotDetect.
+  var DL = 0;
+  function chkDL() { if (DL && Date.now() > DL) { var e = new Error('bm_timeout'); e.bmTimeout = true; throw e; } }
   function warpSim(src, A, w, h) { // A: [a,b,c; d,e,f] відображає src->dst; беремо обернене
+    chkDL();
     var det = A[0] * A[4] - A[1] * A[3], i0 = A[4] / det, i1 = -A[1] / det, i3 = -A[3] / det, i4 = A[0] / det;
     var i2 = -(i0 * A[2] + i1 * A[5]), i5 = -(i3 * A[2] + i4 * A[5]), o = new Img(w, h);
     for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) o.d[y * w + x] = bilin(src, i0 * x + i1 * y + i2, i3 * x + i4 * y + i5);
@@ -111,6 +116,7 @@
     return o;
   }
   function blurExact(im, sigma, r) {
+    chkDL();
     // Без refl() у внутрішньому циклі; ядро симетричне, тож множень удвічі менше (різниця з прямою сумою ~1e-12).
     var k = gaussK(sigma, r), w = im.w, h = im.h, t = new Float32Array(w * h), o = new Img(w, h), x, y, i, s, n = 2 * r + 1, d = im.d, od = o.d;
     var ix = new Int32Array(w + 2 * r), iy = new Int32Array(h + 2 * r), row = new Float64Array(w + 2 * r), col = new Float64Array(h + 2 * r);
@@ -136,6 +142,7 @@
     return th;
   }
   function morph(b, w, h, dil) {
+    chkDL();
     var o = new Uint8Array(w * h);
     for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) {
       var v = dil ? 0 : 1;
@@ -149,6 +156,7 @@
     return o;
   }
   function thin(b, w, h) { // Zhang–Suen
+    chkDL();
     var img = new Uint8Array(b), changed = true, del = [];
     function P(x, y) { return (x < 0 || y < 0 || x >= w || y >= h) ? 0 : img[y * w + x]; }
     while (changed) {
@@ -180,6 +188,7 @@
     return { n: n + 1, lab: lab, area: area };
   }
   function candidates(g, robust) {
+    chkDL();
     var w = g.w, h = g.h, bg = round8(blur(g, 15, 45)), d = new Img(w, h), i;
     for (i = 0; i < w * h; i++) { var v = bg.d[i] - g.d[i]; d.d[i] = v < 0 ? 0 : v; }
     d = round8(blur(d, 0.8, 1));
@@ -224,6 +233,7 @@
     return out;
   }
   function distT(C, w, h) { // фаска 3x3 як у OpenCV DIST_L2/3
+    chkDL();
     var a = 0.955, b = 1.3693, D = new Float32Array(w * h).fill(1e9), x, y, i;
     for (i = 0; i < C.length; i++) { x = Math.min(w - 1, Math.max(0, C[i][0] | 0)); y = Math.min(h - 1, Math.max(0, C[i][1] | 0)); D[y * w + x] = 0; }
     for (y = 0; y < h; y++) for (x = 0; x < w; x++) { var p = y * w + x, v = D[p];
@@ -235,6 +245,7 @@
 
   /* ---------- підгонка шаблону ---------- */
   function hypSearch(C, DT, w, h, base, opts) {
+    chkDL();
     var n = C.length, best = { s: 1e18, P: null }, anch = MODEL.anchors, L = Math.max(w, h);
     var px = new Float64Array(19), py = new Float64Array(19);
     for (var ai = 0; ai < anch.length; ai++) for (var aj = ai + 1; aj < anch.length; aj++) {
@@ -311,6 +322,7 @@
     return msk[(y - r) * w + x - r] && msk[(y - r) * w + x + r] && msk[(y + r) * w + x - r] && msk[(y + r) * w + x + r] ? true : false;
   }
   function refine(g, pts, f0, msk) {
+    chkDL();
     var f = f0 || prepF(g), HP = MODEL.HP, SR = MODEL.SR, N = 2 * HP + 1, W = 2 * SR + 1, out = [], ncc = [], w = g.w, h = g.h;
     for (var k = 0; k < 19; k++) {
       var x = Math.round(pts[k][0]), y = Math.round(pts[k][1]), r = HP + SR, T = MODEL.tplF[k];
@@ -629,6 +641,7 @@
   /* ---------- пошук крил на довільному фото ---------- */
   function diskOffsets(k) { var r = (k - 1) / 2, o = []; for (var dy = -r; dy <= r; dy++) for (var dx = -r; dx <= r; dx++) if ((dx * dx) / ((r + 0.5) * (r + 0.5)) + (dy * dy) / ((r + 0.5) * (r + 0.5)) <= 1) o.push([dx, dy]); return o; }
   function grayMorph(im, offs, isMax) {
+    chkDL();
     var w = im.w, h = im.h, o = new Img(w, h), d = im.d;
     // розклад диска на горизонтальні відрізки: для кожного dy — діапазон dx
     var rows = {}; offs.forEach(function (q) { var r = rows[q[1]] || (rows[q[1]] = [q[0], q[0]]); r[0] = Math.min(r[0], q[0]); r[1] = Math.max(r[1], q[0]); });
@@ -646,6 +659,7 @@
     return o;
   }
   function candidatesBH(g) { // тонкі темні лінії (жилки) без великого темного тіла
+    chkDL();
     var w = g.w, h = g.h, offs = diskOffsets(13), cl = grayMorph(grayMorph(g, offs, true), offs, false), bh = new Img(w, h), i;
     for (i = 0; i < w * h; i++) bh.d[i] = Math.max(0, cl.d[i] - g.d[i]);
     bh = round8(blur(bh, 0.8, 1));
@@ -693,6 +707,7 @@
   }
 
   function proposals(maskA, maskB, w, h) { // окремі «сітки жилок» (зв'язні області) як кандидати в крила
+    chkDL();
     var m = new Uint8Array(w * h), i; for (i = 0; i < w * h; i++) m[i] = maskA[i] || maskB[i] ? 1 : 0;
     m = morph(m, w, h, true);
     var lab = new Int32Array(w * h), n = 0, st = [null], stack = [], L = Math.max(w, h), boxes = [];
@@ -708,6 +723,7 @@
     boxes = boxes.slice(0, 6); boxes.push([0, 0, w, h, 0]); return boxes;
   }
   function boxSearch(C, w, h, box, base, K) {
+    chkDL();
     var Cs = C.filter(function (c) { return c[0] >= box[0] && c[0] <= box[2] && c[1] >= box[1] && c[1] <= box[3]; });
     if (Cs.length < 6) return [];
     var CAP = box[4] === 0 ? 400 : 150; // вся картинка: більше кандидатів, бо там і шум, і всі жилки
@@ -1787,9 +1803,13 @@
       var k = ks[i];
       if (i > 0 && !sub.thorough && Date.now() - tA > 6000) { cd.deep = true; return Promise.resolve(best); } // межа часу: другий бік — лише у фоні
       if (!sub.thorough && Date.now() - cd._t0 > (api._maxCandMs || 15000)) { cd.deep = true; return Promise.resolve(best); } // 5.0.1: межа часу на ділянку
+      if (sub.thorough && Date.now() - cd._t0 > (api._maxThoroughMs || 90000)) return Promise.resolve(best); // 6.0.1: межа й для фонового пошуку
       if (k === undefined || (best && (best.r.info.code === 'ok' || cd.hint))) return Promise.resolve(best); // друга орієнтація — лише коли першої не вистачило
       var rc = rotCrop(imageData, cd, cd.ang + k * Math.PI); if (api._cropBlur) blurRGBA(rc.id, api._cropBlur);
-      return detect(rc.id, Object.assign({}, sub, { noRot: true, nn: false })).then(function (r) {
+      DL = (cd._t0 || Date.now()) + (sub.thorough ? (api._maxThoroughMs || 90000) : (api._maxCandMs || 15000));
+      var dp; try { dp = detect(rc.id, Object.assign({}, sub, { noRot: true, nn: false })); } catch (e) { dp = Promise.reject(e); }
+      return dp.then(function (r) { DL = 0; return r; }, function (e) { DL = 0; if (e && e.bmTimeout) { cd.deep = true; cd.timedOut = true; return null; } throw e; }).then(function (r) {
+        if (!r) return best; // 6.0.1: межа часу — далі мала мережа, точний пошук лише у фоні
         if (r.landmarks) {
           var sc = (rank[r.info.code] || 0) * 100 - (r.info.shapeDist || 0);
           if (!best || sc > best.sc) best = { sc: sc, r: r, rc: rc };

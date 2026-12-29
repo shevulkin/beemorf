@@ -127,7 +127,7 @@
   function gatePitch() {
     // 1.25.1: логотип уже в шапці, вхід один («Увійти» в меню), тому тут лише заголовок, одне речення й рядок про тест.
     return '<section class="hero hero-top gate-hero"><h1>Морфометрія бджоли за фото крила</h1>' +
-      '<p>Сфотографуйте праве переднє крило: сайт сам поставить 19 точок і порівняє індекси з нормами рас.</p>' +
+      '<p>Сфотографуйте праве переднє крило або ціле скельце з крилами: сайт сам знайде крила, поставить 19 точок і порівняє індекси з нормами рас.</p>' +
       '<p class="hero-note">' + GATE_NOTE + '</p>' + verTag() + '</section>' +
       '<div class="gate-grid"><figure class="card gate-fig"><canvas id="gate-demo"></canvas><figcaption class="small muted">Приклад: 19 точок крила за методикою. ' +
       'Помаранчева і синя лінії - жилки a і b, з них кубітальний індекс.</figcaption></figure>' +
@@ -300,8 +300,8 @@
       '<div class="card hm-pts"><div class="hm-wing"></div><div><b>Як ми визначаємо расу за крилом</b><p class="small">Ставимо 19 точок на перетинах жилок крила і за ними порівнюємо бджолу з нормами рас.</p>' +
       '<button type="button" class="btn sm" data-hdi="pts">Подивитися всі точки</button></div></div>' +
       '<h2>Як це працює</h2><ol class="steps">' +
-      '<li>Сфотографуйте або відскануйте праве переднє крило (основою праворуч, переднім краєм угору).</li>' +
-      '<li>BeeMorf сам ставить 19 точок і рахує індекси. Точки можна поправити вручну.</li>' +
+      '<li>Сфотографуйте праве переднє крило (основою праворуч, переднім краєм угору) або ціле скельце: крила рядами, номер вулика внизу по центру. <button type="button" class="linkbtn" data-lay="1">Як розкласти</button></li>' +
+      '<li>BeeMorf сам знаходить усі крила, ставить 19 точок, читає номер вулика й рахує індекси. Ви перевіряєте точки.</li>' +
       '<li>Отримайте результат одразу, навіть на телефоні. Можна завантажити одразу всі крила сімʼї.</li>' +
       '<li>У кабінеті зберігайте проби, друкуйте бланки й вивантажуйте дані за шаблоном методичних рекомендацій.</li></ol>' +
       installBlock() +
@@ -438,7 +438,7 @@
   }
   function detectManyData(data, onProg) {
     var B = window.BMAuto;
-    if (B && B.manyPlan && B.manyOne && B.manyFinish && window.Worker) return detectManyPar(data, onProg).catch(function (e) { if (e && e.message === 'cancel') throw e; return detectManyOne(data, onProg); });
+    if (B && B.manyPlan && B.manyOne && B.manyFinish && window.Worker) return detectManyPar(data, onProg).catch(function (e) { if (e && (e.message === 'cancel' || e.message === 'slow_plan')) throw e; return detectManyOne(data, onProg); });
     return detectManyOne(data, onProg);
   }
   function detectManyPar(data, onProg) {
@@ -450,11 +450,15 @@
       w.onerror = function () { Object.keys(q).forEach(function (k) { var cb = q[k]; delete q[k]; cb({ error: 'worker' }); }); };
       var o = { w: w, sent: false, call: function (msg) { return new Promise(function (res, rej) { var id = ++n; q[id] = function (d) { if (d.error) rej(new Error(d.error)); else res(d.result); }; msg.id = id; msg.autoUrl = u.autoUrl; msg.modelUrl = u.modelUrl; w.postMessage(msg); }); } };
       ws.push(o); return o; };
-    var stop = function () { dead = true; ws.forEach(function (o) { try { o.w.terminate(); } catch (e) {} }); manyCancel = null; };
+    var stop = function () { dead = true; ws.forEach(function (o) { try { o.w.terminate(); } catch (e) {} }); manyCancel = null; manySkip = null; };
+    var mc = maxCandMs(), lim = Math.max(20000, (mc || 15000) + 8000), fly = {};   // ділянки, що рахуються зараз: i -> функція «пропустити»
     return new Promise(function (res, rej) {
       manyCancel = function () { stop(); rej(new Error('cancel')); };
-      var w0 = mk(), t0 = Date.now();
-      w0.call({ plan: true, image: data }).then(function (plan) {
+      // 1.43.0: «Пропустити крило» - ділянки, що рахуються зараз, лишаються без точок, потоки замінюються новими, решта йде далі.
+      manySkip = function () { Object.keys(fly).forEach(function (k) { var f = fly[k]; delete fly[k]; f(); }); };
+      var w0 = mk(), t0 = Date.now(), tp, gp = new Promise(function (_, rj) { tp = setTimeout(function () { rj(new Error('slow_plan')); }, 60000); });
+      Promise.race([w0.call({ plan: true, image: data }), gp]).then(function (plan) {
+        clearTimeout(tp);
         if (dead) return;
         plan = plan || []; var results = new Array(plan.length), next = 0, done = 0;
         if (!plan.length) { stop(); Promise.resolve(window.BMAuto.manyFinish(plan, results, t0)).then(res, rej); return; }
@@ -463,15 +467,15 @@
         var run = function (o) {
           if (dead) return Promise.resolve();
           if (next >= plan.length) return Promise.resolve();
-          var i = next++, msg = { one: plan[i], key: key };
+          var i = next++, msg = { one: plan[i], key: key, maxCandMs: mc };
           if (!o.sent) { msg.image = data; o.sent = true; }
           // 1.35.0: одна ділянка не тримає все скельце. Зависла (понад 90 с) чи впала - потік замінюємо новим, ділянка лишається без точок.
           // 1.39.1: межа 20 с на ділянку і 90 с на все фото; що не встигло - «не виміряно», пораховане лишається.
           if (Date.now() - t0 > 90000) { results[i] = null; done++; if (onProg) onProg('wing', done / plan.length, done, plan.length); return run(o); }
-          var tm, guard = new Promise(function (_, rj) { tm = setTimeout(function () { rj(new Error('slow')); }, 20000); });
-          var step = function () { done++; if (onProg) onProg('wing', done / plan.length, done, plan.length); };
-          return Promise.race([o.call(msg), guard]).then(function (r) { clearTimeout(tm); results[i] = r; done++; if (onProg) onProg('wing', done / plan.length, done, plan.length, r); return run(o); }, function () {
-            clearTimeout(tm); if (dead) return; results[i] = null; step();
+          var tm, guard = new Promise(function (_, rj) { tm = setTimeout(function () { rj(new Error('slow')); }, lim); fly[i] = function () { rj(new Error('skip')); }; });
+          var step = function () { done++; if (onProg) onProg('wing', done / plan.length, done, plan.length, null, true); };
+          return Promise.race([o.call(msg), guard]).then(function (r) { clearTimeout(tm); delete fly[i]; results[i] = r; done++; if (onProg) onProg('wing', done / plan.length, done, plan.length, r); return run(o); }, function () {
+            clearTimeout(tm); delete fly[i]; if (dead) return; results[i] = null; step();
             try { o.w.terminate(); } catch (e) {}
             var ix = ws.indexOf(o); if (ix >= 0) ws.splice(ix, 1);
             return run(mk());
@@ -486,7 +490,7 @@
             .then(function (r) { clearTimeout(tm2); return r; }, function () { clearTimeout(tm2); return local(); })
             .then(function (r) { stop(); res(r); }, function (e) { stop(); rej(e); });
         });
-      }).catch(function (e) { if (!dead) { stop(); rej(e); } });
+      }).catch(function (e) { clearTimeout(tp); if (!dead) { stop(); rej(e); } });
     });
   }
   function detectManyOne(data, onProg) {
@@ -506,7 +510,9 @@
       w.postMessage({ id: 1, many: true, autoUrl: u.autoUrl, modelUrl: u.modelUrl, image: data });
     });
   }
-  var manyCancel = null;
+  var manyCancel = null, manySkip = null;
+  /* 1.43.0: на телефоні одна ділянка не довше 5 с (далі auto.js міряє малою мережею, «швидка перевірка»), на ноутбуці - типові 15 с. */
+  function maxCandMs() { var ph = window.matchMedia && matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 820; return ph || (navigator.deviceMemory || 8) <= 4 ? 5000 : 0; }
   // getData() дає ImageData фото; у потік передаємо без копіювання (transfer), тож при збої знімаємо його ще раз.
   function detectData(getData, onProg, mp) {
     var mainThread = function () { return window.BMAuto.ready().then(function () { return window.BMAuto.detect(getData(), { onProgress: onProg }); }); };
@@ -639,6 +645,7 @@
     set('<h1>' + L('Морфометрія крила', 'Wing morphometry') + '</h1>' + (single() ? '<div class="callout info">' + esc(SINGLE_NOTE) + ' <a href="' + loginHref() + '">Увійти й попросити доступ</a></div>' : '') + '<div id="q-start">' +
       '<p class="muted">' + (single() ? 'Завантажте фото правого переднього крила. Точки ставляться автоматично, результат зʼявляється одразу. Фото не залишають ваш пристрій.' : L('Завантажте одне чи кілька фото правого переднього крила. Точки ставляться автоматично, ' +
       'результат зʼявляється одразу. Фото не залишають ваш пристрій.', 'Upload one or more photos of the right forewing. The 19 landmarks are placed automatically and results appear at once. Photos never leave your device.')) + '</p>' +
+      (single() ? '' : '<p class="small q-slide">Одне крило або ціле скельце: крила чи хоботки рядами, номер вулика внизу по центру. <button type="button" class="linkbtn" id="q-howlay">Як розкласти</button></p>') +
       verTag() +
       (autoAvailable() ? '' : '<div class="callout">' + L('Модуль розпізнавання крила не завантажився. Оновіть сторінку.', 'The wing recognition module did not load. Reload the page.') + '</div>') +
       '<div class="drop" id="q-drop"><p><b>' + L('Перетягніть фото сюди', 'Drop photos here') + '</b><br><span class="small muted">' + (single() ? 'JPG або PNG, одне фото' : L('JPG або PNG, можна багато фото або цілу папку', 'JPG or PNG, many photos or a whole folder')) + '</span> <button type="button" class="hd-i" id="q-tips" title="Як фотографувати" aria-label="Як фотографувати">i</button></p>' +
@@ -648,7 +655,8 @@
       '<label class="btn">' + L('Зняти камерою', 'Use camera') + '<input type="file" accept="image/*" capture="environment" id="q-cam" hidden></label>' +
       '<button class="btn" id="q-demo">' + L('Приклад', 'Example') + '</button>' +
       '</div></div>' +
-      '<details class="small q-tips"><summary><b>' + L('Як сфотографувати крило телефоном', 'How to photograph a wing with a phone') + '</b></summary><ul>' +
+      '<details class="small q-tips"><summary><b>' + L('Як сфотографувати крило чи скельце телефоном', 'How to photograph a wing with a phone') + '</b></summary><ul>' +
+      (single() ? '' : '<li>Можна ціле скельце: праві передні крила рядами в один бік, номер вулика внизу по центру. <button type="button" class="linkbtn" data-lay="1">Як розкласти</button></li>') +
       '<li>' + L('Відокремте праве переднє крило і покладіть окремо на світле рівне тло (білий папір, предметне скло на білому).', 'Detach the right forewing and lay it alone on a light, flat background (white paper, a slide on white).') + '</li>' +
       '<li>' + L('Крила не мають накладатися одне на одне, без складок; тіло бджоли в кадр не потрібне.', 'Wings must not overlap or fold; the bee body is not needed in the frame.') + '</li>' +
       '<li>' + L('Знімайте строго зверху, паралельно крилу, при рівному світлі без тіней і відблисків.', 'Shoot straight from above, parallel to the wing, in even light without shadows or glare.') + '</li>' +
@@ -687,6 +695,7 @@
       });
     }
     qs('#q-file').addEventListener('change', function () { add(this.files); this.value = ''; });
+    var hl = qs('#q-howlay'); if (hl) hl.addEventListener('click', function (e) { e.preventDefault(); layHelp(); });
     qs('#q-tips').addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation();
       alertBox('Як фотографувати крила', '<ul class="small">' +
         '<li>Світло крізь матову плівку, кальку або LED-панель. Не голий екран телефона чи монітора.</li>' +
@@ -1047,7 +1056,14 @@
     manyBusy = true;
     var keep = { st: it.st, pct: it.pct };
     it.st = 'run'; it.manyRun = true; it.pct = 0; it.stage = 'many'; it.stageTxt = 'Шукаємо крила на фото'; render();
-    var done = function () { it.manyRun = false; it.stageTxt = null; manyBusy = false; manyCancel = null; };
+    // 1.43.0: живий рядок «Ділянка 10 з 13 · крил 5 · 24 с» іде від таймера сторінки, а не від потоку: видно рух, навіть коли ділянка рахується довго.
+    var tS = Date.now(), tL = tS, pI = 0, pN = 0, wl = 0, skp = 0;
+    var line = function () { var now = Date.now(), slow = pN && pI < pN && now - tL > 10000;
+      it.stageTxt = (pN ? 'Ділянка ' + Math.min(pI + 1, pN) + ' з ' + pN + (it.live ? ' · крил з точками ' + it.live.length : '') : 'Шукаємо крила на фото') + ' · ' + Math.round((now - tS) / 1000) + ' с' + (slow ? ' · складне крило, ще трохи' : '');
+      var sb = document.getElementById('q-many-skip'); if (sb) sb.hidden = !slow;
+      it._pp = 0; paintProg(it); };
+    var tick = setInterval(line, 1000);
+    var done = function () { clearInterval(tick); it.manyRun = false; it.stageTxt = null; manyBusy = false; manyCancel = null; manySkip = null; };
     loadImage(it.src).then(function (img) {
       var c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
       var x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0);
@@ -1056,7 +1072,8 @@
         if (stage === 'wing' && n) {
           // 1.38.0: кожне крило показуємо, щойно воно готове - проколи на фото скельця ростуть по одному.
           var R4 = arguments[4], L = R4 && ((R4.r && R4.r.landmarks) || R4.landmarks); if (L && L.filter(Boolean).length >= 10) (it.live = it.live || []).push(L);
-          it.stageTxt = 'Крило ' + Math.min(i, n) + ' з ' + n + (it.live ? ', з точками ' + it.live.length : ''); it.pct = Math.max(it.pct || 0, 100 * (f || 0)); paintProg(it); liveDraw(it);
+          if (arguments[5]) skp++;
+          pI = i; pN = n; tL = Date.now(); it.pct = Math.max(it.pct || 0, 100 * (f || 0)); line(); liveDraw(it);
         }
       });
     }).then(function (res) {
@@ -1091,10 +1108,10 @@
       });
       rows.sort(function (a, b) { return (parseInt((a.wlabel || '').slice(1), 10) || 1e9) - (parseInt((b.wlabel || '').slice(1), 10) || 1e9); });
       Q.items.splice.apply(Q.items, [at, 1].concat(rows));
-      render(); run(); toast('Крил на фото: ' + (ws.length + nm.length) + (nm.length ? ', виміряно ' + ws.length : ''));
+      render(); run(); toast('Виміряно ' + ws.length + ' з ' + (ws.length + nm.length) + ' крил' + (skp ? '; ' + skp + ' ділянок пропущено: рахувались задовго' : ''));
     }).catch(function (e) {
       done(); it.st = keep.st; it.pct = 100; render(); run();
-      if (!(e && e.message === 'cancel')) toast('Не вдалося розпізнати кілька крил на цьому фото.');
+      if (!(e && e.message === 'cancel')) toast(e && e.message === 'slow_plan' ? 'Пошук крил на фото триває задовго. Спробуйте менше фото або на компʼютері.' : 'Не вдалося розпізнати кілька крил на цьому фото.', true);
     });
   }
   // Точки з нечіткого фото без ручного виправлення: у результат і середні не входять.
@@ -1715,6 +1732,7 @@
     '<p><b>Що поки ні.</b> Близькі раси однієї лінії форма розрізняє слабко. Еталонних крил української, карпатської й поліської рас з підтвердженим походженням у відкритих базах немає, тому української від карпатської за формою поки не відрізнити. Расу визначаємо за нормами (кубітальний індекс, дискоїдальне зміщення та інші ознаки), а форма її підтверджує чи ні.</p>' +
     '<p class="small muted">Щоб розрізняти й наші раси, потрібен власний еталон: 30-50 сімей на расу з підтвердженим походженням, по 10 крил.</p>';
   document.addEventListener('click', function (e) {
+    var ly = e.target.closest && e.target.closest('[data-lay]'); if (ly) { e.preventDefault(); e.stopPropagation(); return layHelp(); }
     var b = e.target.closest && e.target.closest('[data-hdi]'); if (!b) return;
     if (b.getAttribute('data-hdi') === 'form') return alertBox('Що таке форма крила', FORM_INFO);
     if (b.getAttribute('data-hdi') === 'why') return alertBox('Чому не виміряно', '<p>' + esc(b.getAttribute('data-t') || '') + '</p>');
@@ -1728,6 +1746,15 @@
       '<p>Це ознаки за крилом, а не аналіз ДНК. Частку чужої крові за крилом не виміряти, тому відсотка немає. Слабку помісь варто перевірити, а не бракувати сімʼю.</p>' +
       '<p class="small muted">Попередньо: перевірка на 200 польських сімʼях показала, що при такому порозі третину чистих сімей усе одно названо помісями. Для української еталона немає, тож для неї рахуємо лише домішку темної лісової.</p>');
   });
+  /* 1.43.0: як розкласти ціле скельце (крила чи хоботки) і що сайт робить сам. Схема - assets/demo/skelce.svg. */
+  function layHelp() {
+    alertBox('Як розкласти скельце', '<img class="lay-img" src="' + BMApi.base + 'assets/demo/skelce.svg" width="1200" height="806" alt="Схема: праві передні крила рядами в один бік, номер вулика внизу по центру">' +
+      '<ul class="small">' +
+      '<li><b>Крила:</b> лише праві передні, рядами, усі в один бік, не торкаються одне одного. Номер вулика внизу по центру. Одне скельце - один вулик.</li>' +
+      '<li><b>Хоботки:</b> кілька відпрепарованих на скельці, лінійка в тому самому кадрі, номер так само внизу. З фото телефоном довжина орієнтовна.</li>' +
+      '<li><b>Сайт сам</b> знаходить усі крила, ставить точки, читає номер вулика і рахує. Ви перевіряєте точки й номер.</li></ul>' +
+      '<p class="small muted">Знімайте строго зверху, світло крізь матову плівку, без зуму. Передавайте фото файлом, не через месенджер.</p>');
+  }
   function alertBox(title, html) { var d = document.createElement('div'); d.hidden = true; d.className = 'card'; d.innerHTML = html; document.body.appendChild(d); opPop(title, d); }
   /* Перевірки однієї раси простими словами: ознака, стан (відповідає / не відповідає / не вдалося виміряти).
      Діапазони норм і назви джерел тут не показуємо - вони в «Детальніше» і в адмінці. */
@@ -1977,7 +2004,7 @@
       var r = it.r;
       if (it.st === 'run') return '<tr><td><canvas class="q-mini" data-t="' + it.id + '"></canvas></td><th>' + esc(it.file) + '</th><td colspan="' + nc + '">' +
         '<div class="q-bar sm"><i id="pb-' + it.id + '" style="width:' + Math.round(it.pct || 0) + '%"></i></div><span class="small" id="ps-' + it.id + '">' + (STAGES[it.stage] ? STAGES[it.stage][0] : '') + '</span>' +
-        (it.manyRun ? ' <button type="button" class="btn xs" id="q-many-stop">Скасувати</button>' : '') + '</td></tr>';
+        (it.manyRun ? ' <button type="button" class="btn xs" id="q-many-skip" hidden>Пропустити крило</button> <button type="button" class="btn xs" id="q-many-stop">Скасувати</button>' : '') + '</td></tr>';
       if (it.bad || it.st === 'need') { var fw = it.bad ? { t: 'Не вдалося відкрити фото: файл пошкоджений або це не JPG/PNG.', a: '' } : failWhy(it);
         // 1.40.0: один рядок зі знаком ✕ і коротким «чому»; повне пояснення за «i» (раніше - червоний абзац на пів екрана).
         return '<tr class="q-fail q-f1"><td><canvas class="q-mini sm" data-t="' + it.id + '"></canvas></td><th>' + esc(it.file) + '</th><td colspan="' + nc + '"><span class="q-x">✕</span> ' + esc(shortWhy(fw.t)) +
@@ -2759,6 +2786,7 @@
     qsa('[data-incl]', host).forEach(function (a) { a.addEventListener('click', function () { var it = Q.items.filter(function (x) { return x.id === +a.getAttribute('data-incl'); })[0]; if (it) { if (AUTO_EX[it.excl]) it.keepFam = true; it.excl = null; render(); } }); });
     qsa('[data-many]', host).forEach(function (a) { a.addEventListener('click', function (e) { e.stopPropagation(); runMany(byId(a.getAttribute('data-many'))); }); });
     var ms = qs('#q-many-stop', host); if (ms) ms.addEventListener('click', function (e) { e.stopPropagation(); if (manyCancel) manyCancel(); });
+    var mk2 = qs('#q-many-skip', host); if (mk2) mk2.addEventListener('click', function (e) { e.stopPropagation(); if (manySkip) { manySkip(); mk2.hidden = true; } });
     qsa('[data-q]', host).forEach(function (a) { a.addEventListener('click', function (e) { e.stopPropagation(); openFix(+a.getAttribute('data-q')); }); });
     qsa('[data-z]', host).forEach(function (a) { a.addEventListener('click', function (e) { e.stopPropagation(); zoomFig(byId(a.getAttribute('data-z'))); }); });
     qsa('canvas[data-t]', host).forEach(function (c) { c.addEventListener('click', function (e) { e.stopPropagation(); var it = byId(c.getAttribute('data-t')); if (it && it.landmarks) zoomFig(it); }); });
@@ -5082,7 +5110,7 @@
     var draw = function () {
       var o = PB.obj;
       var h = '<h1>Хоботок <span class="badge warn">пробна версія</span></h1>' +
-        '<div class="card meas"><p>Одне фото: хоботок і шкала поруч. Сайт сам знайде хоботки й масштаб.</p>' +
+        '<div class="card meas"><p>Одне фото: хоботок або кілька хоботків на скельці, лінійка в тому самому кадрі. Сайт сам знайде хоботки й масштаб. <button type="button" class="linkbtn" data-lay="1">Як розкласти</button></p>' +
         '<div class="btns"><label class="btn primary"><input type="file" id="pb-file" accept="image/*" hidden>' + (PB.last ? 'Інше фото' : 'Додати фото') + '</label></div>' +
         '<details class="small"><summary><b>Як підготувати й зняти</b></summary><ol>' +
           '<li>Довжина хоботка: від основи підборіддя до кінця ложечки (наказ № 234/2015, п. 2.10).</li>' +

@@ -1411,3 +1411,8 @@ body.ck-open { overflow: hidden; }
 /* 1.41.0: точки скрізь - проколи; мале крило на головній теж */
 .bmt-mini circle { r: 6px; stroke-width: 2px; }
 .bmt .bmt-form{font-size:14px;margin:8px 0 0}
+
+/* 1.43.0: скельце */
+.q-slide { margin: .3rem 0 .6rem; } .q-slide .linkbtn { color: var(--accent, #b36b00); font-size: inherit; padding: 0 .2rem; }
+.lay-img { width: 100%; height: auto; max-height: 52vh; object-fit: contain; display: block; margin: 0 auto .5rem; }
+.steps .linkbtn, .meas .linkbtn, .q-tips .linkbtn { font-size: inherit; padding: 0 .2rem; }

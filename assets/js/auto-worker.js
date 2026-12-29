@@ -20,6 +20,7 @@ self.onmessage = function (e) {
     var onProgress = function (stage, f, i, n) { self.postMessage({ id: m.id, progress: { stage: stage, f: f, i: i, n: n } }); };
     // m.many: кілька крил на одному фото (auto.js 2.2, detectMany) - етап 'wing', i з n областей.
     if (m.image && m.key) { IMG = m.image; IMGKEY = m.key; }
+    if (m.maxCandMs) BMAuto._maxCandMs = m.maxCandMs;   // 1.43.0: межа часу на ділянку для телефона (auto.js 6.0.1)
     BMAuto.ready().then(function () {
       if (m.finish) return BMAuto.manyFinish(m.plan, m.results, m.t0);   // 1.40.0: підсумок скельця у потоці
       if (m.plan) return BMAuto.manyPlan(m.image);
