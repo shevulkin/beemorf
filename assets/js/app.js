@@ -1598,7 +1598,7 @@
     var mk = function (k) { return k === 'ok' ? '<b class="hd-k ok" title="у нормі">✓</b>' : k === 'bad' ? '<b class="hd-k bad" title="поза нормою">✕</b>' : k === 'mid' ? '<b class="hd-k mid" title="на межі">?</b>' : '<b class="hd-k"></b>'; };
     var bar = function (lo, hi, zone, v) { var P = function (x) { return Math.max(0, Math.min(100, 100 * (x - lo) / (hi - lo))).toFixed(1); };
       return '<span class="hd-bar">' + (zone ? '<i class="z" style="left:' + P(zone[0] == null ? lo : zone[0]) + '%;width:' + (P(zone[1] == null ? hi : zone[1]) - P(zone[0] == null ? lo : zone[0])).toFixed(1) + '%"></i>' : '') + (v != null ? '<i class="v" style="left:' + P(v) + '%"></i>' : '') + '</span>'; };
-    var zCi = H.unk ? (H.near ? H.near.b : null) : pb;
+    var pb = H.bands[0] || null, zCi = H.unk ? (H.near ? H.near.b : null) : pb;   // 1.42.1: pb тут не було визначено - висновок «відповідає нормам» падав і зупиняв екран
     var kCi = zCi ? (ci >= zCi[0] && ci <= zCi[1] ? 'ok' : 'bad') : '';
     var rowI = function (ic, name, note, b2, val, k) { return '<div class="hd-r"><span class="hd-ic">' + IC[ic] + '</span><span class="hd-rn">' + name + (note ? ' <small>' + note + '</small>' : '') + '</span>' + b2 + '<span class="hd-rv">' + val + '</span>' + mk(k) + '</div>'; };
     // 1.40.0 (Євген: «в стовпець порівнюй»): кубітальний індекс - рядок на расу: назва, смуга з зеленою зоною норми, норма числом, ✓/✕.
@@ -2701,7 +2701,14 @@
             });
           }, Promise.resolve());
   }
+  /* 1.42.1: помилка в показі результату не має зупиняти розпізнавання й екран (так було з фото 1000033017):
+     ловимо її, пишемо коротко, а обробка йде далі. */
   function render() {
+    try { renderQ(); } catch (e) {
+      try { console.error('render', e); var host = qs('#q-out'); if (host && !qs('.q-rerr', host)) host.insertAdjacentHTML('afterbegin', '<div class="card callout warn q-rerr"><p class="small">Не вдалося показати частину результату. Розпізнавання триває; оновіть сторінку, щоб побачити все.</p></div>'); } catch (e2) {}
+    }
+  }
+  function renderQ() {
     var host = qs('#q-out');
     if (!host) return;
     qSave();
