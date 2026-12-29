@@ -88,9 +88,10 @@
     el.innerHTML = '<div class="bmt-nav" role="group" aria-label="Вимір"></div>' +
       '<div class="bmt-g"><div class="bmt-w"><svg role="group" aria-label="Фото переднього крила бджоли з 19 точками. Корінь праворуч, кінчик ліворуч."></svg></div>' +
       '<div class="bmt-s"><div class="bmt-c bmt-ms" aria-live="polite"></div><div class="bmt-c bmt-pt" aria-live="polite"></div></div></div>' +
+      '<p class="bmt-form"><b>Форма крила</b> - це взаємне розташування всіх 19 точок разом, без розміру й повороту крила. Сайт порівнює його з еталонними крилами і так визначає лінію: поліська бджола (лінія M) чи українська й карпатська (лінія C). <button type="button" class="hd-i" data-hdi="form" aria-label="Докладніше про форму крила">i</button></p>' +
       '<details><summary>Усі 19 точок і джерела</summary><ol>' + D.slice(1).map(function (t, i) {
         var r = roles(i + 1).map(function (x) { return (NAME[x][0] + NAME[x][1]).toLowerCase(); });
-        return '<li>' + t + ' <i>' + (r.length ? 'Для чого: ' + r.join(', ') + ', форма.' : 'Для чого: лише форма.') + '</i></li>';
+        return '<li>' + t + ' <i>' + (r.length ? 'Для чого: ' + r.join(', ') + ' і форма крила.' : 'Для чого: форма крила.') + '</i></li>';
       }).join('') + '</ol><p class="bmt-src">Фото: ' + esc(W.about) + ' <a target="_blank" rel="noopener" href="' + esc(W.link) + '">' + esc(W.linkText) + '</a>. ' +
       'Нумерація і форма: <a target="_blank" rel="noopener" href="https://doi.org/10.1007/s13592-017-0538-y">Nawrocka 2018</a>. ' +
       'Дискоїдальне зміщення: <a target="_blank" rel="noopener" href="https://doi.org/10.1051/apido:2006041">McMullan, Brown 2006</a>.</p></details>';

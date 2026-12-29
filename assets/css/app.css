@@ -1409,4 +1409,5 @@ body.ck-open { overflow: hidden; }
 .hm-wing svg { display: block; width: 100%; height: auto; }
 @media (max-width: 560px) { .hm-wing { width: min(100%, 300px); } }
 /* 1.41.0: точки скрізь - проколи; мале крило на головній теж */
-.bmt-mini circle { r: 3.2px; stroke-width: 1px; }
+.bmt-mini circle { r: 6px; stroke-width: 2px; }
+.bmt .bmt-form{font-size:14px;margin:8px 0 0}

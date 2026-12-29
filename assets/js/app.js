@@ -747,6 +747,12 @@
         '<div class="btns"><button class="btn primary" type="button" id="q-res-go">Продовжити</button><button class="btn" type="button" id="q-res-new">Почати заново</button></div>';
       var out = qs('#q-out'); if (!out) return; out.parentNode.insertBefore(el, out); el._w = w;
       qs('#q-res-go').addEventListener('click', function () { el.remove(); qRestore(w); render(); run(); });
+      if (window.BMAuto && BMAuto.ready) BMAuto.ready().then(function () { var o = oldAuto(w.items); if (!o.length || !el.parentNode) return;
+        var p = document.createElement('p'); p.className = 'small';
+        p.innerHTML = '<b>' + o.length + ' ' + plural(o.length, 'крило', 'крила', 'крил') + '</b> розпізнано попередньою версією ' + esc(autoVerOf(o[0])) + '. Нова версія ' + esc(BMAuto.version) + ' точніше ставить точки на дрібних крилах. Крила, які ви підтвердили чи виправили, лишаться як є. ' +
+          '<button class="btn sm primary" type="button" id="q-res-re">Продовжити й перерахувати</button>';
+        el.insertBefore(p, el.querySelector('.btns'));
+        qs('#q-res-re').addEventListener('click', function () { el.remove(); qRestore(w); qRecompute(); }); }).catch(function () {});
       qs('#q-res-new').addEventListener('click', function () { el.remove(); BMApi.workDel('quick'); });
     });
   }
@@ -1325,8 +1331,9 @@
       var m = o.ind.filter(function (x) { return x.st === 'ok' || x.st === 'bad'; });
       o.met = m.filter(function (x) { return x.st === 'ok'; }).length; o.total = m.length;
       o.ok = o.total > 0 && o.met === o.total; o.noIntl = o.total === 0;
+      o.fit = raceFit(o, E0);
       return o;
-    }).sort(function (a, b) { return (a.noIntl - b.noIntl) || (b.met / (b.total || 1)) - (a.met / (a.total || 1)) || ((a.rc.group || 'ua') === 'ua' ? -1 : 1) - ((b.rc.group || 'ua') === 'ua' ? -1 : 1) || b.total - a.total; });
+    }).sort(function (a, b) { return (a.noIntl - b.noIntl) || (b.met / (b.total || 1)) - (a.met / (a.total || 1)) || (a.fit - b.fit) || ((a.rc.group || 'ua') === 'ua' ? -1 : 1) - ((b.rc.group || 'ua') === 'ua' ? -1 : 1) || b.total - a.total; });
     return { n: n, goe: goe, alp: alp, hi: E0.hi, dsa: dsa, pos: pos, neg: neg, dsN: E0.dsN, rows: rows, races: races,
       hits: races.filter(function (o) { return o.ok; }), check: done.some(function (x) { return x.st === 'check'; }) };
   }
@@ -1341,6 +1348,23 @@
   function mainRows(o) {
     var ua = (o.rc.group || 'ua') !== 'intl', off = o.rows.filter(function (r) { return r.off; });
     return ua && off.length ? off : o.rows.filter(function (r) { return !r.off; });
+  }
+  /* 1.42.0: наскільки близько зразок до раси за всіма виміряними ознаками її основного джерела (КІ, гантельний індекс, частка ДЗ вправо).
+     Для кожної ознаки z = відстань від середини норми в півширинах норми (усередині норми < 1); беремо середнє. Менше - ближче.
+     Використовується лише для порядку рас з однаковою кількістю виконаних норм, сам висновок «відповідає / ні» не змінює. */
+  function zOf(lo, hi, v) {
+    if (v == null || (lo == null && hi == null)) return null;
+    if (lo != null && hi != null) { var h = (hi - lo) / 2 || Math.abs(hi) * 0.05 || 1; return Math.abs(v - (lo + hi) / 2) / h; }
+    var bnd = lo != null ? lo : hi, out = lo != null ? bnd - v : v - bnd, sc = Math.abs(bnd) * 0.1 || 1;
+    return out <= 0 ? 0.5 : 1 + out / sc;
+  }
+  function raceFit(o, E) {
+    var zs = [];
+    mainRows(o).forEach(function (r) { var g = r.g;
+      if (r.hasCi) { var z = zOf(g.ci_min, g.ci_max, r.scale === 'goe' ? E.goe.mean : E.alp.mean); if (z != null) zs.push(z); }
+      if (hasF(g, 'hi') && E.hi.mean != null) zs.push(zOf(g.hi_min, g.hi_max, E.hi.mean));
+      if (DS_ON && r.hasDs && E.dsN) { var zd = g.pos_min != null || g.pos_max != null ? zOf(g.pos_min, g.pos_max, E.pos) : zOf(g.neg_min, g.neg_max, E.neg); if (zd != null) zs.push(zd); } });
+    return zs.length ? zs.reduce(function (a, b) { return a + b; }, 0) / zs.length : 99;
   }
   function raceInd(o, E) {
     var main = mainRows(o), other = o.rows.filter(function (r) { return main.indexOf(r) < 0; }), out = [];
@@ -1481,7 +1505,8 @@
         var p = 0; (o.rc.near || []).forEach(function (k) { p = Math.max(p, pOf[k] || 0); });
         return { o: o, b: b, z: z, p: p };
       }).filter(Boolean);
-      var inside = cand.filter(function (x) { return x.z <= 1; }).sort(function (a, b) { return (b.p - a.p) || (a.z - b.z); });
+      // 1.42.0: порядок «у межах» - за всіма виміряними ознаками (raceFit: КІ, гантельний індекс, ДЗ), форма крила - як підказка (віднімаємо її ймовірність).
+      var inside = cand.filter(function (x) { return x.z <= 1; }).sort(function (a, b) { return ((a.o.fit != null ? a.o.fit : a.z) - a.p) - ((b.o.fit != null ? b.o.fit : b.z) - b.p); });
       near = inside[0] || cand.sort(function (a, b) { return a.z - b.z; })[0] || null;
       H_IN = inside;
     } else H_IN = [];
@@ -1611,7 +1636,7 @@
       '<button type="button" class="hd-i" data-hdi="det" aria-label="Подробиці">i</button></div>' +
       '<div class="hd-body' + (cloud ? ' two' : '') + '"><div>' +
       '<div class="hd-two"><div class="hd-c"><span class="hd-cl2">За нормами</span><b>' + nTxt + '</b><small>' + esc(nSub) + '</small></div>' +
-      '<div class="hd-c"><span class="hd-cl2">За формою крила</span><b>' + fTxt + '</b><small>' + fSub + '</small></div></div>' + agH +
+      '<div class="hd-c"><span class="hd-cl2">За формою крила <button type="button" class="hd-i" data-hdi="form" aria-label="Що таке форма крила">i</button></span><b>' + fTxt + '</b><small>' + fSub + '</small></div></div>' + agH +
       '<div class="hd-rows">' + rows + '</div>' +
       (n > 1 && hy.k !== 'na' ? '<p class="hd-hy hd-' + hy.k + '"><b>' + esc(hy.t) + '</b></p>' : '') + '</div>' + cloud + '</div></div>';
   }
@@ -1682,8 +1707,16 @@
   document.addEventListener('toggle', function () { setTimeout(pinDrawAll, 0); }, true);
   setInterval(function () { if (Object.keys(PINS).length) pinDrawAll(); }, 700);   // показ у прихованому блоці - домалюємо, щойно стане видно
   /* Пояснення за іконкою «i»: коротко, як рахується рядок про помісь. */
+  /* 1.42.0: що таке форма крила і з чим її порівнюємо (звіт 18; еталони - assets/data/wing_model.json, classifier). */
+  var FORM_INFO = '<p><b>Форма крила</b> - це взаємне розташування всіх 19 точок одразу. Розмір і поворот крила прибираємо, тож важить лише, як точки стоять одна відносно одної.</p>' +
+    '<p><b>З чим порівнюємо.</b> З еталонними крилами відкритих баз: Nawrocka et al. 2018 (1832 крила, 187 сімей) і частина Oleksa et al. 2023 (словенські й австрійські карніки, іберійські бджоли). Там 4 лінії (M, C, O, A) і 25 підвидів.</p>' +
+    '<p>Найточніше розрізняють усі 19 точок разом; самих точок кубітального індексу для близьких рас замало. Тому ставимо всі 19.</p>' +
+    '<p><b>Що показує надійно.</b> Лінію: поліську бджолу (лінія M) від української й карпатської (лінія C) форма відрізняє майже завжди.</p>' +
+    '<p><b>Що поки ні.</b> Близькі раси однієї лінії форма розрізняє слабко. Еталонних крил української, карпатської й поліської рас з підтвердженим походженням у відкритих базах немає, тому української від карпатської за формою поки не відрізнити. Расу визначаємо за нормами (кубітальний індекс, дискоїдальне зміщення та інші ознаки), а форма її підтверджує чи ні.</p>' +
+    '<p class="small muted">Щоб розрізняти й наші раси, потрібен власний еталон: 30-50 сімей на расу з підтвердженим походженням, по 10 крил.</p>';
   document.addEventListener('click', function (e) {
     var b = e.target.closest && e.target.closest('[data-hdi]'); if (!b) return;
+    if (b.getAttribute('data-hdi') === 'form') return alertBox('Що таке форма крила', FORM_INFO);
     if (b.getAttribute('data-hdi') === 'why') return alertBox('Чому не виміряно', '<p>' + esc(b.getAttribute('data-t') || '') + '</p>');
     if (b.getAttribute('data-hdi') === 'det') return alertBox('Подробиці результату', HD_DET || '<p>Немає даних.</p>');
     if (b.getAttribute('data-hdi') === 'pts') { alertBox('19 точок на крилі', '<div id="pts-pop"></div>'); var pp = qs('#pts-pop'); if (pp && window.BMPoints) try { BMPoints.mount(pp); } catch (e2) {} return; }
@@ -2351,6 +2384,29 @@
         items: items.map(function (x) { var o = {}; QKEEP.forEach(function (k) { if (x[k] !== undefined) o[k] = x[k]; }); if (o.st === 'run') o.st = 'wait'; return o; }) });
     }, 1500);
   }
+  /* 1.42.0 (розпізнавання 6.0.0, MAJOR: КІ дрібних крил змінюється). Збережена робота могла бути розпізнана старішою версією.
+     Старі й нові виміри в одне середнє не змішуємо: пропонуємо перерахувати фото новою версією. Фото, де людина
+     підтвердила чи виправила точки, не чіпаємо. */
+  function autoMaj(it) { var f = it.info || {}, v = (f.versions || {}).auto || f.version; return v ? parseInt(v, 10) : null; }
+  function autoVerOf(it) { var f = it.info || {}; return (f.versions || {}).auto || f.version || ''; }
+  function curMaj() { return window.BMAuto && BMAuto.version ? parseInt(BMAuto.version, 10) : null; }
+  function humanIt(it) { return !!(it.conf && !it.conf.skip) || it.st === 'fixed' || !!it.manual; }
+  function oldAuto(items) { var c = curMaj(); if (!c) return [];
+    var hum = {}; items.forEach(function (x) { if (humanIt(x)) hum[x.hash] = 1; });   // фото, де людина вже підтвердила чи виправила точки, лишаємо як є
+    return items.filter(function (x) { var m = autoMaj(x); return x.landmarks && m != null && m < c && !hum[x.hash]; }); }
+  function qRecompute() {
+    var old = oldAuto(Q.items), hs = {}; old.forEach(function (x) { hs[x.hash] = 1; });
+    Q.items.forEach(function (x) { if (hs[x.hash] && humanIt(x)) delete hs[x.hash]; });   // на фото є підтверджені людиною крила - фото лишаємо як є
+    var fresh = [];
+    Q.items = Q.items.filter(function (x) {
+      if (!hs[x.hash]) return true;
+      if (x.manyOf && Q.maps) delete Q.maps[x.manyOf];
+      if (hs[x.hash] === 1) { hs[x.hash] = 2; fresh.push({ id: ++Q.seq, file: String(x.file).split(' · ')[0], rel: x.rel || '', src: x.src, blob: x.blob, st: 'wait', hash: x.hash }); }
+      return false; });
+    fresh.forEach(function (it) { it.pct = 0; Q.items.push(it); });
+    Q.run = null; Q.statSig = null; qSave(); render(); run();
+    toast('Перераховую ' + fresh.length + ' ' + plural(fresh.length, 'фото', 'фото', 'фото') + ' новою версією');
+  }
   function qRestore(w) {
     Q.hive = w.hive || {}; Q.hq = w.hq || {};
     Q.ppm = w.ppm || Q.ppm; Q.sample = w.sample || Q.sample; Q.seq = Math.max(Q.seq || 0, w.seq || 0); Q.ack = !!w.ack;
@@ -2412,6 +2468,10 @@
   }
   /* 1.41.0: результат за кожною «одиницею»: вулик (скельця з тим самим номером разом) або окреме скельце без номера.
      Без номерів вуликів результат не ховаємо: кожне скельце має свій повний висновок; номер потрібен лише, щоб обʼєднати скельця одного вулика. */
+  function mixNote() {
+    var o = oldAuto(Q.items); if (!o.length) return '';
+    return '<div class="card callout q-mix"><p class="small"><b>' + o.length + ' ' + plural(o.length, 'крило', 'крила', 'крил') + '</b> розпізнано попередньою версією (' + esc(autoVerOf(o[0])) + '), решту - новою ' + esc(BMAuto.version) + '. Щоб не змішувати їх в одному середньому, перерахуйте. <button class="btn sm primary" type="button" id="q-recomp">Перерахувати</button></p></div>';
+  }
   function unitsAll() {
     var U = hiveList().map(function (h) { return { key: 'h:' + h, label: 'Вулик ' + h, t: function (x) { return hiveOf(x) === h; } }; }), seen = {}, lone = false;
     Q.items.forEach(function (x) { if (x.demo || hiveOf(x)) return;
@@ -2431,7 +2491,7 @@
     if (U.length < 2) return hiveTabs() + summary(hiveFilter(done));
     var cu = unitCur(U);
     var rows = U.map(function (u) { var e = unitEval(u, done), H = e.H, c = H && H.c, lin = c && c.lineage[0];
-      var race = !H ? '<span class="muted">немає крил з точками</span>' : H.unk ? ((H.inside || []).length ? 'у межах: ' + H.inside.slice(0, 2).map(function (x) { return '<i>' + esc(x.o.rc.name) + '</i>'; }).join(', ') : 'українським нормам не відповідає') : esc(raceUk(H.best.rc));
+      var race = !H ? '<span class="muted">' + (e.n ? 'раса не визначена' : 'немає крил з точками') + '</span>' : H.unk ? ((H.inside || []).length ? 'у межах: ' + H.inside.slice(0, 2).map(function (x) { return '<i>' + esc(x.o.rc.name) + '</i>'; }).join(', ') : 'українським нормам не відповідає') : esc(raceUk(H.best.rc));
       return '<tr class="u-row' + (u === cu ? ' on' : '') + '" data-usel="' + esc(u.key) + '"><th>' + esc(u.label) +
         (u.hash ? ' <label class="u-hv small" onclick="event.stopPropagation()">вулик <input class="u-hvin" data-hh="' + esc(u.hash) + '" inputmode="numeric" maxlength="20" placeholder="№"></label>' : '') + '</th>' +
         '<td class="num">' + e.n + '</td><td class="num">' + (e.ci != null ? fmt(e.ci, 2) : '–') + '</td><td>' + race + (e.quick && H ? ' <span class="small muted">попередньо</span>' : '') + '</td>' +
@@ -2655,7 +2715,7 @@
       (single() ? '<label for="q-file" class="btn sm primary">Інше фото</label>' :
       '<label for="q-file" class="btn sm primary">' + L('+ Додати фото', '+ Add photos') + '</label><label for="q-dir" class="btn sm">' + L('+ Папка', '+ Folder') + '</label>') +
       '<button class="btn sm" id="q-opts-t">' + L('Масштаб і код', 'Scale and code') + '</button><button class="btn sm danger" id="q-clear">' + L('Очистити', 'Clear') + '</button></div></div>' +
-      progress() + unitsBlock(done) + checkBar() + hivePanel() + (oneMode() ? oneCard() : resTable(done)) + mapsBlock() + qWhen(done) + statsBox() +
+      progress() + mixNote() + unitsBlock(done) + checkBar() + hivePanel() + (oneMode() ? oneCard() : resTable(done)) + mapsBlock() + qWhen(done) + statsBox() +
       (single() ? '<div class="card"><p class="small">' + esc(SINGLE_NOTE) + ' <a href="' + loginHref() + '">Увійти й попросити доступ</a></p></div>' : '') +
       (done.length && !single() ? '<div class="card q-exp"><b>' + L('Вивантажити:', 'Download:') + '</b> ' +
         '<button class="btn sm primary" id="q-xlsx">' + L('Excel за методикою', 'Excel (methodology template)') + '</button>' +
@@ -2707,6 +2767,7 @@
     function b(id, fn) { var el = qs('#' + id, host); if (el) el.addEventListener('click', fn); }
     b('q-full', function () { Q.full = !Q.full; render(); });
     b('q-ack', function () { Q.ack = true; render(); });
+    b('q-recomp', function () { qRecompute(); });
     b('q-nostat', function () { lsSet('bm-nostats', statOff() ? null : '1'); Q.statSig = null; render(); });
     statsKick();
     b('q-opts-t', function () { Q.optsShown = !Q.optsShown; var o = qs('#q-opts'); if (o) { o.hidden = !Q.optsShown; o.open = Q.optsShown; } });

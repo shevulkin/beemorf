@@ -16,7 +16,7 @@
   var MODEL = null, loading = null;
   // Версія модуля (MAJOR.MINOR.PATCH). MAJOR — змінилися точки чи визначення раси (старі й нові виміри не порівнювати без перерахунку);
   // MINOR — додано можливість без зміни попередніх результатів; PATCH — дрібне виправлення. Історія — CHANGELOG.md.
-  var VERSION = '5.0.1';
+  var VERSION = '6.0.0';
   function versions() { return { auto: VERSION, model: MODEL && MODEL.semver || null, nn: NN && NN.semver || null, ref: REF && REF.semver || null }; }
   var CANW = 900, FIXWEAK = !(global.BMAuto && global.BMAuto.noFixWeak);
 
@@ -1371,6 +1371,7 @@
     if (SMN) return Promise.resolve(SMN);
     if (!smnLoading) smnLoading = fetch(smallUrl()).then(function (r) { if (!r.ok) throw new Error('wing_small.json'); return r.json(); }).then(function (j) {
       var cv = function (L) { return { cin: L.cin, cout: L.cout, s: L.s, d: L.d, W: f16(L.w), B: f16(L.b) }; };
+      if (j.ciref) SCIR = cirPrep(j.ciref);
       SMN = { version: j.version, e1: j.e1.map(cv), e2: j.e2.map(cv), e3: j.e3.map(cv), ctx: j.ctx.map(cv), u2: cv(j.u2), u1: cv(j.u1), head: { cin: j.head.cin, cout: j.head.cout, W: f16(j.head.w), B: f16(j.head.b) } };
       return SMN;
     });
@@ -1412,6 +1413,49 @@
     }
     var pm = pk.reduce(function (s, v) { return s + v; }, 0) / 19;
     return { pts: pts, peaks: pk, peakMean: pm, sd: shapeDist(pts), spanPx: Math.hypot(pts[18][0] - pts[16][0], pts[18][1] - pts[16][1]) };
+  }
+
+  // 6.0.0: уточнювач точок 1, 2, 4 після малої мережі (wing_small.json → ciref). Мала мережа «стискає» КІ до середнього
+  // (нахил 0,5–0,6 на відкладених сім'ях), уточнювач дивиться на вирізку 96×96 навколо цих точок у природній роздільності.
+  // Перевірка на 4 незалежних наборах (Oleksa 49 / 32 / 81 сім'я, Сербія Kaur 2023 56 сімей): нахил 0,57–0,76 → 0,75–0,85,
+  // похибка КІ крила медіана 5,6–6,9 → 4,4–5,5 %. Критерій (нахил ≥0,85 і p90 ≤7 %) виконано не на всіх наборах.
+  var SCIR = null;
+  function cirPrep(j) { var cv = function (L) { return { cin: L.cin, cout: L.cout, s: L.s, d: L.d, W: f16(L.w), B: f16(L.b) }; };
+    return { fr: j.fr, iters: j.iters, n: j.input, e1: j.e1.map(cv), e2: j.e2.map(cv), e3: j.e3.map(cv), ctx: j.ctx.map(cv), u2: cv(j.u2), u1: cv(j.u1), head: { cin: j.head.cin, cout: j.head.cout, W: f16(j.head.w), B: f16(j.head.b) } }; }
+  function cirForward(inp) { // inp: Float32Array 96×96, нормалізований; повертає 3 точки (x, y) у пікселях вирізки (soft-argmax)
+    var M = SCIR, N = M.n, run = function (t, Ls) { Ls.forEach(function (L) { t = conv3(t.x, t.C, t.H, t.W, L); }); return t; };
+    var a = run({ x: inp, C: 1, H: N, W: N }, M.e1), b = run(a, M.e2), c = run(run(b, M.e3), M.ctx);
+    c = smUp(c); b = conv3(smCat(c, b).x, c.C + b.C, b.H, b.W, M.u2); b = smUp(b); var u = conv3(smCat(b, a).x, b.C + a.C, a.H, a.W, M.u1);
+    var n = u.H * u.W, hd = M.head, out = [];
+    for (var o = 0; o < hd.cout; o++) { var h = new Float64Array(n), q, ci; for (q = 0; q < n; q++) h[q] = hd.B[o];
+      for (ci = 0; ci < hd.cin; ci++) { var w = hd.W[o * hd.cin + ci], ib = ci * n; for (q = 0; q < n; q++) h[q] += w * u.x[ib + q]; }
+      var mx = -1e30; for (q = 0; q < n; q++) if (h[q] > mx) mx = h[q];
+      var s = 0, sx = 0, sy = 0; for (q = 0; q < n; q++) { var e = Math.exp(h[q] - mx), y = Math.floor(q / u.W); s += e; sx += e * (q - y * u.W); sy += e * y; }
+      out.push([sx / s, sy / s]); }
+    return out;
+  }
+  function smallCi(g0, P, info) { // точки малої мережі → уточнені 1, 2, 4 (якщо уточнювач є в wing_small.json)
+    if (api._noCiRef) return P; var R = null; try { R = cirRefine(g0, P); } catch (e) { R = null; }
+    if (!R || R.some(function (p, i) { return p && !(isFinite(p[0]) && isFinite(p[1])); })) return P;
+    if (info && info.nn) info.nn.ciRefine = true; return R;
+  }
+  function cirRefine(g0, P) {
+    if (!SCIR || !P || !P[0] || !P[1] || !P[3] || !P[16] || !P[18]) return null;
+    var dx = P[16][0] - P[18][0], dy = P[16][1] - P[18][1], ang = Math.atan2(dy, dx), span = Math.hypot(dx, dy);
+    if (!(span > 20)) return null;
+    var vx = P[0][0] - P[18][0], vy = P[0][1] - P[18][1], mv = (dx * vy - dy * vx) > 0 ? -1 : 1, N = SCIR.n, side = SCIR.fr * span, sc = side / N, ca = Math.cos(ang), sa = Math.sin(ang);
+    var cx = (P[0][0] + P[1][0] + P[3][0]) / 3, cy = (P[0][1] + P[1][1] + P[3][1]) / 3, R = null;
+    for (var it = 0; it < SCIR.iters; it++) {
+      var map = function (x, y) { var u = (x + 0.5 - N / 2) * sc, v = mv * (y + 0.5 - N / 2) * sc; return [cx + u * ca - v * sa - 0.5, cy + u * sa + v * ca - 0.5]; };
+      var inp = new Float32Array(N * N), m = 0, sd = 0, i;
+      for (var y = 0; y < N; y++) for (var x = 0; x < N; x++) { var p = map(x, y); inp[y * N + x] = bilin(g0, p[0], p[1]) / 255; }
+      for (i = 0; i < N * N; i++) m += inp[i]; m /= N * N; for (i = 0; i < N * N; i++) sd += (inp[i] - m) * (inp[i] - m); sd = Math.sqrt(sd / (N * N - 1));
+      for (i = 0; i < N * N; i++) inp[i] = (inp[i] - m) / (sd + 1e-3);
+      // soft-argmax дає (x, y) у вирізці; у знімок — як у навчанні: A·t − 0,5
+      R = cirForward(inp).map(function (t) { var q = map(t[0], t[1]); return [q[0] - 0.5, q[1] - 0.5]; });
+      cx = (R[0][0] + R[1][0] + R[2][0]) / 3; cy = (R[0][1] + R[1][1] + R[2][1]) / 3;
+    }
+    var out = P.map(function (p) { return p ? p.slice() : p; }); out[0] = R[0]; out[1] = R[1]; out[3] = R[2]; return out;
   }
 
   // Оцінка положень точок, яких немає в кадрі (vis[i] = false), за моделлю форми й видимими точками.
@@ -1765,7 +1809,8 @@
           raceNote: 'Точки поставила мала мережа для дрібних крил: лише швидка перевірка.' };
         info.rotated = { angleDeg: +(((cd.ang * 180 / Math.PI) % 360 + 360) % 360).toFixed(1), upscale: 1 };
         lowRes(info);
-        return { landmarks: q.pts, landmarksMeasure: q.pts, raceOk: false, reliable: false, info: info, box: null };
+        var rp = smallCi(grayOf(imageData), q.pts, info);
+        return { landmarks: rp, landmarksMeasure: rp, raceOk: false, reliable: false, info: info, box: null };
       }, function () { return null; }).then(function (r) { return r || noPts(); });
       return b ? withPts(b) : noPts();
     });
@@ -1804,7 +1849,7 @@
         raceNote: 'Точки поставила мала мережа для дрібних крил: лише швидка перевірка.' };
       info.rotated = { angleDeg: +(((cd.ang * 180 / Math.PI) % 360 + 360) % 360).toFixed(1), upscale: 1 };
       lowRes(info);
-      var xs = q.pts; return { landmarks: q.pts, landmarksMeasure: q.pts, raceOk: false, reliable: false, info: info,
+      var xs = smallCi(grayOf(imageData), q.pts, info); return { landmarks: xs, landmarksMeasure: xs, raceOk: false, reliable: false, info: info,
         box: [Math.min.apply(null, xs.map(function (p) { return p[0]; })), Math.min.apply(null, xs.map(function (p) { return p[1]; })), Math.max.apply(null, xs.map(function (p) { return p[0]; })), Math.max.apply(null, xs.map(function (p) { return p[1]; }))].map(Math.round) };
     }, function () { return null; });
   }
@@ -2057,7 +2102,7 @@
     var fx = a.axis === 'x' ? 1 / a.factor : 1, fy = a.axis === 'y' ? 1 / a.factor : 1;
     return L.map(function (p) { return p ? [(p[0] + 0.5) * fx - 0.5, (p[1] + 0.5) * fy - 0.5] : null; }); };
   api._diag = function (imageData) { return ready().then(nnReady).then(function () { var g0 = toGray(imageData); return diagMetrics(g0, nnDetect(g0)); }); };
-  api._smacc = SMACC; api._smallDetect = function (id, cd) { return ready().then(smallReady).then(function () { return smallDetect(toGray(id), cd); }); }; api.manyPlan = manyPlan; api.manyOne = manyOne; api.manyFinish = manyFinishApi; api.refReady = refReady; api._sub = function (keep) { return subsetModel(keep); };
+  api._cirRefine = function (id, P) { return ready().then(smallReady).then(function () { return cirRefine(toGray(id), P); }); }; api._smacc = SMACC; api._smallDetect = function (id, cd) { return ready().then(smallReady).then(function () { return smallDetect(toGray(id), cd); }); }; api.manyPlan = manyPlan; api.manyOne = manyOne; api.manyFinish = manyFinishApi; api.refReady = refReady; api._sub = function (keep) { return subsetModel(keep); };
   api._smallReady = function () { return smallReady(); }; api._smallForward = function (i) { return smallForward(i); };
   api._wingCands = function (id) { return ready().then(function () { return wingCands(toGray(id), 30); }); }; api._rotDetect = function (id, cd, o) { return ready().then(function () { return rotDetect(id, cd, o || {}); }); };
   api._rotCrop = function (id, cd, a) { return rotCrop(id, cd, a); };
