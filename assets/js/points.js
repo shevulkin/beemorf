@@ -1,185 +1,192 @@
-"use strict";
-var __spreadArray = (this && this.__spreadArray) || function (to, from, pack) {
-    if (pack || arguments.length === 2) for (var i = 0, l = from.length, ar; i < l; i++) {
-        if (ar || !(i in from)) {
-            if (!ar) ar = Array.prototype.slice.call(from, 0, i);
-            ar[i] = from[i];
-        }
+/*
+ * «19 точок на крилі»: фото справжнього крила, точки й виміри поверх нього. Версія 2.0.0.
+ * BMPoints.mount(el[, {wing: {...}}])  інтерактивний блок;
+ * BMPoints.mini(el[, {wing: {...}}])   мале крило з точками, без номерів і без дій.
+ * Щоб поставити інше крило, замініть лише WING (див. README.md). ES5.
+ */
+(function (root) {
+  'use strict';
+  var me = document.currentScript, BASE = me && me.src ? me.src.replace(/[^\/]*(\?.*)?$/, '') : '';
+
+  var WING = {
+    img: BASE + '../demo/wing-points.webp', // фото: корінь праворуч, товста жилка зверху
+    w: 942, h: 348,                         // розмір, у якому подано координати (саме фото вдвічі більше)
+    // точки 1-19 у порядку IdentiFly, y згори вниз
+    points: [[206, 183], [228, 182], [268, 93], [270, 153], [291, 233], [341, 81], [403, 41], [385, 67], [430, 98], [396, 127],
+      [443, 154], [454, 198], [468, 232], [468, 46], [510, 80], [599, 115], [637, 114], [646, 147], [71, 115]],
+    tip: [5, 168], base: [872, 54],         // кінчик і корінь, лише для пунктиру довжини
+    about: 'Праве переднє крило робочої бджоли, Угорщина, 2018. Раса в джерелі не вказана.',
+    link: 'https://doi.org/10.5281/zenodo.7244070', linkText: 'Відкрита база крил, HU-0019-000940-R'
+  };
+
+  var D = ['',
+    'Нижній кут 3-ї кубітальної комірки з боку кінчика. Сюди спускається жилка від точки 3.',
+    'Нижній край 3-ї кубітальної комірки. Звідси вниз іде жилка до точки 5.',
+    'Нижня жилка радіальної комірки. Звідси вниз відходить жилка до точки 1.',
+    'Низ межі між 2-ю і 3-ю кубітальними комірками. Сюди спускається жилка від точки 6.',
+    'Нижній кут дискоїдальної комірки. Тут сходяться жилки від точок 2 і 12.',
+    'Нижня жилка радіальної комірки. Звідси вниз відходить жилка до точки 4.',
+    'Кінець радіальної комірки з боку кореня, на товстій жилці переднього краю.',
+    'Нижній кут радіальної комірки, під точкою 7. Звідси вниз відходить жилка до точки 9.',
+    'Низ межі між 1-ю і 2-ю кубітальними комірками. Тут сходяться жилки від точок 8, 10 і 15.',
+    'Верхній кут дискоїдальної комірки з боку кореня. Тут сходяться жилки від точок 4, 9 і 11.',
+    'Бік дискоїдальної комірки, звернений до кореня. Тут сходяться жилки від точок 10, 12 і 16.',
+    'Нижній кут дискоїдальної комірки з боку кореня. Тут сходяться жилки від точок 5, 11 і 13.',
+    'Біля нижнього краю крила. Тут жилка від точки 12 сходиться з довгою жилкою від точки 18.',
+    'Товста жилка переднього краю. Звідси вниз відходить жилка до точки 15.',
+    'Нижній кут 1-ї кубітальної комірки з боку кореня. Тут сходяться жилки від точок 9, 14 і 16.',
+    'Середня частина крила ближче до кореня. Тут сходяться жилки від точок 11, 15 і 17.',
+    'Поздовжня жилка ближче до кореня. Звідси вниз іде коротка перемичка до точки 18.',
+    'Нижня поздовжня жилка, під точкою 17. Звідси жилка йде до точки 13.',
+    'Кінець радіальної комірки з боку кінчика крила.'];
+  // роль точки у вимірі
+  var R = {
+    ki: { 1: 'кінець b', 2: 'спільна для a і b', 4: 'кінець a' },
+    ds: { 3: 'перпендикуляр', 5: 'з якого боку', 7: 'кінець лінії', 19: 'кінець лінії' },
+    ha: { 1: 'нижня відстань', 4: 'нижня відстань', 3: 'верхня відстань', 6: 'верхня відстань' }
+  };
+  var ORDER = ['ki', 'ds', 'ha', 'le', 'fo'];
+  var NAME = { ki: ['Кубітальний', ' індекс'], ds: ['Дискоїдальне', ' зміщення'], ha: ['Гантельний', ' індекс'], le: ['Довжина', ' крила'], fo: ['Форма', ' крила'] };
+  // куди зсунути номер від точки, пікселі екрана
+  var OFF = [0, [-9, 4], [4, 15], [-2, -7], [10, 10], [10, 11], [-1, -7], [0, -8], [-3, 16], [7, 14], [-7, 14], [-9, 12], [12, 4], [10, 12], [2, -8], [8, -4], [-3, -7], [7, -7], [9, 12], [-10, -1]];
+  var CELLS = [[190, 82, 'радіальна'], [462, 74, '1-ша'], [362, 111, '2-га'], [268, 126, '3-тя'], [350, 186, 'дискоїдальна']];
+  var NET = [[19, 3], [3, 6], [6, 8], [8, 7], [3, 1], [1, 2], [2, 4], [4, 6], [4, 10], [2, 5], [5, 12], [8, 9], [9, 10], [9, 15], [10, 11], [11, 12], [12, 13], [13, 18], [17, 18], [16, 17], [15, 16], [14, 15], [11, 16], [7, 14], [19, 7]];
+  var GOLD = '#d97a00', BLUE = '#0a6f94', INK = '#1a1a1a', SOFT = '#5d564b', UID = 0;
+
+  function dist(a, b) { return Math.sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1])); }
+  function num(x, k) { return x.toFixed(k).replace('.', ','); }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function wingOf(o) { var w = {}, k; for (k in WING) w[k] = WING[k]; if (o && o.wing) for (k in o.wing) w[k] = o.wing[k]; return w; }
+
+  /* Ті самі формули, що в assets/js/wing.js. */
+  function calc(W) {
+    var P = [null].concat(W.points), L = dist(P[7], P[19]) || 1;
+    var u = [(P[19][0] - P[7][0]) / L, (P[19][1] - P[7][1]) / L], q = [u[1], -u[0]];
+    if (q[1] < 0) q = [-q[0], -q[1]];
+    var v = [P[5][0] - P[3][0], P[5][1] - P[3][1]], al = v[0] * u[0] + v[1] * u[1], ac = v[0] * q[0] + v[1] * q[1];
+    return { P: P, q: q, ac: ac, up: (P[19][0] - P[3][0]) * q[0] + (P[19][1] - P[3][1]) * q[1],
+      ang: Math.atan2(al, Math.abs(ac)) * 180 / Math.PI, a: dist(P[2], P[4]), b: dist(P[1], P[2]), h: dist(P[1], P[4]) / dist(P[3], P[6]) };
+  }
+
+  function texts(C) {
+    return {
+      ki: { p: [1, 2, 4], w: 'У скільки разів відрізок a (2–4) довший за b (1–2).', y: 'Головний класичний показник раси: у поліської менший, у карпатської більший.',
+        v: num(C.a / C.b, 2), x: ' (за Алпатовим ' + num(100 * C.b / C.a, 0) + '\u00a0%)' },
+      ds: { p: [3, 5, 7, 19], w: 'З якого боку від перпендикуляра до лінії 19–7 лежить точка 5: до кінчика «+», до кореня «−».', y: 'У карпатської та української зазвичай «+», у поліської «−».',
+        v: (C.ang > 0 ? '+' : '−') + num(Math.abs(C.ang), 1) + '°', n: 'Поки попередньо: автоматичне значення у висновок про расу не входить.' },
+      ha: { p: [1, 3, 4, 6], w: 'Відстань 1–4 поділити на відстань 3–6.', y: 'Допомагає відрізнити темну лісову бджолу: у неї нижчий за 0,923.',
+        v: num(C.h, 2), n: 'Формула попередня, у висновок не входить.' },
+      le: { p: [], w: 'Відстань від кореня до кінчика крила, у міліметрах.', y: 'Показує розмір бджоли. Залежить також від комірки стільника й сезону.',
+        n: 'Міряють окремо: серед 19 точок кореня й кінчика немає.' },
+      fo: { p: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19], w: 'Взаємне розташування всіх 19 точок, без урахування розміру й повороту крила.', y: 'Найточніша ознака за крилом: визначає еволюційну лінію і підвид.' }
+    };
+  }
+
+  function mount(el, opts) {
+    var W = wingOf(opts), C = calc(W), P = C.P, T = texts(C), m = 'ki', p = 2, id = 'bmt' + (++UID), lw = 0;
+    el.classList.add('bmt');
+    el.innerHTML = '<div class="bmt-nav" role="group" aria-label="Вимір"></div>' +
+      '<div class="bmt-g"><div class="bmt-w"><svg role="group" aria-label="Фото переднього крила бджоли з 19 точками. Корінь праворуч, кінчик ліворуч."></svg></div>' +
+      '<div class="bmt-s"><div class="bmt-c bmt-ms" aria-live="polite"></div><div class="bmt-c bmt-pt" aria-live="polite"></div></div></div>' +
+      '<details><summary>Усі 19 точок і джерела</summary><ol>' + D.slice(1).map(function (t, i) {
+        var r = roles(i + 1).map(function (x) { return (NAME[x][0] + NAME[x][1]).toLowerCase(); });
+        return '<li>' + t + ' <i>' + (r.length ? 'Для чого: ' + r.join(', ') + ', форма.' : 'Для чого: лише форма.') + '</i></li>';
+      }).join('') + '</ol><p class="bmt-src">Фото: ' + esc(W.about) + ' <a target="_blank" rel="noopener" href="' + esc(W.link) + '">' + esc(W.linkText) + '</a>. ' +
+      'Нумерація і форма: <a target="_blank" rel="noopener" href="https://doi.org/10.1007/s13592-017-0538-y">Nawrocka 2018</a>. ' +
+      'Дискоїдальне зміщення: <a target="_blank" rel="noopener" href="https://doi.org/10.1051/apido:2006041">McMullan, Brown 2006</a>.</p></details>';
+    var svg = el.querySelector('svg'), nav = el.querySelector('.bmt-nav'), ms = el.querySelector('.bmt-ms'), pt = el.querySelector('.bmt-pt');
+
+    function roles(i) { return ['ki', 'ds', 'ha'].filter(function (x) { return R[x][i]; }); }
+
+    function draw() {
+      var cw = svg.clientWidth || 340, small = cw < 520, H = m === 'ki' ? W.h + 32 : W.h, k = W.w / cw, fs = small ? 11 : 13;
+      function z(t) { return +(t * k).toFixed(2); }
+      function line(a, b, col, w, dash) { return '<line x1="' + a[0] + '" y1="' + a[1] + '" x2="' + b[0] + '" y2="' + b[1] + '" stroke="' + col + '" stroke-width="' + w + '" stroke-linecap="round"' + (dash ? ' stroke-dasharray="' + dash + '"' : '') + '/>'; }
+      function text(x, y, s, size, col, an) { return '<text x="' + x + '" y="' + y + '" font-size="' + size + '" stroke-width="' + (size * .28).toFixed(2) + '" fill="' + col + '" text-anchor="' + (an || 'middle') + '">' + s + '</text>'; }
+      svg.setAttribute('viewBox', '0 ' + (-z(4)) + ' ' + W.w + ' ' + (H + z(4)));
+      var image = '<image href="' + esc(W.img) + '" width="' + W.w + '" height="' + W.h + '" preserveAspectRatio="none"/>';
+      var o = image, lw2 = z(small ? 1.6 : 2), i;
+      if (cw >= 640) CELLS.forEach(function (c) { if (m === 'ds' && c[2] !== 'дискоїдальна' || m === 'ha' && c[2] === '3-тя' || m === 'le' || m === 'ki' && c[2] === '3-тя') return; o += text(c[0], c[1], c[2], z(11.5), SOFT); });
+      if (m === 'ki') o += line(P[2], P[4], GOLD, lw2) + line(P[1], P[2], BLUE, lw2);
+      if (m === 'ds') {
+        var f = [P[3][0] + C.q[0] * (C.ac + 22), P[3][1] + C.q[1] * (C.ac + 22)], t = [P[3][0] + C.q[0] * (C.up - 8), P[3][1] + C.q[1] * (C.up - 8)];
+        o += line(P[19], P[7], GOLD, lw2) + line(t, f, BLUE, lw2, z(5) + ' ' + z(4)) + line(P[3], P[5], GOLD, lw2) +
+          text(P[5][0] - z(10), f[1] + z(8), '+', z(17), GOLD) + text(f[0] + z(10), f[1] + z(8), '−', z(17), BLUE);
+      }
+      if (m === 'ha') o += line(P[1], P[4], GOLD, lw2) + line(P[3], P[6], BLUE, lw2);
+      if (m === 'le') o += line(W.tip, W.base, BLUE, lw2, z(6) + ' ' + z(5));
+      if (m === 'fo') NET.forEach(function (e) { o += line(P[e[0]], P[e[1]], GOLD, z(1)); });
+      o += text(W.w - z(4), 118 + z(2), 'корінь', z(fs), SOFT, 'end') + text(z(4), W.h - z(4), 'кінчик', z(fs), SOFT, 'start');
+      for (i = 1; i < P.length; i++) {
+        var on = T[m].p.indexOf(i) >= 0, sel = i === p, f2 = OFF[i];
+        if (m === 'ds' && i === 5) f2 = [17, 1]; if (m === 'ds' && i === 4) f2 = [14, 4]; if (m === 'ds' && i === 3) f2 = [-10, 13];
+        o += '<g class="pt" data-i="' + i + '" tabindex="0" role="button" aria-label="Точка ' + i + '"><circle class="ring" cx="' + P[i][0] + '" cy="' + P[i][1] + '" r="' + z(small ? 6 : 8) + '" fill="transparent" stroke="' + (sel ? INK : 'none') + '" stroke-width="' + z(1.3) + '"/>' +
+          '<circle cx="' + P[i][0] + '" cy="' + P[i][1] + '" r="' + z((on ? 2.6 : 1.9) + (sel ? .7 : 0) + (small ? 0 : .6)) + '" fill="' + (on ? GOLD : INK) + '" stroke="#fff" stroke-width="' + z(.8) + '"/>' +
+          text(P[i][0] + z(f2[0]), P[i][1] + z(f2[1]), i, z(fs), on || sel ? INK : SOFT) + '</g>';
+      }
+      if (m === 'ki') {
+        // збільшення: відрізки a і b на телефоні інакше завбільшки з точку
+        var bx = 596, by = 216, bw = W.w - bx - 3, bh = H - by - 3, s = 3.5, cx = (P[1][0] + P[4][0]) / 2, cy = (P[1][1] + P[4][1]) / 2 + (small ? 5 : 1);
+        var g = function (q) { return [+(bx + bw / 2 + (q[0] - cx) * s).toFixed(1), +(by + bh / 2 + (q[1] - cy) * s).toFixed(1)]; }, A = g(P[1]), B = g(P[2]), E = g(P[4]);
+        var sw = bw / s, sh = bh / s;
+        o += '<rect x="' + (cx - sw / 2) + '" y="' + (cy - sh / 2) + '" width="' + sw + '" height="' + sh + '" rx="4" fill="none" stroke="' + SOFT + '" stroke-width="' + z(.8) + '"/>' +
+          '<clipPath id="' + id + 'c"><rect x="' + bx + '" y="' + by + '" width="' + bw + '" height="' + bh + '" rx="12"/></clipPath><g clip-path="url(#' + id + 'c)"><rect x="' + bx + '" y="' + by + '" width="' + bw + '" height="' + bh + '" fill="#fff"/>' +
+          '<g transform="translate(' + (bx + bw / 2 - cx * s) + ' ' + (by + bh / 2 - cy * s) + ') scale(' + s + ')">' + image + '</g></g>' +
+          '<rect x="' + bx + '" y="' + by + '" width="' + bw + '" height="' + bh + '" rx="12" fill="none" stroke="' + SOFT + '" stroke-width="' + z(.8) + '"/>' +
+          line(B, E, GOLD, z(2)) + line(A, B, BLUE, z(2)) +
+          [A, B, E].map(function (q) { return '<circle cx="' + q[0] + '" cy="' + q[1] + '" r="' + z(3) + '" fill="' + GOLD + '" stroke="#fff" stroke-width="' + z(.8) + '"/>'; }).join('') +
+          text(A[0] - z(9), A[1] + z(4), 1, z(fs), INK) + text(B[0] + z(1), B[1] + z(14), 2, z(fs), INK) + text(E[0] + z(10), E[1] + z(2), 4, z(fs), INK) +
+          text((A[0] + B[0]) / 2, A[1] - z(5), 'b', z(fs + 3), BLUE) + text((B[0] + E[0]) / 2 + z(8), (B[1] + E[1]) / 2 + z(10), 'a', z(fs + 3), GOLD);
+      }
+      svg.innerHTML = o;
     }
-    return to.concat(ar || Array.prototype.slice.call(from));
-};
-// @ts-nocheck
-(function () {
-    'use strict';
-    var HTML = "<div class=\"bmt-nav\" id=\"bmt-nav\" role=\"group\" aria-label=\"Вимір\"></div><div class=\"bmt-g\"><div class=\"bmt-w\"><svg id=\"bmt-v\" role=\"group\" aria-label=\"Переднє крило бджоли з 19 точками. Корінь праворуч, кінчик ліворуч.\"></svg></div><div class=\"bmt-s\"><section id=\"bmt-ms\" aria-live=\"polite\"></section><section id=\"bmt-pt\" aria-live=\"polite\"></section></div></div><details><summary>Усі 19 точок списком</summary><ol id=\"bmt-all\"></ol></details><p class=\"bmt-src\">Крило намальовано за справжнім правим крилом робочої бджоли з відкритої бази (Молдова, проба MD-0001; <a target=\"_blank\" rel=\"noopener\" href=\"https://doi.org/10.5281/zenodo.7244070\">Zenodo 7244070</a>, <a target=\"_blank\" rel=\"noopener\" href=\"https://doi.org/10.1093/gigascience/giad019\">Oleksa 2023</a>). Нумерація і форма: <a target=\"_blank\" rel=\"noopener\" href=\"https://doi.org/10.1007/s13592-017-0538-y\">Nawrocka 2018</a>. Дискоїдальне зміщення: <a target=\"_blank\" rel=\"noopener\" href=\"https://doi.org/10.1051/apido:2006041\">McMullan, Brown 2006</a>. Формули: методичка 09 і код BeeMorf.</p>";
-    var focus = function (e) { if (e)
-        try {
-            e.focus({ preventScroll: true });
-        }
-        catch (x) {
-            e.focus();
-        } };
-    function mount(root) {
-        root.classList.add('bmt');
-        root.innerHTML = HTML;
-        var $ = function (i) { return root.querySelector('#bmt-' + i); };
-        // координати точок на зображенні MD-0001
-        var P = [0, [422.5, 306.5], [466.5, 310.5], [568.5, 130.5], [560.5, 252.5], [590.5, 422.5], [706.5, 116.5], [822.5, 46.5], [788.5, 94.5], [862.5, 168.5], [812.5, 210.5], [900.5, 280.5], [920.5, 364.5], [956.5, 434.5], [950.5, 64.5], [1042.5, 146.5], [1204.5, 226.5], [1278.5, 236.5], [1290.5, 304.5], [172.5, 160.5]];
-        var d = function (a, b) { return Math.hypot(P[a][0] - P[b][0], P[a][1] - P[b][1]); }, n = function (x, k) { return x.toFixed(k).replace('.', ','); };
-        // дискоїдальне зміщення: як у wing.js сайту
-        var L = d(7, 19), u = [(P[19][0] - P[7][0]) / L, (P[19][1] - P[7][1]) / L], q = [-u[1], u[0]].map(function (t) { return -t; });
-        var v5 = [P[5][0] - P[3][0], P[5][1] - P[3][1]], al = v5[0] * u[0] + v5[1] * u[1], ac = v5[0] * q[0] + v5[1] * q[1];
-        var ang = Math.atan2(al, Math.abs(ac)) * 180 / Math.PI;
-        var up = (P[19][0] - P[3][0]) * q[0] + (P[19][1] - P[3][1]) * q[1];
-        var at = function (t) { return [P[3][0] + q[0] * t, P[3][1] + q[1] * t]; };
-        var M = {
-            ki: { t: 'Кубітальний індекс', p: [1, 2, 4], w: 'Показує, у скільки разів довгий відрізок a (2–4) більший за короткий b (1–2).', y: 'Навіщо: це головний класичний показник раси. У поліської він менший, у карпатської більший.', f: "\u0434\u043E\u0432\u0436\u0438\u043D\u0430 a : \u0434\u043E\u0432\u0436\u0438\u043D\u0430 b<br><b>\u041D\u0430 \u0446\u044C\u043E\u043C\u0443 \u043A\u0440\u0438\u043B\u0456 ".concat(n(d(2, 4) / d(1, 2), 2), "</b>, \u0430\u0431\u043E ").concat(n(100 * d(1, 2) / d(2, 4), 0), " % \u0437\u0430 \u0410\u043B\u043F\u0430\u0442\u043E\u0432\u0438\u043C") },
-            ds: { t: 'Дискоїдальне зміщення', p: [3, 5, 7, 19], w: 'Показує, у який бік від перпендикуляра зміщена точка 5: до кінчика крила це «+», до кореня «−».', y: 'Навіщо: у карпатської та української зміщення зазвичай «+», у поліської «−».', f: "\u043B\u0456\u043D\u0456\u044F 19\u20137, \u043F\u0435\u0440\u043F\u0435\u043D\u0434\u0438\u043A\u0443\u043B\u044F\u0440 \u0447\u0435\u0440\u0435\u0437 3, \u0431\u0456\u043A \u0442\u043E\u0447\u043A\u0438 5<br><b>\u041D\u0430 \u0446\u044C\u043E\u043C\u0443 \u043A\u0440\u0438\u043B\u0456 ".concat(ang > 0 ? '+' : '−').concat(n(Math.abs(ang), 1), "\u00B0</b>"), s: 'На сайті поки попередньо: автоматичне значення у висновок про расу не входить.' },
-            ha: { t: 'Гантельний індекс', p: [1, 3, 4, 6], w: 'Порівнює ширину 3-ї кубітальної комірки знизу (1–4) і зверху (3–6).', y: 'Навіщо: допомагає відрізнити темну лісову бджолу, у неї він нижчий (до 0,923).', f: "\u0432\u0456\u0434\u0441\u0442\u0430\u043D\u044C 1\u20134 : \u0432\u0456\u0434\u0441\u0442\u0430\u043D\u044C 3\u20136<br><b>\u041D\u0430 \u0446\u044C\u043E\u043C\u0443 \u043A\u0440\u0438\u043B\u0456 ".concat(n(d(1, 4) / d(3, 6), 2), "</b>"), s: 'Формула попередня: джерела по-різному нумерують його точки. У висновок не входить.' },
-            le: { t: 'Довжина крила', p: [17, 19], w: 'Справжню довжину міряють від кореня до кінчика крила, у міліметрах (пунктир).', y: 'Навіщо: показує розмір бджоли. Він залежить також від комірки стільника й сезону.', f: 'Між точками 17 і 19 лише частина крила', s: 'За відстанню 17–19 програма перевіряє, чи крило на фото досить велике. Як довжину крила її записувати не можна.' },
-            fo: { t: 'Форма, усі 19', p: P.map(function (_, i) { return i; }).slice(1), w: 'Порівнює взаємне розташування всіх 19 точок. Розмір і поворот крила не враховуються.', y: 'Навіщо: це найточніша ознака за крилом. За нею визначають еволюційну лінію і підвид.', f: 'усі 19 точок разом, після суміщення крил', s: 'З тих самих точок рахується і загальний розмір крила (розмір центроїда).' }
-        };
-        var D = [0,
-            'Нижній кут 3-ї кубітальної комірки з боку кінчика. Сюди спускається жилка від точки 3.',
-            'Нижній край 3-ї кубітальної комірки. Звідси вниз іде жилка до точки 5.',
-            'Нижня жилка радіальної комірки. Звідси вниз відходить жилка до точки 1.',
-            'Низ межі між 2-ю і 3-ю кубітальними комірками. Сюди спускається жилка від точки 6.',
-            'Нижній кут дискоїдальної комірки. Тут сходяться жилки від точок 2 і 12.',
-            'Нижня жилка радіальної комірки. Звідси вниз відходить жилка до точки 4.',
-            'Кінець радіальної комірки з боку кореня, на товстій жилці переднього краю.',
-            'Нижній кут радіальної комірки, одразу під точкою 7. Звідси вниз відходить жилка до точки 9.',
-            'Низ межі між 1-ю і 2-ю кубітальними комірками. Тут сходяться жилки від точок 8, 10 і 15.',
-            'Верхній кут дискоїдальної комірки з боку кореня. Тут сходяться жилки від точок 4, 9 і 11.',
-            'Бік дискоїдальної комірки, звернений до кореня. Тут сходяться жилки від точок 10, 12 і 16.',
-            'Нижній кут дискоїдальної комірки з боку кореня. Тут сходяться жилки від точок 5, 11 і 13.',
-            'Біля нижнього краю крила. Тут жилка від точки 12 сходиться з довгою жилкою від точки 18.',
-            'Товста жилка переднього краю. Звідси вниз відходить жилка до точки 15.',
-            'Нижній кут 1-ї кубітальної комірки з боку кореня. Тут сходяться жилки від точок 9, 14 і 16.',
-            'Середня частина крила ближче до кореня. Тут сходяться жилки від точок 11, 15 і 17.',
-            'Поздовжня жилка біля кореня. Звідси вниз іде коротка перемичка до точки 18.',
-            'Нижня поздовжня жилка біля кореня, під точкою 17. Звідси жилка йде до точки 13.',
-            'Кінець радіальної комірки з боку кінчика крила.'];
-        var R = { ki: { 1: 'кінець b', 2: 'спільна для a і b', 4: 'кінець a' }, ds: { 3: 'перпендикуляр', 5: 'з якого боку', 7: 'кінець лінії', 19: 'кінець лінії' }, ha: { 1: 'нижня відстань', 4: 'нижня відстань', 3: 'верхня відстань', 6: 'верхня відстань' }, le: { 17: 'перевірка фото', 19: 'перевірка фото' } };
-        // жилки: проміжні точки між вузлами
-        var V = [[19, [185, 174], [215, 175], [300, 158], [400, 137], [500, 126], 3], [3, [640, 118], 6], [6, [750, 106], 8], [8, 7], [3, [545, 165], [480, 202], [430, 250], [416, 285], 1], [1, 2], [6, [670, 145], [600, 195], [570, 225], 4], [4, [510, 281], 2], [4, [640, 227], [730, 211], 10], [2, [490, 345], [540, 385], 5], [5, [720, 398], [850, 376], 12], [8, [802, 113], [840, 142], 9], [9, 10], [9, [950, 158], [1015, 153], 15], [10, [822, 235], [835, 258], [865, 272], 11], [11, [900, 310], [910, 340], 12], [12, [935, 400], 13], [13, [1085, 385], [1220, 330], 18], [18, [1400, 270], [1660, 203]], [14, [975, 95], 15], [15, [1130, 180], [1180, 208], 16], [11, [980, 264], [1080, 245], 16], [16, 17], [17, [1400, 212], [1660, 151]], [17, 18], [13, [935, 450], [918, 470]]];
-        var T = [[1, [340, 350], [265, 390]], [5, [530, 485], [462, 535]]];
-        var c = function (a0) { var a = a0.map(function (e) { return e.length ? e : P[e]; }); var s = 'M' + a[0].join(','); for (var i = 0; i < a.length - 1; i++) {
-            var p_1 = a[i - 1] || a[i], x = a[i], y = a[i + 1], z = a[i + 2] || y;
-            s += 'C' + __spreadArray([x[0] + (y[0] - p_1[0]) / 6, x[1] + (y[1] - p_1[1]) / 6, y[0] - (z[0] - x[0]) / 6, y[1] - (z[1] - x[1]) / 6], y, true).map(function (t) { return t.toFixed(1); }).join(',');
-        } return s; };
-        var top = [[22, 285], [38, 228], [100, 168], [185, 118], [300, 70], [450, 37], [600, 27], [760, 24], [822, 30], [960, 50], [1180, 70], [1660, 82]];
-        var bot = [[1660, 253], [1390, 350], [1280, 385], [1145, 415], [1010, 455], [918, 474]], lob = [[918, 474], [850, 515], [760, 583], [670, 643], [600, 657], [520, 640], [440, 605], [300, 540], [145, 448], [60, 365], [22, 285]];
-        var j = function (a, b) { return c(a) + c(b).replace(/^M/, 'L'); };
-        var out = j(top, bot) + c(lob).replace(/^M/, 'L') + 'Z';
-        var cos = j([P[19], [180, 133], [215, 100], [300, 70], [450, 37], [600, 27], [760, 24], [822, 30], [960, 50], [1180, 70], [1660, 82]], [[1660, 113], [1200, 105], [1060, 97], [950, 80], [880, 64], [822, 62], [780, 47], [700, 39], [600, 38], [430, 50], [300, 79], [215, 110], [185, 136], P[19]]) + 'Z';
-        // куди зсунути номер (у пікселях екрана)
-        var O = [0, [-13, 13], [6, 18], [-4, -13], [17, 3], [16, 12], [2, -13], [0, -15], [-3, 18], [11, 16], [-11, 15], [15, 13], [15, 5], [15, 14], [4, -15], [12, -10], [-5, -13], [9, -13], [14, 15], [-15, -5]];
-        var W = [[400, 98, 'радіальна'], [912, 122, '1-ша куб.'], [735, 172, '2-га куб.'], [553, 196, '3-тя'], [715, 315, 'дискоїдальна']];
-        var m = 'ki', p = 2;
-        var ln = function (a, b, col, w, x) {
-            if (x === void 0) { x = ''; }
-            return "<line x1=\"".concat(a[0], "\" y1=\"").concat(a[1], "\" x2=\"").concat(b[0], "\" y2=\"").concat(b[1], "\" stroke=\"").concat(col, "\" stroke-width=\"").concat(w, "\" stroke-linecap=\"round\" ").concat(x, "/>");
-        };
-        function draw() {
-            var el = $('v'), cw = el.clientWidth || 800, ph = cw < 560, vw = ph ? 1390 : 1660, k = vw / cw;
-            el.setAttribute('viewBox', "0 ".concat(-26 * k, " ").concat(vw, " ").concat(670 + 26 * k));
-            var G = 'var(--accent,#e08b00)', B = 'var(--bmt-blue)', z = function (t) { return t * k; };
-            var tx = function (x, y, s, sz, col, an) {
-                if (an === void 0) { an = 'middle'; }
-                return "<text x=\"".concat(x, "\" y=\"").concat(y, "\" font-size=\"").concat(z(sz), "\" stroke-width=\"").concat(z(4), "\" fill=\"").concat(col, "\" text-anchor=\"").concat(an, "\">").concat(s, "</text>");
-            };
-            var o = '';
-            if (m == 'ki')
-                o = ln(P[2], P[4], G, z(5)) + ln(P[1], P[2], B, z(5)) + tx(ph ? 570 : 525, ph ? 335 : 325, 'a', 17, G) + tx(442, ph ? 270 : 290, 'b', 17, B);
-            if (m == 'ds') {
-                var f = at(ac + 45), h = at(up - 15);
-                o = ln(P[19], P[7], G, z(3)) + ln(h, f, B, z(3), "stroke-dasharray=\"".concat(z(8), " ").concat(z(6), "\"")) + ln(P[3], P[5], G, z(4)) + tx(f[0] + z(14), f[1] + z(14), '−', 22, B) + tx(P[5][0] - z(20), f[1] + z(14), '+', 22, G);
-            }
-            if (m == 'ha')
-                o = ln(P[1], P[4], G, z(5)) + ln(P[3], P[6], B, z(5));
-            if (m == 'le')
-                o = ln(P[17], P[19], G, z(4)) + ln([22, 285], [vw - z(10), ph ? 205 : 185], B, z(3), "stroke-dasharray=\"".concat(z(9), " ").concat(z(7), "\""));
-            if (m == 'fo')
-                o = V.filter(function (e) { return !e[e.length - 1].length; }).map(function (e) { return ln(P[e[0]], P[e[e.length - 1]], G, z(2.5)); }).join('') + ln(P[7], P[14], G, z(2.5)) + ln(P[19], P[7], G, z(2.5));
-            var cell = c(__spreadArray([3], V[1].slice(1), true)) + c(__spreadArray([6], V[6].slice(1), true)).replace(/^M/, 'L') + c(__spreadArray([4], V[7].slice(1), true)).replace(/^M/, 'L') + 'L' + P[1] + c([1, [416, 285], [430, 250], [480, 202], [545, 165], 3]).replace(/^M/, 'L') + 'Z';
-            el.innerHTML = "<path d=\"".concat(out, "\" fill=\"var(--bmt-wing)\" stroke=\"var(--bmt-vein)\" stroke-width=\"3\"/>") +
-                (m == 'ki' || m == 'ha' ? "<path d=\"".concat(cell, "\" fill=\"var(--accent,#e08b00)\" opacity=\".18\"/>") : '') +
-                "<g fill=\"none\" stroke=\"var(--bmt-vein)\" stroke-width=\"8\" stroke-linecap=\"round\"><path d=\"".concat(V.map(c).join(''), "\"/><path d=\"").concat(T.map(c).join(''), "\" stroke-width=\"5\" opacity=\".55\"/></g><path d=\"").concat(cos, "\" fill=\"var(--bmt-vein)\"/>") +
-                (ph ? '' : W.filter(function (e) { return !(e[2][0] == '3' && 'ha ds le'.indexOf(m) >= 0); }).map(function (e) { return "<text x=\"".concat(e[0], "\" y=\"").concat(e[1], "\" font-size=\"").concat(z(13), "\" text-anchor=\"middle\" fill=\"var(--muted,#625d55)\" style=\"stroke:none;font-weight:600\">").concat(e[2], "</text>"); }).join('')) +
-                "<g font-size=\"".concat(z(13), "\" fill=\"var(--muted,#625d55)\"><text x=\"").concat(z(4), "\" y=\"620\" style=\"font-weight:600;stroke:none\">\u2190 \u043A\u0456\u043D\u0447\u0438\u043A</text><text x=\"").concat(vw - z(8), "\" y=\"").concat(ph ? 470 : 345, "\" text-anchor=\"end\" style=\"font-weight:600;stroke:none\">\u043A\u043E\u0440\u0456\u043D\u044C \u2192</text></g>") + o +
-                P.map(function (e, i) { if (!i)
-                    return ''; var on = M[m].p.indexOf(i) >= 0, s = i == p, Q = m == 'ds' && i == 5 ? [-14, -6] : m == 'ds' && i == 3 ? [-13, 17] : O[i]; return "<g class=\"pt\" data-i=\"".concat(i, "\" tabindex=\"0\" role=\"button\" aria-label=\"\u0422\u043E\u0447\u043A\u0430 ").concat(i, "\">").concat(s ? "<circle class=\"ring\" cx=\"".concat(e[0], "\" cy=\"").concat(e[1], "\" r=\"").concat(z(10), "\" fill=\"none\" stroke=\"var(--ink,#1a1a1a)\" stroke-width=\"").concat(z(2.5), "\"/>") : "<circle class=\"ring\" cx=\"".concat(e[0], "\" cy=\"").concat(e[1], "\" r=\"").concat(z(10), "\" fill=\"transparent\"/>"), "<circle cx=\"").concat(e[0], "\" cy=\"").concat(e[1], "\" r=\"").concat(z(on ? 5.5 : ph ? 3 : 4), "\" fill=\"").concat(on ? G : 'var(--ink,#1a1a1a)', "\" stroke=\"var(--card,#fff)\" stroke-width=\"").concat(z(1.5), "\"/>").concat(tx(e[0] + z(Q[0] * (ph ? .85 : 1)), e[1] + z(Q[1]), i, ph ? 13 : 15, on || s ? 'var(--ink,#1a1a1a)' : 'var(--muted,#625d55)'), "</g>"); }).join('');
-        }
-        var roles = function (i) { return Object.keys(R).filter(function (x) { return R[x][i]; }); };
-        function show() {
-            $('nav').innerHTML = Object.keys(M).map(function (x) { return "<button type=\"button\" id=\"bmt-m-".concat(x, "\" data-m=\"").concat(x, "\" aria-pressed=\"").concat(x == m, "\">").concat(M[x].t.replace(/( індекс| зміщення| крила|, усі 19)$/, "<i>$1</i>"), "</button>"); }).join('');
-            var e = M[m];
-            $('ms').innerHTML = "<h3>".concat(e.t, "</h3><p>").concat(e.w, "</p><p>").concat(e.y, "</p><p class=\"f\">").concat(e.f, "</p>").concat(e.s ? "<p class=\"n\">".concat(e.s, "</p>") : '');
-            var r = roles(p), only = !r.some(function (x) { return x != 'le'; });
-            $('pt').innerHTML = "<div class=\"h\"><h3>\u0422\u043E\u0447\u043A\u0430 ".concat(p, "</h3><span><button type=\"button\" id=\"bmt-prev\" aria-label=\"\u041F\u043E\u043F\u0435\u0440\u0435\u0434\u043D\u044F \u0442\u043E\u0447\u043A\u0430\">\u2039</button><button type=\"button\" id=\"bmt-next\" aria-label=\"\u041D\u0430\u0441\u0442\u0443\u043F\u043D\u0430 \u0442\u043E\u0447\u043A\u0430\">\u203A</button></span></div><p>").concat(D[p], "</p>") +
-                (r.length ? "<div class=\"r\">".concat(r.map(function (x) { return "<button type=\"button\" data-m=\"".concat(x, "\" aria-pressed=\"").concat(x == m, "\">").concat(M[x].t, ": ").concat(R[x][p], "</button>"); }).join(''), "</div>") : '') +
-                "<p class=\"n\">".concat(only ? 'В жоден індекс окремо не входить. Потрібна для форми крила, разом з усіма 19.' : 'І, як усі 19, потрібна для форми крила.', "</p>");
-            draw();
-        }
-        $('all').innerHTML = D.slice(1).map(function (t, i) { var r = roles(i + 1).filter(function (x) { return x != 'le'; }).map(function (x) { return M[x].t.toLowerCase(); }); return "<li>".concat(t, " <i>\u0414\u043B\u044F \u0447\u043E\u0433\u043E: ").concat(r.length ? r.join(', ') + ', форма' : 'лише форма', ".</i></li>"); }).join('');
-        root.addEventListener('click', function (e) {
-            var b = e.target.closest('button');
-            if (b) {
-                var id = b.id.replace('bmt-', '');
-                if (b.dataset.m)
-                    m = b.dataset.m;
-                else if (id == 'prev')
-                    p = p > 1 ? p - 1 : 19;
-                else if (id == 'next')
-                    p = p < 19 ? p + 1 : 1;
-                else
-                    return;
-                show();
-                if (id)
-                    focus($(id));
-                return;
-            }
-            var s = $('v');
-            if (!s.contains(e.target))
-                return;
-            // найближча точка до дотику
-            var o = s.createSVGPoint();
-            o.x = e.clientX;
-            o.y = e.clientY;
-            var t = o.matrixTransform(s.getScreenCTM().inverse());
-            var g = 0, h = 1e9;
-            P.forEach(function (a, i) { if (i) {
-                var x = Math.hypot(a[0] - t.x, a[1] - t.y);
-                if (x < h) {
-                    h = x;
-                    g = i;
-                }
-            } });
-            if (h < 30 * s.viewBox.baseVal.width / s.clientWidth) {
-                p = g;
-                show();
-            }
-        });
-        $('v').addEventListener('keydown', function (e) { var g = e.target.closest('.pt'); if (g && (e.key == 'Enter' || e.key == ' ')) {
-            e.preventDefault();
-            p = +g.dataset.i;
-            show();
-            $('v').querySelector("[data-i=\"".concat(p, "\"]")).focus();
-        } });
-        show();
-        var lw = 0;
-        var fit = function () { var v = $('v'); if (!v || !v.clientWidth)
-            return; if (v.clientWidth != lw) {
-            lw = v.clientWidth;
-            draw();
-        } };
-        if (window.ResizeObserver)
-            new window.ResizeObserver(fit).observe($('v'));
-        else
-            window.addEventListener('resize', function f() { if (!document.body.contains(root))
-                window.removeEventListener('resize', f);
-            else
-                fit(); });
+
+    function show() {
+      nav.innerHTML = ORDER.map(function (x) { return '<button type="button" data-m="' + x + '" aria-pressed="' + (x === m) + '">' + NAME[x][0] + '<i>' + NAME[x][1] + '</i></button>'; }).join('');
+      var e = T[m], r = roles(p);
+      ms.innerHTML = '<h3>' + NAME[m][0] + NAME[m][1] + '</h3><p>' + e.w + ' ' + e.y + '</p>' + (e.v ? '<p class="f">На цьому крилі <b>' + e.v + '</b>' + (e.x || '') + '</p>' : '') + (e.n ? '<p class="n">' + e.n + '</p>' : '');
+      pt.innerHTML = '<div class="h"><h3>Точка ' + p + '</h3><span><button type="button" data-go="-1" aria-label="Попередня точка">‹</button><button type="button" data-go="1" aria-label="Наступна точка">›</button></span></div><p>' + D[p] + '</p>' +
+        (r.length ? '<div class="r">' + r.map(function (x) { return '<button type="button" data-m="' + x + '" aria-pressed="' + (x === m) + '">' + NAME[x][0] + NAME[x][1] + ': ' + R[x][p] + '</button>'; }).join('') + '</div>' : '<p class="n">В індекси не входить, потрібна для форми крила.</p>');
+      draw();
     }
-    window.BMPoints = { version: '1.0.0', mount: mount };
-})();
+    function focus(e) { if (e) try { e.focus({ preventScroll: true }); } catch (x) { e.focus(); } }
+
+    el.addEventListener('click', function (e) {
+      var b = e.target; while (b && b !== el && b.nodeName !== 'BUTTON') b = b.parentNode;
+      if (b && b !== el) {
+        var go = b.getAttribute('data-go'), mm = b.getAttribute('data-m');
+        if (mm) { var inNav = nav.contains(b); m = mm; show(); focus((inNav ? nav : pt).querySelector('[data-m="' + mm + '"]')); }
+        else if (go) { p = (p - 1 + (+go) + 19) % 19 + 1; show(); focus(pt.querySelector('[data-go="' + go + '"]')); }
+        return;
+      }
+      if (!svg.contains(e.target)) return;
+      // найближча точка до дотику: на телефоні точки дрібні
+      var c = svg.getBoundingClientRect(), v = svg.viewBox.baseVal, x = (e.clientX - c.left) * v.width / c.width + v.x, y = (e.clientY - c.top) * v.height / c.height + v.y, g = 0, h = 1e9, i, d;
+      for (i = 1; i < P.length; i++) { d = dist(P[i], [x, y]); if (d < h) { h = d; g = i; } }
+      if (h < 26 * v.width / c.width) { p = g; show(); }
+    });
+    svg.addEventListener('keydown', function (e) {
+      var g = e.target, i = g.getAttribute && g.getAttribute('data-i');
+      if (i && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); p = +i; show(); focus(svg.querySelector('[data-i="' + i + '"]')); }
+    });
+    function fit() {
+      // за шириною самого блока, а не екрана: у вікні 720 пікселів і на ноутбуці потрібна одна колонка
+      var w = el.clientWidth; if (!w) return;
+      el.classList.toggle('bmt-1', w < 780); el.classList.toggle('bmt-xs', w < 480);
+      if (svg.clientWidth && svg.clientWidth !== lw) { lw = svg.clientWidth; draw(); } }
+    fit(); show();
+    if (root.ResizeObserver) new root.ResizeObserver(fit).observe(el);
+    else root.addEventListener('resize', function f() { if (document.body.contains(el)) fit(); else root.removeEventListener('resize', f); });
+  }
+
+  /* Мале крило для головної: фото, 19 точок і лінії кубітального індексу. Для екранних читачів приховане. */
+  function mini(el, opts) {
+    var W = wingOf(opts), P = [null].concat(W.points), on = { 1: 1, 2: 1, 4: 1 };
+    function l(a, b, c) { return '<line x1="' + a[0] + '" y1="' + a[1] + '" x2="' + b[0] + '" y2="' + b[1] + '" stroke="' + c + '" stroke-width="5" stroke-linecap="round"/>'; }
+    el.classList.add('bmt-mini');
+    el.innerHTML = '<svg viewBox="0 0 ' + W.w + ' ' + W.h + '" aria-hidden="true" focusable="false"><image href="' + esc(W.img) + '" width="' + W.w + '" height="' + W.h + '"/>' + l(P[2], P[4], GOLD) + l(P[1], P[2], BLUE) +
+      P.slice(1).map(function (p, i) { return '<circle cx="' + p[0] + '" cy="' + p[1] + '" r="8" fill="' + (on[i + 1] ? GOLD : INK) + '" stroke="#fff" stroke-width="2.5"/>'; }).join('') + '</svg>';
+  }
+
+  root.BMPoints = { version: '2.0.0', mount: mount, mini: mini, WING: WING };
+})(window);

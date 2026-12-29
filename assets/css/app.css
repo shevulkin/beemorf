@@ -1164,54 +1164,58 @@ details.hd-more > summary { font-size: .85rem; }
 .hd-alt { font-size: .8rem; font-weight: 400; color: var(--muted, #777); }
 .q-live { max-width: 520px; margin-top: .4rem; }
 
-/* 1.39.0: «19 точок на крилі» (assets/js/points.js), правила лише в .bmt */
-/* Блок «19 точок на крилі» (BMPoints). Усе всередині .bmt, кольори беруться зі змінних сайту. */
-.bmt{--bmt-wing:#e9e2d4;--bmt-vein:#8d8069;--bmt-blue:#0b6b8a;font-size:16px;line-height:1.45}
-@media(prefers-color-scheme:dark){.bmt{--bmt-wing:#2e2b26;--bmt-vein:#8b8070;--bmt-blue:#5cc3e4}}
+/* Блок «19 точок на крилі» (BMPoints 2.0.0). Усе всередині .bmt, кольори беруться зі змінних сайту.
+   Фото завжди на білому тлі, і в темному режимі теж: так видно жилки. */
+.bmt{font-size:16px;line-height:1.42}
 .bmt *{box-sizing:border-box;min-width:0}
-.bmt h3{font-size:19px;font-weight:700;margin:0;line-height:1.15}
-.bmt p{margin:6px 0 0}
-.bmt .bmt-nav{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.bmt h3{font-size:18px;font-weight:700;margin:0;line-height:1.2}
+.bmt p{margin:5px 0 0;max-width:none}
+.bmt .bmt-nav{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
 .bmt button{font:inherit;color:inherit;cursor:pointer;min-height:44px;padding:6px 16px;border:1px solid var(--line,#dcd6cb);border-radius:12px;background:var(--card,#fff)}
+.bmt .bmt-nav button[aria-pressed=true]{font-weight:inherit}
 .bmt .bmt-nav i{font-style:normal;white-space:pre}
 .bmt button:hover{border-color:var(--accent,#e08b00)}
 .bmt button[aria-pressed=true]{background:var(--accent,#e08b00);border-color:var(--accent,#e08b00);color:var(--on-accent,#1a1a1a);font-weight:600}
 .bmt :focus-visible{outline:3px solid var(--accent,#e08b00);outline-offset:2px}
-.bmt .bmt-g{display:grid;grid-template-columns:minmax(0,1fr) 352px;gap:16px;align-items:stretch}
-.bmt .bmt-w{background:var(--card,#fff);border-radius:18px;padding:8px;display:flex;align-items:center}
+.bmt .bmt-g{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:14px;align-items:start}
+.bmt .bmt-w{background:#fff;border:1px solid var(--line,#dcd6cb);border-radius:16px;padding:10px;overflow:hidden}
 .bmt svg{display:block;width:100%;height:auto;touch-action:manipulation}
-.bmt svg text{font-family:Montserrat,"Segoe UI",sans-serif;font-weight:700;pointer-events:none;paint-order:stroke;stroke:var(--card,#fff);stroke-linejoin:round}
+.bmt svg text{font-family:-apple-system,"Segoe UI",Roboto,sans-serif;font-weight:600;letter-spacing:0;pointer-events:none;paint-order:stroke;stroke:#fff;stroke-linejoin:round}
 .bmt .pt{cursor:pointer;outline:none}
-.bmt .pt:focus-visible .ring{stroke:var(--ink,#1a1a1a)}
-.bmt .bmt-s{display:grid;gap:12px;align-content:stretch;grid-template-rows:1fr auto}
-.bmt section{background:var(--card,#fff);border-radius:18px;padding:14px 16px;margin:0}
-.bmt #bmt-ms{min-height:240px}
-.bmt .f{font-weight:600;color:var(--accent-ink,#9a5c00)}
-.bmt .f b{color:var(--ink,#1a1a1a)}
+.bmt .pt:focus-visible .ring{stroke:#1a1a1a}
+.bmt .bmt-s{display:grid;gap:12px}
+.bmt .bmt-c{background:var(--card,#fff);border:1px solid var(--line,#dcd6cb);border-radius:16px;padding:12px 14px}
+.bmt .bmt-ms{min-height:176px}
+.bmt .bmt-pt{min-height:168px}
+.bmt .f{color:var(--accent-ink,#9a5c00)}
+.bmt .f b{color:var(--ink,#1a1a1a);font-size:18px}
 .bmt .n{color:var(--muted,#625d55);font-size:14px}
 .bmt .h{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .bmt .h span{display:flex;gap:6px}
 .bmt .h button{width:44px;padding:0;font-size:20px;line-height:1}
 .bmt .r{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .bmt .r button{padding:4px 12px;font-size:14px}
-.bmt details{margin-top:12px}
+.bmt details{margin-top:6px}
 .bmt summary{cursor:pointer;min-height:44px;line-height:44px;color:var(--accent-ink,#9a5c00);font-weight:600}
 .bmt ol{margin:0;padding-left:28px;columns:2;column-gap:36px;font-size:14px}
 .bmt li{break-inside:avoid;margin-bottom:7px}
 .bmt li i{font-style:normal;color:var(--accent-ink,#9a5c00)}
 .bmt .bmt-src{color:var(--muted,#625d55);font-size:13px}
 .bmt .bmt-src a{color:inherit;text-decoration:underline}
-@media(max-width:860px){
-.bmt .bmt-g{grid-template-columns:minmax(0,1fr);gap:10px}
-.bmt .bmt-w{padding:4px}
-.bmt .bmt-nav{gap:6px;margin:10px 0}
-.bmt .bmt-nav i{display:none}
-.bmt .bmt-nav button{padding:4px 11px;font-size:14px}
-.bmt .bmt-s{gap:10px;grid-template-rows:auto}
-.bmt section{padding:12px 14px}
-.bmt #bmt-ms{min-height:0}
-.bmt ol{columns:1}
-}
+/* вікно сайту: блок без подвійних полів */
+.op-dlg-b>.card:has(>.bmt){padding:0;margin:0;background:none;box-shadow:none}
+.bmt-mini{box-sizing:border-box;background:#fff;border-radius:12px;padding:8px;overflow:hidden}
+.bmt-mini.bmt-mini svg{display:block;width:100%;height:auto}
+/* вузький блок: телефон або вікно; клас ставить points.js */
+.bmt.bmt-1 .bmt-g{grid-template-columns:minmax(0,1fr);gap:8px}
+.bmt.bmt-xs .bmt-w{padding:4px}
+.bmt.bmt-1 .bmt-nav{gap:6px;margin:6px 0 8px}
+.bmt.bmt-xs .bmt-nav i{display:none}
+.bmt.bmt-xs .bmt-nav button{flex:1 1 auto;padding:4px 10px;font-size:14px}
+.bmt.bmt-1 .bmt-s{gap:0}
+.bmt.bmt-1 .bmt-c{background:none;border:0;border-radius:0;padding:8px 2px;min-height:0}
+.bmt.bmt-1 .bmt-pt{border-top:1px solid var(--line,#dcd6cb)}
+.bmt.bmt-xs ol{columns:1}
 details.hlp{border-top:1px solid var(--line,#e5e0d6);padding:.35rem 0}details.hlp>summary{cursor:pointer;font-weight:600;font-size:1.05rem;padding:.3rem 0}
 @media(min-width:760px){.hlp-g{display:grid;grid-template-columns:1fr 1fr;column-gap:1.2rem;align-items:start}}
 /* 1.40.0: скельця - таблиця, панель скельця, вирізки крил */
@@ -1340,3 +1344,69 @@ canvas.q-mini.sm { width: 48px !important; height: 36px !important; }
   .slp-map canvas, .slc canvas, .q1-cv canvas { max-width: 100%; }
   .slp-lg { margin-left: 0; flex-basis: 100%; white-space: normal; }
 }
+/* 1.41.0: вікно перевірки точок - на весь екран, без прокручування; крило на чорному тлі */
+.ck-ov { position: fixed; inset: 0; z-index: 70; background: #000; color: #f2f2f2; display: flex; flex-direction: column; height: 100vh; height: 100dvh; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+body.ck-open { overflow: hidden; }
+.ck-h { display: flex; align-items: center; gap: .6rem; padding: .55rem .8rem; font-size: .95rem; }
+.ck-h b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.ck-n { color: #b8b8b8; font-size: .85rem; white-space: nowrap; }
+.ck-x { margin-left: auto; background: none; border: 0; color: #fff; font-size: 1.4rem; line-height: 1; padding: .3rem .5rem; cursor: pointer; }
+.ck-ed { flex: 1; min-height: 0; position: relative; }
+.ck-ed.ed { background: #000; border-radius: 0; height: auto; min-height: 0; }
+.ck-ed .ed-canvas { touch-action: none; }
+.ck-hint { margin: 0; padding: .3rem .8rem; color: #a8a8a8; font-size: .82rem; text-align: center; }
+.ck-f { display: flex; gap: .5rem; padding: .5rem .8rem .7rem; justify-content: center; flex-wrap: wrap; }
+.ck-f .btn { background: #262626; color: #f2f2f2; border-color: #3a3a3a; min-height: 44px; }
+.ck-f .btn[disabled] { opacity: .4; }
+.ck-f .ck-ok { background: var(--accent, #e08a00); color: #111; border-color: transparent; font-weight: 700; min-width: 11rem; }
+@media (orientation: landscape) and (max-height: 520px) {
+  .ck-ov { flex-direction: row; flex-wrap: wrap; }
+  .ck-h { width: 100%; padding: .3rem .8rem; }
+  .ck-ed { flex: 1 1 0; height: calc(100dvh - 2.6rem); }
+  .ck-hint { display: none; }
+  .ck-f { flex-direction: column; justify-content: center; width: 11.5rem; padding: .4rem .6rem; }
+  .ck-f .ck-ok { min-width: 0; order: -1; }
+}
+.q-ck { display: flex; align-items: center; gap: .8rem; justify-content: space-between; flex-wrap: wrap; }
+.q-ck.ok { justify-content: flex-start; }
+.slp-ck { margin-left: .3rem; }
+/* 1.41.0: перевірка хоботків поспіль - вікно на весь екран, кнопки завжди видно */
+.pe-ov.pe-seq { padding: 0; background: #000; }
+.pe-ov.pe-seq .pe-box { width: 100%; height: 100%; max-height: none; border-radius: 0; overflow: hidden; display: flex; flex-direction: column; background: #000; color: #f2f2f2; }
+.pe-ov.pe-seq .pe-view { flex: 1; min-height: 0; }
+.pe-ov.pe-seq .pe-hint, .pe-ov.pe-seq .pe-info { color: #bdbdbd; margin: .2rem 0; }
+.pe-ov.pe-seq .btns { justify-content: center; }
+.pe-ov.pe-seq .btn { background: #262626; color: #f2f2f2; border-color: #3a3a3a; min-height: 44px; }
+.pe-ov.pe-seq #pe-conf { background: var(--accent, #e08a00); color: #111; font-weight: 700; min-width: 11rem; }
+.hm-pts svg { width: 200px; } @media (max-width: 560px) { .hm-pts { flex-direction: column; align-items: flex-start; } .hm-pts svg { width: 180px; } }
+/* 1.41.0: результат за скельцями й вуликами */
+.u-card { padding: .6rem .8rem; }
+.u-tbl tr.u-row { cursor: pointer; }
+.u-tbl tr.u-row.on { background: color-mix(in srgb, var(--accent, #e08a00) 12%, transparent); }
+.u-tbl tr.u-row.on th { box-shadow: inset 3px 0 0 var(--accent, #e08a00); }
+.u-hv input { width: 4.2rem; padding: .15rem .35rem; min-height: 0; margin-left: .2rem; }
+.u-card p { margin: .4rem 0 0; }
+@media (max-width: 600px) {
+  .u-tbl thead { display: none; }
+  .u-tbl tr.u-row { display: grid; grid-template-columns: 1fr auto; gap: .1rem .6rem; padding: .45rem .3rem; border-bottom: 1px solid var(--line); }
+  .u-tbl tr.u-row > * { padding: 0 !important; border: 0 !important; }
+  .u-tbl tr.u-row > th { grid-column: 1 / -1; overflow-wrap: anywhere; }
+  .u-tbl tr.u-row > td:nth-child(2)::after { content: " крил"; } .u-tbl tr.u-row > td:nth-child(3)::before { content: "КІ "; color: var(--muted); }
+}
+@media (max-width: 600px) {
+  .u-tbl, .u-tbl tbody { display: block; width: 100%; }
+  .u-card .tbl-wrap { overflow-x: visible; box-shadow: none; }
+  .u-tbl tr.u-row { grid-template-columns: auto auto 1fr; }
+  .u-tbl tr.u-row > td:nth-child(4) { grid-column: 1 / -1; }
+  .u-tbl tr.u-row > td:nth-child(5) { grid-column: 3; text-align: right; }
+  .u-hv input { width: 3.6rem; font-size: .9rem; }
+}
+.q-prog.q-prog1 { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem; padding: .55rem .8rem; font-size: .92rem; }
+.q-prog.q-prog1 > span { flex: 1 1 16rem; }
+.hv-bulk input { width: 4.5rem; } .hv-bulk { margin: .4rem 0; }
+/* 1.41.0: мале фото-крило з точками на головній (BMPoints.mini) */
+.hm-wing { width: 220px; flex: none; background: #fff; border-radius: 8px; padding: 4px; }
+.hm-wing svg { display: block; width: 100%; height: auto; }
+@media (max-width: 560px) { .hm-wing { width: min(100%, 300px); } }
+/* 1.41.0: точки скрізь - проколи; мале крило на головній теж */
+.bmt-mini circle { r: 3.2px; stroke-width: 1px; }

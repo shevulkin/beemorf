@@ -12,17 +12,16 @@
   /* Спільний вигляд точки (1.29.0) для редакторів крила й хоботка: тонке кільце з порожньою серединою,
      темний обідок і світле кільце, тож місце під точкою видно і на світлому склі, і на темному хоботку.
      kind: '' звичайна, 'sel' вибрана (більша, блакитна, з хрестиком із проміжком), 'bad' сумнівна (червона). */
-  root.BMMark = function (c, x, y, kind, size) {
-    var r = (kind === 'sel' ? 8 : 5.5) * (size || 1), col = kind === 'sel' ? '#4fc3ff' : kind === 'bad' ? '#ff5a4f' : '#ffe14d';
-    c.save(); c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2);
-    c.lineWidth = 3.2; c.strokeStyle = 'rgba(0,0,0,.7)'; c.stroke();
-    c.lineWidth = 1.6; c.strokeStyle = col; c.stroke();
-    if (kind === 'sel') {   // хрестик лише зовні кільця: центр лишається порожнім
-      c.lineWidth = 1.4; c.beginPath();
-      [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(function (d) { c.moveTo(x + d[0] * (r + 2), y + d[1] * (r + 2)); c.lineTo(x + d[0] * (r + 7), y + d[1] * (r + 7)); });
-      c.strokeStyle = 'rgba(0,0,0,.7)'; c.lineWidth = 3; c.stroke(); c.strokeStyle = col; c.lineWidth = 1.4; c.stroke();
-    }
-    c.restore();
+  root.BMMark = function (c, x, y, kind) {
+    /* 1.41.0: одна точка на весь сайт - «прокол голкою»: біла крапка 1,3 px екрана з ледь помітним темним обідком,
+       сумнівна - червона того самого розміру, вибрана - тонке блакитне кільце навколо. Розмір не залежить від збільшення. */
+    root.BMPin(c, x, y, kind === 'bad', 1);
+    if (kind === 'sel') { c.save(); c.strokeStyle = '#4fc3ff'; c.lineWidth = 1.2; c.beginPath(); c.arc(x, y, 7, 0, Math.PI * 2); c.stroke(); c.restore(); }
+  };
+  root.BMPin = function (c, x, y, bad, k) {
+    k = k || 1; c.save(); c.beginPath(); c.arc(x, y, 1.3 * k, 0, Math.PI * 2);
+    c.lineWidth = 0.7 * k; c.strokeStyle = 'rgba(0,0,0,.55)'; c.stroke();
+    c.fillStyle = bad ? '#ff453a' : '#ffffff'; c.fill(); c.restore();
   };
   /* Чорно-біла копія фото лише для показу; виміри й точки рахуються з оригіналу. Кешується на самому зображенні. */
   root.BMGray = function (img) {
@@ -88,6 +87,13 @@
     this.scale = s;
     this.ox = (this.w - this.img.naturalWidth * s) / 2;
     this.oy = (this.h - this.img.naturalHeight * s) / 2;
+    // fitPts (сайт 1.41.0, вікно перевірки): вписуємо саме крило - рамку точок із полями, а не все фото.
+    var P = this.points.filter(Boolean);
+    if (this.opts.fitPts && P.length >= 3) {
+      var xs = P.map(function (p) { return p[0]; }), ys = P.map(function (p) { return p[1]; }), x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs), y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys);
+      var pd = Math.max(x1 - x0, y1 - y0) * 0.22, bw = x1 - x0 + 2 * pd, bh = y1 - y0 + 2 * pd;
+      s = Math.min(this.w / bw, this.h / bh); this.scale = s; this.ox = this.w / 2 - (x0 + x1) / 2 * s; this.oy = this.h / 2 - (y0 + y1) / 2 * s;
+    }
     this.minScale = s * 0.5;
     this.draw();
   };
@@ -303,9 +309,20 @@
     if (!this.ready) return;
     var c = this.ctx, self = this;
     c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    c.fillStyle = '#20201d'; c.fillRect(0, 0, this.w, this.h);
-    c.imageSmoothingEnabled = this.scale < 2;
+    var pin = !!this.opts.pin;
+    c.fillStyle = pin ? '#000' : '#20201d'; c.fillRect(0, 0, this.w, this.h);
+    c.imageSmoothingEnabled = pin || this.scale < 2;
+    // pin (1.41.0): крило на чорному тлі, сіре й трохи притемнене, щоб жилки й білі проколи було добре видно.
+    if (pin) c.filter = 'grayscale(1) brightness(0.62) contrast(1.2)';
     c.drawImage(this.gray ? root.BMGray(this.img) : this.img, this.ox, this.oy, this.img.naturalWidth * this.scale, this.img.naturalHeight * this.scale);
+    if (pin) {
+      c.filter = 'none'; if (this.hidePts) return;
+      // Точки - як укол голкою: біла цятка ~2 пікс., без ліній і номерів. Вибрана - з тонким кільцем навколо (центр лишається відкритим).
+      for (var k = 0; k < this.points.length; k++) { var q = this.points[k]; if (!q) continue; var sq = this.toScr(q), bd = this.bad.indexOf(k) >= 0;
+        c.fillStyle = bd ? '#ff453a' : '#fff'; c.beginPath(); c.arc(sq[0], sq[1], 1.3, 0, 7); c.fill();
+        if (k === this.sel) { c.strokeStyle = '#4fc3ff'; c.lineWidth = 1.2; c.beginPath(); c.arc(sq[0], sq[1], 7, 0, 7); c.stroke(); } }
+      return;
+    }
 
     var P = this.points, S = function (i) { return self.toScr(P[i - 1]); }, H = function () { for (var j = 0; j < arguments.length; j++) if (!P[arguments[j] - 1]) return false; return true; };
     function line(a, b, color, width, dash) {

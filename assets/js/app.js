@@ -296,9 +296,8 @@
       '<div class="card"><b>Дані у вас</b><p>Фото не залишають пристрій. Проби зберігаються в кабінеті, вивантаження в Excel, CSV і TPS.</p></div>' +
       '</div>' +
       // 1.40.0: як визначаємо расу за крилом - коротко, з кнопкою на той самий інтерактивний опис 19 точок, що й у «Довідці».
-      '<div class="card hm-pts"><svg viewBox="0 0 120 56" aria-hidden="true"><path d="M4 40 C24 6 92 2 116 18 C110 38 60 54 4 40 Z" fill="#3a3a3a"/>' +
-      [[18, 36], [30, 28], [36, 37], [44, 22], [50, 31], [56, 40], [62, 18], [66, 28], [72, 36], [78, 16], [82, 26], [88, 34], [92, 20], [98, 28], [104, 22], [40, 44], [70, 44], [24, 40], [108, 18]].map(function (p) { return '<circle cx="' + p[0] + '" cy="' + p[1] + '" r="1.6" fill="#fff"/>'; }).join('') +
-      '</svg><div><b>Як ми визначаємо расу за крилом</b><p class="small">На фото правого переднього крила ставимо 19 точок на перетинах жилок. З них рахуємо кубітальний індекс, дискоїдальне зміщення і форму крила, а потім порівнюємо з нормами рас.</p>' +
+      // 1.41.0: справжнє крило з жилками й 19 точками на перетинах (те саме, що в «Точки на крилі», points.js), світле, у стилі логотипа.
+      '<div class="card hm-pts"><div class="hm-wing"></div><div><b>Як ми визначаємо расу за крилом</b><p class="small">Ставимо 19 точок на перетинах жилок крила і за ними порівнюємо бджолу з нормами рас.</p>' +
       '<button type="button" class="btn sm" data-hdi="pts">Подивитися всі точки</button></div></div>' +
       '<h2>Як це працює</h2><ol class="steps">' +
       '<li>Сфотографуйте або відскануйте праве переднє крило (основою праворуч, переднім краєм угору).</li>' +
@@ -309,6 +308,7 @@
       '<p class="muted small home-src">Методика: 19 точок правого переднього крила (Nawrocka et al. 2018), формат відкритої бази крил Європи (Oleksa et al. 2023), класичні ознаки за наказом Мінагрополітики № 234/2015.</p>'
     );
     bindInstall();
+    var hw = qs(".hm-wing"); if (hw && window.BMPoints && BMPoints.mini) try { BMPoints.mini(hw); } catch (e) {}
   }
 
   function installBlock() {
@@ -592,6 +592,7 @@
     CLS_MEMO.set(key, r); return r;
   }
   var CLS_MEMO = new Map(), CLS_WAIT = false;
+
   function sspName(n) { return /^[A-Z]$/.test(n) ? n : 'A. m. ' + n; }
   var LINEAGE = { A: 'A (африканська)', C: 'C (південно-східноєвропейська)', M: 'M (західно- й північноєвропейська)', O: 'O (близькосхідна)' };
   function clsShort(c) { return c && c.subspecies[0].p >= SSP_TH ? c.lineage[0].name + ' · ' + sspName(c.subspecies[0].name) + ' ' + Math.round(c.subspecies[0].p * 100) + ' %' : ''; }
@@ -1605,7 +1606,7 @@
       all.slice(cmp.length).map(function (x) { return x.name.replace(/<small>.*<\/small>/, '') + ' ' + fmt(100 / x.b[1], 0) + '–' + fmt(100 / x.b[0], 0) + ' %'; }).join(', ') + '.</p>';
     var rows = ciBlock +
       (DS_ON && pos != null ? rowI('ds', 'Дискоїдальне зміщення', 'попередньо', '<span class="hd-sp"></span>', n === 1 ? (pos ? 'додатне' : wd[0].r.ds_sign < 0 ? 'відʼємне' : 'нульове') : 'додатне у ' + Math.round(pos) + ' % крил', pos >= 80 ? 'ok' : pos < 50 ? 'bad' : 'mid') : '') +
-      (c && ss0 ? rowI('sh', 'Форма крила, 19 точок', '', '<span class="hd-sp"></span>', 'лінія ' + esc(lin0.name) + ' · <i>' + esc(sspName(ss0.name)) + '</i>', lin0.p >= 0.8 ? 'ok' : 'mid') : '');
+      (c && ss0 ? rowI('sh', 'Форма крила, 19 точок', '', '<span class="hd-sp"></span>', 'лінія ' + esc(lin0.name) + ' · <i>' + esc(sspName(ss0.name)) + '</i>', lin0.p >= 0.8 ? 'ok' : 'mid') : '') + khmRow(E, pos);
     return '<div class="hd hd2 hd-' + kl + '"><div class="hd-top"><h3>' + (H.unk ? 'Українським нормам не відповідає' : esc(opts.quick ? 'Можливо, ' + nm.toLowerCase() : nm)) + '</h3><span class="hd-bd">' + esc(badge) + '</span>' +
       '<button type="button" class="hd-i" data-hdi="det" aria-label="Подробиці">i</button></div>' +
       '<div class="hd-body' + (cloud ? ' two' : '') + '"><div>' +
@@ -1891,6 +1892,7 @@
     return '<div class="slp"><div class="slp-map"><canvas class="q-map" data-m="' + g.id + '"></canvas>' +
       (g.quick ? '<p class="small muted">Крила дрібні, точки орієнтовні <button type="button" class="hd-i" data-hdi="qk" aria-label="Чому">i</button></p>' : '') + '</div>' +
       '<div class="slp-side"><div class="slp-f"><button type="button" class="slh' + (f === 'all' ? ' on' : '') + '" data-gf="all">усі ' + g.L.length + '</button><button type="button" class="slh' + (f === 'fix' ? ' on' : '') + '" data-gf="fix">до правки ' + g.fix + '</button>' +
+        '<button type="button" class="btn sm primary slp-ck" data-ck="' + g.id + '">Перевірити скельце</button>' +
       '<span class="small muted slp-lg"><i class="ok">✓</i> виміряно <i class="dbt">?</i> сумнівне <i class="no">✗</i> ні</span></div>' +
       '<div class="slp-grid">' + (cells || '<p class="small muted">Усі крила виміряно.</p>') + '</div></div></div>';
   }
@@ -1912,7 +1914,7 @@
       if (it.landmarks) { var T = x.getTransform(); x.setTransform(1, 0, 0, 1, 0, 0);
         var bd = (it.iss && it.st !== 'fixed') ? it.iss.pts || [] : [], r = (W > 200 ? 1.5 : 1.1) * d;
         it.landmarks.forEach(function (p, i) { if (!p) return; var q = T.transformPoint(new DOMPoint(p[0], p[1])), bad = bd.indexOf(i) >= 0;
-          x.fillStyle = bad ? '#ff453a' : '#fff'; x.beginPath(); x.arc(q.x, q.y, bad ? r * 1.5 : r, 0, 7); x.fill(); }); }
+          x.fillStyle = bad ? '#ff453a' : '#fff'; x.beginPath(); x.arc(q.x, q.y, r, 0, 7); x.fill(); }); }
     }).catch(function () {});
   }
   /* 1.40.0: одне фото з одним крилом - без таблиці, карти й номерів: вирізане крило з проколами (натиск - правка) і показники поруч. */
@@ -1929,7 +1931,8 @@
         (DS_ON && r.ds_sign != null ? row('Дискоїдальне зміщення', r.ds_sign > 0 ? 'додатне' : r.ds_sign < 0 ? 'відʼємне' : 'нульове') : '') +
         row('Раса', esc(race)) : '<p class="bad-t">✗ ' + esc(failWhy(it).t || 'Крило не розпізнано') + '</p>') +
       (m.length ? '<p class="small muted q1-m">' + esc(m[0]) + '</p>' : '') +
-      '<div class="btns"><button type="button" class="btn sm q-del" data-del="' + it.id + '">Видалити</button></div></div></div>';
+      '<div class="btns">' + (it.landmarks ? (it.conf ? '<span class="ok-t small">✓ точки підтверджено</span> ' : '<button type="button" class="btn sm primary" data-ck="' + it.id + '">Перевірити точки</button>') : '') +
+      '<button type="button" class="btn sm q-del" data-del="' + it.id + '">Видалити</button></div></div></div>';
   }
   function shortWhy(t) { t = String(t || 'Не виміряно'); var k = t.search(/[.:(]/); t = k > 8 ? t.slice(0, k) : t; return t.length > 70 ? t.slice(0, 68) + '…' : t; }
   function resTable(done) {
@@ -2075,10 +2078,10 @@
   /* Словесна оцінка: відсоток - це схожість форми крила з еталоном, а не «частка крові». */
   function sure(p) { return p >= 0.9 ? { k: 'ok', t: 'Висока впевненість' } : p >= 0.7 ? { k: 'mid', t: 'Середня впевненість' } : { k: 'low', t: 'Низька впевненість' }; }
   var TABS = [['std', 'Шкали норм'], ['ci', 'Кубітальний індекс'], ['prob', 'Для фахівців: форма крила'], ['cv', 'Діаграма CV']];
-  function summary(done) {
+  function summary(done, tf) {
     // Дрібні крила зі скельця без точок (1.35.0): не відмова, а місце для «Швидкої перевірки» по всьому зразку.
     // Оцінку за орієнтовними точками auto.js 4.4.0 покажемо тут, коли перевірять, чи їй можна вірити.
-    if (!done.length) { var qw = qDone().filter(function (x) { return !x.excl && smallQ(x); });
+    if (!done.length) { var qw = qDone().filter(function (x) { return !x.excl && smallQ(x) && (!tf || tf(x)); });
       // Швидка перевірка за орієнтовними точками: раса лише «попередньо», певність низька, у висновок не йде.
       if (qw.length) { var qh = hdBox(qw.map(function (x) { return Object.assign({}, x, { ciWeak: false }); }), { quick: true }); /* КІ дрібних крил орієнтовний - саме це й показуємо */ if (qh) return '<div class="card q-sum">' + qh + '</div>'; }
       var sm = Q.items.filter(function (x) { return x.manyOf && !x.landmarks; }).length;
@@ -2317,17 +2320,23 @@
     // Одна згода на все завантаження: фото, що не пройшли чек, дають лише ознайомчий результат.
     var ack = qs3.quick && !busy && !stopped ? (Q.ack ? '<p class="small muted">Ви підтвердили: результат за фото зі «Швидкою перевіркою» лише ознайомчий.</p>'
       : '<div class="q-ack q-ack1"><p class="small"><b>Швидка перевірка: ' + qs3.quick + '.</b> Фото не відповідають вимогам, тож результат лише ознайомчий.</p><button class="btn sm primary" type="button" id="q-ack">Розумію</button></div>') : '';
-    if (!bad && (sum || ack)) return '<div class="card q-prog q-prog-sum">' + sum + ack + '</div>';
+    if (!bad && (sum || ack)) return '<div class="card q-prog q-prog1"><span>' + (qs3.quick ? '<b>Швидка перевірка:</b> ' + qs3.quick + ', результат ознайомчий' : '<b>Надійно:</b> ' + qs3.reliable) +
+      ' <button type="button" class="hd-i" data-hdi="why" data-t="' + esc('Надійно: ' + qs3.reliable + ', швидка перевірка: ' + qs3.quick + ', не виміряно: ' + qs3.none + '. ' + (qs3.quick ? 'Швидка перевірка: фото не відповідають вимогам (крило дрібне чи розмите), тож результат лише ознайомчий.' : '')) + '" aria-label="Подробиці">i</button></span>' +
+      (qs3.quick && !Q.ack ? '<button class="btn sm primary" type="button" id="q-ack">Розумію</button>' : '') + '</div>';
     // 1.38.0: скельце дає багато рядків-крил з одного фото, тож рахуємо крила, а не фото (було «Пораховано -12 з 1 фото»).
     var hasMany = Q.items.some(function (x) { return x.manyOf; }), tot = hasMany ? Q.items.filter(function (x) { return x.st !== 'stop'; }).length : n;
-    if (bad) return '<div class="card q-prog"><div><b>Пораховано ' + Math.max(0, tot - bad) + ' з ' + tot + ' ' + (hasMany ? plural(tot, 'крила', 'крил', 'крил') : 'фото') + '.</b> <span class="bad-t">' + bad + ' не розпізнано</span> <span class="small muted">- у результат і середнє вони не входять.</span>' + sum + ack + '</div>' +
-      '<button class="btn" id="q-delbad">Видалити нерозпізнані (' + bad + ')</button></div>';
+    // 1.41.0: один короткий рядок замість великої картки; подробиці (надійно / швидка перевірка / не виміряно) - за «i».
+    if (bad) return '<div class="card q-prog q-prog1"><span><b>Пораховано ' + Math.max(0, tot - bad) + ' з ' + tot + ' ' + (hasMany ? plural(tot, 'крила', 'крил', 'крил') : 'фото') + '</b>, <span class="bad-t">' + bad + ' не розпізнано</span>' +
+      (qs3.quick ? ' · швидка перевірка, результат ознайомчий' : '') +
+      ' <button type="button" class="hd-i" data-hdi="why" data-t="' + esc('Надійно: ' + qs3.reliable + ', швидка перевірка: ' + qs3.quick + ', не виміряно: ' + qs3.none + '. Нерозпізнані крила в результат і середнє не входять. ' + (qs3.quick ? 'Швидка перевірка: фото не відповідають вимогам (крило дрібне чи розмите), тож результат лише ознайомчий.' : '')) + '" aria-label="Подробиці">i</button></span>' +
+      (qs3.quick && !Q.ack ? '<button class="btn sm primary" type="button" id="q-ack">Розумію</button>' : '') +
+      '<button class="btn sm" id="q-delbad">Прибрати нерозпізнані (' + bad + ')</button></div>';
     if (stopped) return '<div class="card q-prog"><div><b>' + L('Зупинено.', 'Stopped.') + '</b> ' + L('Не пораховано ', 'Not analysed: ') + stopped + L(' з ', ' of ') + n + L(' фото.', ' photos.') + '</div><button class="btn primary" id="q-go">' + L('Продовжити', 'Continue') + '</button></div>';
     return '';
   }
   /* Автозбереження «Крила» (1.25.0): фото й результати лежать на пристрої, після F5, «Назад» чи закритої вкладки
      сторінка пропонує «Продовжити / Почати заново». Зберігаємо не частіше, ніж раз на 1,5 с. */
-  var QKEEP = ['id', 'file', 'rel', 'blob', 'hash', 'st', 'landmarks', 'w', 'h', 'asp', 'info', 'warn', 'atyp', 'ciWeak', 'ciNote', 'raceNote', 'noRace', 'excl', 'keepFam', 'bad', 'wlabel', 'cand', 'manyOf', 'multi', 'approx', 'shrunk', 'prob'];
+  var QKEEP = ['id', 'file', 'rel', 'blob', 'hash', 'st', 'landmarks', 'w', 'h', 'asp', 'info', 'warn', 'atyp', 'ciWeak', 'ciNote', 'raceNote', 'noRace', 'excl', 'keepFam', 'bad', 'wlabel', 'cand', 'manyOf', 'multi', 'approx', 'shrunk', 'prob', 'conf', 'lmAuto'];
   var qSaveT = null;
   function qSave() {
     if (qSaveT) return;
@@ -2378,6 +2387,18 @@
     return Object.keys(s).sort(function (a, b) { return (parseFloat(a) || 0) - (parseFloat(b) || 0) || (a < b ? -1 : 1); }); }
   /* 1.40.0: скельця різних вуликів в одну расу не зводимо. Кілька вуликів - висновок окремо за кожним (таблиця вище, вкладки);
      кілька скелець без номерів - просимо вписати номери. */
+  /* 1.41.0: хмельницький тип української степової (звіт 17, п. 3-5): чи не суперечать числа крила (КІ 2,18-2,62, ДЗ додатне 70-96 %).
+     95 % інтервал КІ сімʼї має перетинатися з діапазоном типу. Не пишемо «хмельницька» і без відсотків: крило цей тип від інших не відрізняє. */
+  function khmRow(E, pos) {
+    var g = E && E.goe; if (!g || g.mean == null) return '';
+    var h = g.n >= 2 && g.sd != null ? 1.96 * g.sd / Math.sqrt(g.n) : 0, lo = g.mean - h, hi = g.mean + h;
+    var pr = pos == null ? null : Math.round(pos), ok = hi >= 2.18 && lo <= 2.62 && (pr == null || (pr >= 70 && pr <= 96));
+    var why = 'Хмельницький тип української степової бджоли (наказ № 804/144 від 15.11.2007, за методичкою): КІ 2,18–2,62, дискоїдальне зміщення додатне у 70–96 % крил. ' +
+      'У цієї проби КІ ' + fmt(g.mean, 2) + (h ? ' (95 % інтервал ' + fmt(lo, 2) + '–' + fmt(hi, 2) + ')' : '') + (pos != null ? ', ДЗ додатне у ' + Math.round(pos) + ' % крил' : '') + '. ' +
+      'Крило не відрізняє цей тип від інших бджіл української степової: межі типу збігаються з нормою раси. Припущення лише для довідки; походження матки важить більше.';
+    return '<div class="hd-r hd-ty"><span class="hd-ic">◇</span><span class="hd-k">Хмельницький тип <small class="muted">укр. степова, КІ 2,18–2,62</small></span><span class="hd-sp"></span><b class="hd-rv">' +
+      (ok ? 'числа не суперечать' : 'числа не схожі') + '</b><button type="button" class="hd-i" data-hdi="why" data-t="' + esc(why) + '" aria-label="Пояснення">i</button></div>';
+  }
   function mixedHives() {
     var hs = hiveList(), sel = hs.indexOf(Q.hsel) >= 0;
     if (hs.length >= 2) return !sel;
@@ -2388,6 +2409,36 @@
     var hs = hiveList();
     return '<div class="card q-mixed"><b>' + (hs.length >= 2 ? 'Висновок окремо за кожним вуликом' : 'Скельця з різних вуликів в одну расу не зводимо.') + '</b> <span class="small muted">' +
       (hs.length >= 2 ? 'Таблиця вище, подробиці на вкладці вулика.' : 'Впишіть номери вуликів у «Вулики й збереження»: висновок буде окремо за кожним.') + '</span></div>';
+  }
+  /* 1.41.0: результат за кожною «одиницею»: вулик (скельця з тим самим номером разом) або окреме скельце без номера.
+     Без номерів вуликів результат не ховаємо: кожне скельце має свій повний висновок; номер потрібен лише, щоб обʼєднати скельця одного вулика. */
+  function unitsAll() {
+    var U = hiveList().map(function (h) { return { key: 'h:' + h, label: 'Вулик ' + h, t: function (x) { return hiveOf(x) === h; } }; }), seen = {}, lone = false;
+    Q.items.forEach(function (x) { if (x.demo || hiveOf(x)) return;
+      if (x.manyOf) { if (seen[x.manyOf]) return; seen[x.manyOf] = 1; var id = x.manyOf; U.push({ key: 's:' + id, label: String(x.file).split(' · ')[0], hash: x.hash, t: function (y) { return y.manyOf === id && !hiveOf(y); } }); }
+      else lone = true; });
+    if (lone) U.push({ key: 'p', label: 'Окремі фото без номера вулика', t: function (y) { return !y.manyOf && !hiveOf(y); } });
+    return U;
+  }
+  function unitCur(U) { var k = Q.usel; if (!U.some(function (u) { return u.key === k; })) k = Q.hsel && U.some(function (u) { return u.key === 'h:' + Q.hsel; }) ? 'h:' + Q.hsel : U[0].key; return U.filter(function (u) { return u.key === k; })[0]; }
+  function unitEval(u, done) {
+    var it = done.filter(u.t), quick = false;
+    if (!it.length) { it = qDone().filter(function (x) { return !x.excl && smallQ(x) && u.t(x); }).map(function (x) { return Object.assign({}, x, { ciWeak: false }); }); quick = true; }
+    return { n: it.length, H: it.length ? hdEval(it, { quick: quick }) : null, quick: quick, ci: stats(it.map(function (x) { return x.r && x.r.ci_goetze; })).mean };
+  }
+  function unitsBlock(done) {
+    var U = unitsAll();
+    if (U.length < 2) return hiveTabs() + summary(hiveFilter(done));
+    var cu = unitCur(U);
+    var rows = U.map(function (u) { var e = unitEval(u, done), H = e.H, c = H && H.c, lin = c && c.lineage[0];
+      var race = !H ? '<span class="muted">немає крил з точками</span>' : H.unk ? ((H.inside || []).length ? 'у межах: ' + H.inside.slice(0, 2).map(function (x) { return '<i>' + esc(x.o.rc.name) + '</i>'; }).join(', ') : 'українським нормам не відповідає') : esc(raceUk(H.best.rc));
+      return '<tr class="u-row' + (u === cu ? ' on' : '') + '" data-usel="' + esc(u.key) + '"><th>' + esc(u.label) +
+        (u.hash ? ' <label class="u-hv small" onclick="event.stopPropagation()">вулик <input class="u-hvin" data-hh="' + esc(u.hash) + '" inputmode="numeric" maxlength="20" placeholder="№"></label>' : '') + '</th>' +
+        '<td class="num">' + e.n + '</td><td class="num">' + (e.ci != null ? fmt(e.ci, 2) : '–') + '</td><td>' + race + (e.quick && H ? ' <span class="small muted">попередньо</span>' : '') + '</td>' +
+        '<td class="small">' + (lin ? 'лінія ' + esc(lin.name) : '–') + '</td></tr>'; }).join('');
+    return '<div class="card u-card"><div class="tbl-wrap"><table class="tbl compact u-tbl"><thead><tr><th>Скельце / вулик</th><th>Крил</th><th>КІ</th><th>За нормами</th><th>Форма</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      '<p class="small muted">Натисніть рядок, щоб побачити висновок нижче. Скельця без номера вулика рахуються окремо; щоб обʼєднати скельця одного вулика, впишіть однаковий номер.</p></div>' +
+      summary(done.filter(cu.t), cu.t);
   }
   function hiveFilter(done) { var h = Q.hsel; if (!h || hiveList().indexOf(h) < 0) return done; return done.filter(function (x) { return hiveOf(x) === h; }); }
   function hiveTabs() {
@@ -2409,12 +2460,12 @@
         (!ap ? '' : c ? 'сімʼя № ' + esc(c.code) + ' на пасіці' : '<span class="badge warn">нова сімʼя</span>') + '</td><td>' +
         (ap && !c ? '<input class="hv-q" data-hq="' + esc(h) + '" placeholder="Матка, необовʼязково" maxlength="120" value="' + esc((Q.hq || {})[h] || '') + '">' : '') + '</td></tr>'; }).join('');
     var none = photos.filter(function (p) { return !hiveOf(p); }).length;
-    var HV_SAVE = function () { return (hs.length && labUser() ? '<div class="hv-mode small"><label><input type="radio" name="hv-to" value="own"' + (Q.saveTo !== 'lab' ? ' checked' : '') + '> Моя пасіка</label> <label><input type="radio" name="hv-to" value="lab"' + (Q.saveTo === 'lab' ? ' checked' : '') + '> Лабораторне дослідження</label></div>' : '') +
-      (hs.length && labUser() && Q.saveTo === 'lab' ? '<div class="hv-save"><div class="g3"><div class="field"><label for="hv-cn">Для кого</label><input id="hv-cn" maxlength="190" value="' + esc(Q.labFor || '') + '" placeholder="Кафедра бджільництва"></div>' +
+    var HV_SAVE = function () { return (labUser() ? '<div class="hv-mode small"><label><input type="radio" name="hv-to" value="own"' + (Q.saveTo !== 'lab' ? ' checked' : '') + '> Моя пасіка</label> <label><input type="radio" name="hv-to" value="lab"' + (Q.saveTo === 'lab' ? ' checked' : '') + '> Лабораторне дослідження</label></div>' : '') +
+      (labUser() && Q.saveTo === 'lab' ? '<div class="hv-save"><div class="g3"><div class="field"><label for="hv-cn">Для кого</label><input id="hv-cn" maxlength="190" value="' + esc(Q.labFor || '') + '" placeholder="Кафедра бджільництва"></div>' +
         '<div class="field"><label for="hv-cc">Телефон <span class="muted">(необовʼязково, бачить лише лабораторія)</span></label><input id="hv-cc" maxlength="190" value="' + esc(Q.labTel || '') + '" inputmode="tel"></div></div>' +
         '<p class="small muted">Кожен вулик стане зразком нового лабораторного замовлення. Пасіка для цього не потрібна.</p>' +
         '<button type="button" class="btn primary" id="hv-lab">Зберегти як лабораторне дослідження</button> <span class="small muted" id="hv-st"></span></div>' :
-      hs.length ? '<div class="hv-save"><label class="small">Пасіка <select id="hv-ap">' + (aps ? (aps.length !== 1 ? '<option value="">Оберіть пасіку</option>' : '') +
+      '<div class="hv-save"><label class="small">Пасіка <select id="hv-ap">' + (aps ? (aps.length !== 1 ? '<option value="">Оберіть пасіку</option>' : '') +
           aps.map(function (a) { return '<option value="' + a.id + '"' + (String(a.id) === String(ap) ? ' selected' : '') + '>' + esc(a.name) + '</option>'; }).join('') : '<option value="">Завантаження…</option>') + '</select></label>' +
         ' <button type="button" class="btn sm" id="hv-apadd">+ Додати пасіку</button>' +
         (Q.apAdd ? '<span class="hv-apf"><input id="hv-apn" maxlength="190" placeholder="Назва пасіки" aria-label="Назва нової пасіки"> <button type="button" class="btn sm primary" id="hv-apok">Створити</button></span>' : '') +
@@ -2422,7 +2473,7 @@
         // 1.36.0: матки для всієї пачки одним списком «вулик - матка» (необовʼязково; для нових сімей).
         (ap ? '<details class="hv-ql"><summary class="small">Вставити список «вулик - матка»</summary><textarea id="hv-ql" rows="4" placeholder="12 - Карніка Тройзек, 2025&#10;14 - українська"></textarea>' +
           '<button type="button" class="btn sm" id="hv-qa">Заповнити</button> <span class="small muted" id="hv-qs">По рядку на вулик: номер, тире або двокрапка, матка. Наявним сімʼям матку змінюють у їхній картці.</span></details>' : '') +
-        '<button type="button" class="btn primary" id="hv-go"' + (ap ? '' : ' disabled') + '>Зберегти дані</button> <span class="small muted" id="hv-st"></span></div>' : ''); };
+        '<button type="button" class="btn primary" id="hv-go"' + (ap && hs.length ? '' : ' disabled') + '>Зберегти дані</button> <span class="small muted" id="hv-st">' + (hs.length ? '' : 'Щоб зберегти, впишіть номер вулика хоча б одному фото.') + '</span></div>'); };
     // 1.40.0: одне фото - один рядок: номер вулика і збереження поруч, без таблиці фото.
     var one = oneMode() && photos.length === 1;
     if (one) return '<div class="card hv hv1" id="hv"><b>Зберегти</b> <label class="small">вулик <input class="hv-in" data-hh="' + esc(photos[0].hash) + '" inputmode="numeric" maxlength="20" value="' + esc(hiveOf(photos[0])) + '" placeholder="№"></label>' +
@@ -2430,17 +2481,22 @@
     return '<details class="card hv"' + (Q.hvOpen || hs.length ? ' open' : '') + ' id="hv"><summary><b>Вулики й збереження</b> <span class="small muted">' +
       (hs.length ? hs.length + ' ' + plural(hs.length, 'вулик', 'вулики', 'вуликів') : 'розкласти фото по вуликах') + (none ? ', без номера: ' + none + ' фото' : '') + '</span></summary>' +
       '<p class="small muted">Впишіть номер вулика біля фото (той, що на склі). Крила одного фото йдуть в один вулик. Поки не збережете, нічого не записується.</p>' +
-      '<div class="tbl-wrap hv-ph"><table class="tbl"><thead><tr><th>Фото</th><th>Крил</th><th>Вулик</th></tr></thead><tbody>' +
+      HV_SAVE() +
+      '<div class="tbl-wrap hv-ph"><table class="tbl"><thead><tr><th><input type="checkbox" id="hv-sa" aria-label="Вибрати всі"></th><th>Фото</th><th>Крил</th><th>Вулик</th></tr></thead><tbody>' +
       photos.map(function (p) { var base = String(p.file).split(' · ')[0];
         var g = p.hiveGuess && !hiveOf(p);
-        return '<tr><td>' + esc(base) + '</td><td class="num">' + wn(p.hash) + '</td><td class="hv-c"><input class="hv-in" data-hh="' + esc(p.hash) + '" inputmode="numeric" maxlength="20" value="' + esc(hiveOf(p)) + '" placeholder="№">' +
+        return '<tr><td><input type="checkbox" class="hv-sel" data-hh="' + esc(p.hash) + '" aria-label="Вибрати"></td><td>' + esc(base) + '</td><td class="num">' + wn(p.hash) + '</td><td class="hv-c"><input class="hv-in" data-hh="' + esc(p.hash) + '" inputmode="numeric" maxlength="20" value="' + esc(hiveOf(p)) + '" placeholder="№">' +
           (g ? ' <canvas class="hv-crop" data-hc="' + esc(p.hash) + '"></canvas><button type="button" class="btn xs" data-hok="' + esc(p.hash) + '">' + esc(p.hiveGuess) + (p.hiveSure ? '' : '?') + ' ✓</button>' : '') + '</td></tr>'; }).join('') + '</tbody></table></div>' +
+      '<p class="small hv-bulk">Вибраним фото: вулик <input id="hv-bn" inputmode="numeric" maxlength="20" placeholder="№"> <button type="button" class="btn sm" id="hv-bok">Вписати</button> <span class="muted">Номера на склі немає (старі зразки)? Впишіть вручну.</span></p>' +
       (photos.some(function (p) { return p.hiveGuess && !hiveOf(p); }) ? '<p class="small"><button type="button" class="btn sm" id="hv-all">Підтвердити всі запропоновані номери</button> <span class="muted">Номер прочитано з фото; звірте з вирізаним підписом.</span></p>' : '') +
-      HV_SAVE() + '</details>';
+      '</details>';
   }
   function hiveBind(host) {
     var hv = qs('#hv', host); if (!hv) return;
     hv.addEventListener('toggle', function () { Q.hvOpen = hv.open; });
+    var sa = qs('#hv-sa', hv); if (sa) sa.addEventListener('change', function () { qsa('.hv-sel', hv).forEach(function (c) { c.checked = sa.checked; }); });
+    var bok = qs('#hv-bok', hv); if (bok) bok.addEventListener('click', function () { var v = String(qs('#hv-bn', hv).value || '').trim(), L = qsa('.hv-sel', hv).filter(function (c) { return c.checked; });
+      if (!v || !L.length) return toast(!v ? 'Впишіть номер вулика' : 'Позначте фото', true); Q.hive = Q.hive || {}; L.forEach(function (c) { Q.hive[c.getAttribute('data-hh')] = v; }); qSave(); render(); toast('Вулик ' + v + ': ' + L.length + ' фото'); });
     if (!Q.aps && !Q.apsLoading) { Q.apsLoading = true; BMApi.get('/apiaries').then(function (d) { Q.aps = d.items || []; Q.apsLoading = false;
       if (!Q.ap && Q.aps.length === 1) Q.ap = Q.aps[0].id; hiveCols().then(render); }).catch(function () { Q.apsLoading = false; Q.aps = []; }); }
     qsa('.hv-in', hv).forEach(function (x) { x.addEventListener('change', function () { Q.hive = Q.hive || {}; var v = x.value.trim(); if (v) Q.hive[x.getAttribute('data-hh')] = v; else delete Q.hive[x.getAttribute('data-hh')]; qSave(); render(); }); });
@@ -2546,6 +2602,11 @@
     var say = function (t) { if (st) st.textContent = t; }, groups = hiveGroups(), hs = Object.keys(groups), made = [], skip = 0;
     var nm = String(Q.labFor || '').trim(); if (nm.length < 2) { say('Впишіть, для кого дослідження.'); return Promise.resolve(); }
     if (!hs.length) { say('Немає крил із номером вулика.'); return Promise.resolve(); }
+    // 1.41.0: у лабораторне дослідження йдуть лише крила з підтвердженими точками.
+    var unc = 0; hs.forEach(function (h) { var L = groups[h].filter(function (x) { return x.conf && !x.conf.skip; }); unc += groups[h].length - L.length; groups[h] = L; });
+    hs = hs.filter(function (h) { return groups[h].length; });
+    if (!hs.length) { say('Спершу перевірте точки: кнопка «Перевірити» вгорі. У лабораторне дослідження йдуть лише підтверджені крила.'); return Promise.resolve(); }
+    if (unc) toast('Не підтверджено ' + unc + ' ' + plural(unc, 'крило', 'крила', 'крил') + ': їх не додано');
     say('Створюю замовлення…');
     return BMApi.post('/orders/lab', { client_name: nm, client_contact: String(Q.labTel || '').trim(), purpose: 'O', how: 'brought', samples: hs.map(function (h) { return { mark: h }; }) }).then(function (r) {
       // Фото крил у зразок замовлення додає виконавець: беремо дослідження собі (те саме, що «Взяти собі»).
@@ -2594,7 +2655,7 @@
       (single() ? '<label for="q-file" class="btn sm primary">Інше фото</label>' :
       '<label for="q-file" class="btn sm primary">' + L('+ Додати фото', '+ Add photos') + '</label><label for="q-dir" class="btn sm">' + L('+ Папка', '+ Folder') + '</label>') +
       '<button class="btn sm" id="q-opts-t">' + L('Масштаб і код', 'Scale and code') + '</button><button class="btn sm danger" id="q-clear">' + L('Очистити', 'Clear') + '</button></div></div>' +
-      progress() + hiveCompare(done) + hiveTabs() + (mixedHives() ? mixedNote() : summary(hiveFilter(done))) + hivePanel() + (oneMode() ? oneCard() : resTable(done)) + mapsBlock() + qWhen(done) + statsBox() +
+      progress() + unitsBlock(done) + checkBar() + hivePanel() + (oneMode() ? oneCard() : resTable(done)) + mapsBlock() + qWhen(done) + statsBox() +
       (single() ? '<div class="card"><p class="small">' + esc(SINGLE_NOTE) + ' <a href="' + loginHref() + '">Увійти й попросити доступ</a></p></div>' : '') +
       (done.length && !single() ? '<div class="card q-exp"><b>' + L('Вивантажити:', 'Download:') + '</b> ' +
         '<button class="btn sm primary" id="q-xlsx">' + L('Excel за методикою', 'Excel (methodology template)') + '</button>' +
@@ -2619,6 +2680,8 @@
         (q.checks && q.checks.length ? '<ul class="q-chkl">' + q.checks.map(function (c) { return '<li class="' + (c.pass ? 'ok-t' : 'bad-t') + '">' + esc(chkLine(c)) + '</li>'; }).join('') + '</ul>' : '') +
         '<p class="small muted">Можна поправити точки кнопкою «Виправити точки» або сфотографувати крило ще раз.</p>'); }); });
     qsa('[data-grp]', host).forEach(function (t) { t.addEventListener('click', function (e) { e.stopPropagation(); var k = t.getAttribute('data-grp'); var was = gOpen(+k); Q.openG = Q.openG || {}; Q.openG[k] = !was; render(); }); });
+    qsa('[data-usel]', host).forEach(function (t) { t.addEventListener('click', function () { Q.usel = t.getAttribute('data-usel'); render(); }); });
+    qsa('.u-hvin', host).forEach(function (x) { x.addEventListener('click', function (e) { e.stopPropagation(); }); x.addEventListener('change', function () { var v = x.value.trim(); if (!v) return; Q.hive = Q.hive || {}; Q.hive[x.getAttribute('data-hh')] = v; Q.usel = 'h:' + v; qSave(); render(); }); });
     qsa('[data-hsel]', host).forEach(function (t) { t.addEventListener('click', function () { Q.hsel = t.getAttribute('data-hsel'); render(); }); });
     Q.items.forEach(function (it) {
       var m = qs('canvas.q-mini[data-t="' + it.id + '"]', host); if (m) figure(m, it, 96);
@@ -2666,6 +2729,7 @@
     qsa('[data-delmany]').forEach(function (el) { el.addEventListener('click', function (e) { e.stopPropagation(); var ids = el.getAttribute('data-delmany').split(','); drop(function (x) { return ids.indexOf(String(x.id)) >= 0; }); }); });
     qsa('[data-del]').forEach(function (el) { el.addEventListener('click', function (e) { e.stopPropagation(); var id = el.getAttribute('data-del'); drop(function (x) { return String(x.id) === id; }); }); });
     b('q-delbad', function () { drop(function (x) { return x.bad || x.st === 'need'; }); });
+    qsa('[data-ck]', host).forEach(function (el) { el.addEventListener('click', function (e) { e.stopPropagation(); var v = el.getAttribute('data-ck'); openCheck(v ? +v : null); }); });
     b('q-clear', function () {
       if (!window.confirm(L('Прибрати всі крила зі сторінки?', 'Remove all wings from the page?'))) return;
       Q.items.forEach(function (x) { if (!x.demo) URL.revokeObjectURL(x.src); });
@@ -2706,7 +2770,7 @@
       var LM = it.landmarks, r = it.r; // не L: L() - переклад
       if (!LM) return;
       if (!legend) { var bd = (it.iss && it.st !== 'fixed' && !it.demo) ? it.iss.pts : [], rr = 1.3 * k;
-        LM.forEach(function (p, i) { if (!p) return; x.fillStyle = bd.indexOf(i) >= 0 ? '#ff453a' : '#ffffff'; x.beginPath(); x.arc(p[0] * s, p[1] * s, bd.indexOf(i) >= 0 ? rr * 1.6 : rr, 0, 7); x.fill(); });
+        LM.forEach(function (p, i) { if (!p) return; x.fillStyle = bd.indexOf(i) >= 0 ? '#ff453a' : '#ffffff'; x.beginPath(); x.arc(p[0] * s, p[1] * s, rr, 0, 7); x.fill(); });
         return; }
       var rd = it.asp ? BMWing.compute(LM) : r; // побудову ДЗ малюємо в координатах фото
       var P = function (i) { return LM[i - 1] ? [LM[i - 1][0] * s, LM[i - 1][1] * s] : null; };
@@ -2725,14 +2789,8 @@
       var bad = (it.iss && it.st !== 'fixed' && !it.demo) ? it.iss.pts : [];
       // Дрібні контрастні точки (жовта з темним обідком видна і на світлому, і на темному фото); сумнівні - червоні з кільцем.
       // Номери лише в збереженому PNG (legend): на маленьких мініатюрах вони накладались і закривали жилки.
-      var pr = (legend ? 2.6 : 1.9) * k;
-      bad.forEach(function (i) { if (!LM[i]) return; var q = [LM[i][0] * s, LM[i][1] * s]; x.beginPath(); x.arc(q[0], q[1], pr * 3, 0, 7); x.lineWidth = 1.6 * k; x.strokeStyle = '#ff2d20'; x.stroke(); });
-      LM.forEach(function (p, i) {
-        if (!p) return;
-        var q = [p[0] * s, p[1] * s];
-        x.beginPath(); x.arc(q[0], q[1], pr, 0, 7); x.fillStyle = bad.indexOf(i) >= 0 ? '#ff2d20' : '#ffd60a'; x.fill();
-        x.lineWidth = 0.9 * k; x.strokeStyle = '#111'; x.stroke();
-      });
+      // 1.41.0: точки - проколи, як скрізь (BMPin); сумнівні - лише червоним кольором, не розміром.
+      LM.forEach(function (p, i) { if (p) BMPin(x, p[0] * s, p[1] * s, bad.indexOf(i) >= 0, k); });
       if (legend) labelsCanvas(x, LM.map(function (p) { return p ? [p[0] * s, p[1] * s] : null; }), fs, k);
       // підписи a і b біля середини жилок
       function tag(p, q, t, color) { if (!p || !q) return; var m = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2]; x.lineWidth = 3 * k; x.strokeStyle = '#fff'; x.strokeText(t, m[0] + 4 * k, m[1] + 8 * k); x.fillStyle = color; x.fillText(t, m[0] + 4 * k, m[1] + 8 * k); }
@@ -2951,7 +3009,7 @@
     var gS = sv.querySelector('.wc-sel'), cap = sv.parentNode.querySelector('.wc-cap');
     if (best < 0 || bd > 24) { gS.innerHTML = ''; cap.textContent = 'Торкніться точки, щоб побачити, з якого вона крила.'; return; }
     var a = W.A[best], it = W.items[best], h = '';
-    a.forEach(function (p) { h += '<circle cx="' + W.X(p[0]).toFixed(1) + '" cy="' + W.Y(p[1]).toFixed(1) + '" r="4"/>'; });
+    a.forEach(function (p) { h += '<circle cx="' + W.X(p[0]).toFixed(1) + '" cy="' + W.Y(p[1]).toFixed(1) + '" r="2"/>'; });
     gS.innerHTML = h;
     var k = W.mean ? W.dist[best] / W.mean : 1;
     cap.innerHTML = '<b>' + esc(it.label) + '</b>: ' + (k > 1.5 ? 'далеко від середнього (у ' + fmt(k, 1) + ' раза далі за звичайне)' : k < 0.8 ? 'дуже близько до середнього' : 'звичайне відхилення від середнього') +
@@ -3050,6 +3108,70 @@
     if (qrows.length) out.push(sheetRows('8_якість', qrows));
     return out;
   }
+  /* 1.41.0: перевірка точок людиною (рішення Євгена, 29.12): кожне крило підтверджують або правлять у спливаючому вікні,
+     без прокручування: крило на чорному тлі, точки - уколи голкою; «Підтвердити» - і одразу наступне. Стан (it.conf) лежить
+     на пристрої разом із роботою, тож після F5 перевірка продовжується. Автоматичні точки до правки зберігаються в it.lmAuto. */
+  function ckList(only) { var L = Q.items.filter(function (x) { return !x.demo && x.landmarks && (!x.excl || AUTO_EX[x.excl]) && (!only || x.manyOf === only || x.id === only); });
+    var o = { dbt: 0, no: 1, ok: 2 }; return L.sort(function (a, b) { return o[wSt(a)] - o[wSt(b)]; }); }
+  function ckCrop(it) {
+    if (!it.manyOf) return Promise.resolve(null); if (it._crop) return Promise.resolve(it._crop);
+    var P = it.landmarks.filter(Boolean), xs = P.map(function (p) { return p[0]; }), ys = P.map(function (p) { return p[1]; });
+    var bx = [Math.min.apply(null, xs), Math.min.apply(null, ys), Math.max.apply(null, xs), Math.max.apply(null, ys)], pd = 0.35 * Math.max((it.cand || {}).lengthPx || 120, bx[2] - bx[0]);
+    return loadImage(it.src).then(function (img) {
+      var x0 = Math.max(0, Math.floor(bx[0] - pd)), y0 = Math.max(0, Math.floor(bx[1] - pd)), x1 = Math.min(img.naturalWidth, Math.ceil(bx[2] + pd)), y1 = Math.min(img.naturalHeight, Math.ceil(bx[3] + pd));
+      var cv = document.createElement('canvas'); cv.width = x1 - x0; cv.height = y1 - y0; cv.getContext('2d').drawImage(img, x0, y0, cv.width, cv.height, 0, 0, cv.width, cv.height);
+      it._crop = { x: x0, y: y0, src: cv.toDataURL('image/png') }; return it._crop; });
+  }
+  function openCheck(only) {
+    var L = ckList(only), todo = L.filter(function (x) { return !x.conf; }), i = 0, ed = null, cur = null, orig = null, moved = false;
+    if (!L.length) return toast('Немає крил із точками');
+    if (!todo.length) todo = L.slice();
+    var ov = document.createElement('div'); ov.className = 'ck-ov'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true');
+    ov.innerHTML = '<div class="ck-h"><b id="ck-t"></b><span class="ck-n" id="ck-n"></span><button type="button" class="ck-x" id="ck-x" aria-label="Закрити">✕</button></div>' +
+      '<div class="ck-ed" id="ck-ed"></div><p class="ck-hint" id="ck-hint">Точка не там - перетягніть її. Усе правильно - «Підтвердити».</p>' +
+      '<div class="ck-f"><button type="button" class="btn" id="ck-prev" aria-label="Попереднє">←</button><button type="button" class="btn" id="ck-skip">Не враховувати</button>' +
+      '<button type="button" class="btn" id="ck-undo" style="display:none">↶ Як було</button><button type="button" class="btn primary ck-ok" id="ck-ok">✓ Підтвердити</button></div>';
+    document.body.appendChild(ov); document.body.classList.add('ck-open');
+    var done = function () { var n = L.filter(function (x) { return x.conf; }).length; return n; };
+    var close = function () { if (ed) ed.destroy(); document.removeEventListener('keydown', key); window.removeEventListener('hashchange', close); ov.remove(); document.body.classList.remove('ck-open'); qSave(); render(); };
+    var show = function () {
+      if (i >= todo.length) { close(); toast('Перевірено: ' + done() + ' з ' + L.length + ' крил'); return; }
+      cur = todo[i]; orig = cur.landmarks.slice(); moved = false;
+      qs('#ck-t', ov).textContent = (cur.manyOf ? String(cur.wlabel || '').replace(/^крило\s*/i, 'К') + ' · ' + String(cur.file).split(' · ')[0] : cur.file);
+      qs('#ck-n', ov).textContent = (i + 1) + ' з ' + todo.length + (cur.conf ? ' · підтверджено' : '') + (wSt(cur) === 'dbt' ? ' · сумнівне' : '');
+      qs('#ck-undo', ov).style.display = 'none'; qs('#ck-prev', ov).disabled = i === 0;
+      ckCrop(cur).then(function (cr) {
+        var toC = function (P) { return cr ? P.map(function (p) { return p ? [p[0] - cr.x, p[1] - cr.y] : null; }) : P.map(function (p) { return p ? p.slice() : null; }); };
+        if (ed) ed.destroy();
+        ed = new window.BMEditor(qs('#ck-ed', ov), { src: cr ? cr.src : cur.src, points: toC(cur.landmarks), pin: true, fitPts: true, showNums: false,
+          bad: (cur.iss && cur.st !== 'fixed') ? cur.iss.pts || [] : [],
+          onChange: function (pts) { if (!ed || !ed.ready) return; var P = cr ? pts.map(function (p) { return p ? [p[0] + cr.x, p[1] + cr.y] : null; }) : pts;
+            var dif = P.length === BMWing.N && P.some(function (p, k) { var q = cur.landmarks[k]; return !p !== !q || (p && (Math.abs(p[0] - q[0]) > 0.05 || Math.abs(p[1] - q[1]) > 0.05)); });
+            if (dif) { moved = true; cur.landmarks = P; qs('#ck-undo', ov).style.display = ''; } } });
+      });
+    };
+    var ok = function () {
+      if (moved) { if (!cur.lmAuto) cur.lmAuto = orig; cur.st = 'fixed'; calc(cur); }
+      cur.conf = { at: Date.now(), by: S.me ? S.me.id : null, ed: !!(cur.lmAuto) };
+      if (cur.excl && AUTO_EX[cur.excl]) delete cur.excl;   // людина подивилась і підтвердила: крило рахується
+      i++; qSave(); show();
+    };
+    var key = function (e) { if (e.key === 'Escape') return close(); if (e.key === 'Enter' && !/INPUT|BUTTON/.test((e.target || {}).tagName)) { e.preventDefault(); ok(); } };
+    document.addEventListener('keydown', key); window.addEventListener('hashchange', close);
+    qs('#ck-x', ov).addEventListener('click', close);
+    qs('#ck-ok', ov).addEventListener('click', ok);
+    qs('#ck-prev', ov).addEventListener('click', function () { if (i > 0) { i--; show(); } });
+    qs('#ck-undo', ov).addEventListener('click', function () { cur.landmarks = orig.slice(); moved = false; show(); });
+    qs('#ck-skip', ov).addEventListener('click', function () { cur.excl = 'other'; cur.conf = { at: Date.now(), by: S.me ? S.me.id : null, skip: true }; calc(cur); i++; qSave(); show(); });
+    show();
+  }
+  function checkBar() {
+    if (Q.items.some(function (x) { return x.st === 'wait' || x.st === 'run' || x.st === 'manyq'; })) return '';
+    var L = ckList(), n = L.filter(function (x) { return x.conf; }).length; if (!L.length) return '';
+    if (n >= L.length) return '<div class="card q-ck ok"><b class="ok-t">✓ Точки підтверджено на всіх ' + L.length + ' ' + plural(L.length, 'крилі', 'крилах', 'крилах') + '.</b> <button type="button" class="btn sm" data-ck="">Переглянути ще раз</button></div>';
+    return '<div class="card q-ck"><div><b>Перевірте точки:</b> підтверджено ' + n + ' з ' + L.length + '. <span class="small muted">Поки точки не підтверджено, результат попередній.</span></div>' +
+      '<button type="button" class="btn primary" data-ck="">Перевірити ' + (L.length - n) + ' ' + plural(L.length - n, 'крило', 'крила', 'крил') + '</button></div>';
+  }
   function openFix(id) {
     var it = Q.items.filter(function (x) { return x.id === id; })[0];
     if (!it || (!it.landmarks && !(it.manyOf && it.cand))) return;
@@ -3133,8 +3255,8 @@
       c.fillStyle = '#222'; c.fillRect(0, 0, ref.width, ref.height);
       c.drawImage(refImg, 0, 0, D.width * s, D.height * s);
       D.landmarks.forEach(function (p, i) {
-        c.beginPath(); c.arc(p[0] * s, p[1] * s, i === next ? 4 : 1.6, 0, 7);
-        c.fillStyle = i === next ? '#ff3b30' : '#ffcc00'; c.fill();
+        BMPin(c, p[0] * s, p[1] * s, i === next, 1);
+        if (i === next) { c.strokeStyle = '#4fc3ff'; c.lineWidth = 1.2; c.beginPath(); c.arc(p[0] * s, p[1] * s, 7, 0, 7); c.stroke(); }
       });
     }
 
@@ -3824,8 +3946,7 @@
       (w.landmarks || []).forEach(function (p, i) {
         if (!p) return;
         var px = (p[0] - o0[0]) * k, py = (p[1] - o0[1]) * k;
-        x.fillStyle = '#ff3b30'; x.beginPath(); x.arc(px, py, 3, 0, 7); x.fill();
-        x.fillStyle = '#fff'; x.font = '10px system-ui'; x.fillText(i + 1, px + 4, py - 3);
+        BMPin(x, px, py, false, Math.max(1, x.canvas.width / 600));
       });
       host.innerHTML = ''; host.appendChild(c);
     }).catch(function () {
@@ -3836,8 +3957,7 @@
       var c = document.createElement('canvas'); c.width = 440; c.height = Math.round(hh * k); c.className = 'thumb-pts';
       var x = c.getContext('2d'); x.fillStyle = '#f7f5f0'; x.fillRect(0, 0, c.width, c.height);
       (w.landmarks || []).forEach(function (p, i) { if (!p) return;
-        x.fillStyle = '#c0392b'; x.beginPath(); x.arc((p[0] - x0) * k, (p[1] - y0) * k, 3.5, 0, 7); x.fill();
-        x.fillStyle = '#333'; x.font = '11px system-ui'; x.fillText(i + 1, (p[0] - x0) * k + 5, (p[1] - y0) * k - 4); });
+        x.fillStyle = '#1d1d1f'; x.beginPath(); x.arc((p[0] - x0) * k, (p[1] - y0) * k, 1.6, 0, 7); x.fill(); });
       host.innerHTML = '<p class="small muted">Мініатюри на сервері немає, показано лише 19 точок.</p>'; host.appendChild(c);
     });
   }
@@ -4756,7 +4876,7 @@
   }
   function objLenTxt(q) { return q && q.lengthMm != null && (q.status === 'ok' || q.status === 'range') ? fmt(q.lengthMm, q.digits === 2 ? 2 : 1) + ' мм ± ' + fmt(Math.max(q.digits === 2 ? 0.01 : 0.1, q.errMm || 0), q.digits === 2 ? 2 : 1) + ' мм' : q && q.lengthPx ? 'масштабу немає, ' + Math.round(q.lengthPx) + ' пікс.' : '–'; }
   /* mode: 'pts' (точки хоботка p; p = null - новий хоботок) або 'scale' (дві точки на лінійці). onDone(o) після «Готово». */
-  function objEditor(o, p, mode, onDone) {
+  function objEditor(o, p, mode, onDone, sq) {
     needObjects().then(function (BO) {
       var C0 = o.canvas, W = C0.width, H = C0.height, orig = p, cur = p, moved = false;
       var pts;
@@ -4765,14 +4885,15 @@
       else { var L = Math.min(W, H) * 0.25; pts = [0, 1, 2, 3, 4].map(function (i) { return [W / 2 - L / 2 + L * i / 4, H / 2]; }); }
       var mm = String((o.r.scale && o.r.scale.mm) || 10).replace('.', ',');
       var ov = document.createElement('div'); ov.className = 'pe-ov'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true');
-      ov.innerHTML = '<div class="pe-box"><div class="pe-head"><b>' + (mode === 'scale' ? 'Масштаб за лінійкою' : esc(p ? p.label : 'Новий хоботок') + ': точки') + '</b>' +
+      if (sq) ov.classList.add('pe-seq');
+      ov.innerHTML = '<div class="pe-box"><div class="pe-head"><b>' + (mode === 'scale' ? 'Масштаб за лінійкою' : esc(p ? p.label : 'Новий хоботок') + ': точки') + '</b>' + (sq ? ' <span class="small muted">' + (sq.i + 1) + ' з ' + sq.n + '</span>' : '') +
         '<span class="pe-zoom"><label class="wv-chk"><input type="checkbox" id="pe-gray"> Ч/б</label><label class="wv-chk"><input type="checkbox" id="pe-hide"> Сховати точки</label>' +
         '<button type="button" class="btn sm" data-z="-1" aria-label="Зменшити">−</button><button type="button" class="btn sm" data-z="1" aria-label="Збільшити">+</button></span></div>' +
         '<p class="small pe-hint">' + (mode === 'scale' ? 'Поставте дві точки на рисках лінійки й укажіть відстань між ними.' : 'Перетягніть точки: <b>1</b> - основа підборіддя, <b>5</b> - край ложечки, між ними - уздовж хоботка.' + (window.matchMedia && matchMedia('(pointer: fine)').matches ? ' Стрілки рухають вибрану точку, коліщатко збільшує.' : ' Кнопка «+» збільшує, під пальцем зʼявляється лупа; фото можна посунути пальцем.')) + '</p>' +
         '<div class="pe-view"><canvas></canvas><canvas class="pe-loupe" width="140" height="140" hidden></canvas></div>' +
         '<p class="pe-info" aria-live="polite"></p>' +
         (mode === 'scale' ? '<div class="field pe-mm"><label for="pe-mm">Відстань між точками, мм</label><input id="pe-mm" inputmode="decimal" value="' + esc(mm) + '"></div>' : '') +
-        '<div class="btns"><button type="button" class="btn primary" id="pe-ok">Готово</button>' +
+        '<div class="btns">' + (sq ? '<button type="button" class="btn primary" id="pe-conf">✓ Підтвердити</button>' : '<button type="button" class="btn primary" id="pe-ok">Готово</button>') +
         (mode === 'scale' ? (o.r.scaleAuto !== undefined ? '<button type="button" class="btn" id="pe-auto">Повернути автоматичний масштаб</button>' : '')
           : (p && p.manual ? '<button type="button" class="btn" id="pe-auto">Повернути автоматичні</button>' : '')) +
         (mode !== 'scale' && p ? '<button type="button" class="btn danger" id="pe-del">Прибрати, це не хоботок</button>' : '') +
@@ -4781,7 +4902,7 @@
       var cv = qs('.pe-view canvas', ov), lp = qs('.pe-loupe', ov), info = qs('.pe-info', ov), x = cv.getContext('2d');
       var vw, vh, sc, ox, oy, sel = mode === 'scale' ? 0 : 4, drag = null, gray = lsGet('bm-gray') === '1', hide = false;
       var fit = function () {
-        vw = cv.width = Math.min(ov.clientWidth - 24, 1000); vh = cv.height = Math.max(240, Math.min(window.innerHeight * 0.6, 720));
+        vw = cv.width = Math.min(ov.clientWidth - 24, 1000); vh = cv.height = sq ? Math.max(200, window.innerHeight - (window.innerHeight < 520 ? 150 : 230)) : Math.max(240, Math.min(window.innerHeight * 0.6, 720));
         var xs = pts.map(function (q) { return q[0]; }), ys = pts.map(function (q) { return q[1]; });
         var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs), y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys), pad = Math.max(40, (x1 - x0 + y1 - y0) * 0.25);
         sc = Math.min(vw / (x1 - x0 + 2 * pad), vh / (y1 - y0 + 2 * pad), 8); ox = (x0 + x1) / 2 - vw / 2 / sc; oy = (y0 + y1) / 2 - vh / 2 / sc;
@@ -4853,7 +4974,13 @@
         else objPut(o, p, BO.reset(o.r, p));
         close(); onDone(o);
       });
-      qs('#pe-ok', ov).addEventListener('click', function () {
+      // 1.41.0: перевірка кожного хоботка поспіль - «Підтвердити» зберігає правку (якщо була) і відкриває наступний.
+      var pc = qs('#pe-conf', ov); if (pc) pc.addEventListener('click', function () {
+        var mk = function (q) { q.chk = { at: Date.now(), by: S.me ? S.me.id : null, ed: !!moved }; };
+        if (moved) { if (!cur) return toast('Точки стоять неправильно: див. підказку під фото.', true); mk(cur); objPut(o, orig, cur); } else mk(p);
+        close(); onDone(o); if (sq.next) sq.next();
+      });
+      var po = qs('#pe-ok', ov); if (po) po.addEventListener('click', function () {
         if (mode === 'scale') {
           var v = parseFloat(String(mi.value).replace(',', '.')), Sc = BO.scaleFromPoints(pts[0], pts[1], v, { width: W, height: H, pointErrPx: errPx() });
           if (!Sc || Sc.error) return toast(Sc && Sc.error === 'mm_required' ? 'Укажіть відстань між точками в мм.' : 'Не вдалося задати масштаб.', true);
@@ -4908,8 +5035,9 @@
           (o.P.length ? '<p class="small"><b>Торкніться хоботка на фото</b>, щоб побачити й виправити його точки.</p><p class="small">' + ['reliable', 'quick', 'none'].map(function (k) { return qBadge({ lv: k }) + ' ' + cnt[k]; }).join(' &nbsp; ') + '</p>' +
             '<div class="tbl-wrap"><table class="tbl"><tr><th>№</th><th>Довжина</th><th>Якість</th><th>Чому</th><th></th></tr>' + o.P.map(function (p, i) { var q = pbQual(p);
               return '<tr data-pl="' + esc(p.label) + '"' + (o.sel === p.label ? ' class="sel"' : '') + '><td><b class="obj-lb">' + esc(p.label) + '</b></td><td>' + (p.lengthMm != null && (p.status === 'ok' || p.status === 'range') ? '<b>' + objLen(p) : '–') + (p.manual ? '<br><span class="badge">вручну</span>' : '') + '</td><td>' + qBadge(q) + '</td><td class="small">' + esc(q.text) + '</td>' +
-                '<td><button type="button" class="btn sm" data-pe="' + i + '">✎ Точки</button></td></tr>'; }).join('') + '</table></div>' +
-            '<div class="btns"><button type="button" class="btn sm" id="pb-add">+ Додати хоботок, якого не знайдено</button><button class="btn sm" id="pb-csv">Вивантажити CSV</button></div>' +
+                '<td>' + (p.chk ? '<span class="ok-t" title="точки перевірено">✓</span> ' : '') + '<button type="button" class="btn sm" data-pe="' + i + '">✎ Точки</button></td></tr>'; }).join('') + '</table></div>' +
+            '<div class="btns">' + (function () { var nc = o.P.filter(function (q) { return !q.chk; }).length; return nc ? '<button type="button" class="btn primary" id="pb-ck">Перевірити ' + nc + ' ' + plural(nc, 'хоботок', 'хоботки', 'хоботків') + '</button>' : '<span class="ok-t small">✓ Усі хоботки перевірено</span>'; })() +
+            '<button type="button" class="btn sm" id="pb-add">+ Додати хоботок, якого не знайдено</button><button class="btn sm" id="pb-csv">Вивантажити CSV</button></div>' +
             '<p class="small muted">Номери: рядами згори вниз, у ряду зліва направо. У висновок про расу йдуть лише «Надійно» виміряні хоботки препарату.</p>'
             : '<p class="small">Хоботків на фото не знайдено. Спробуйте кольорове фото, хоботки окремо один від одного, або додайте хоботок вручну.</p><div class="btns"><button type="button" class="btn sm" id="pb-add">+ Позначити хоботок вручну</button></div>') + '</div>';
       }
@@ -4922,6 +5050,10 @@
       if (PB.obj && PB.obj.r && !PB.obj.r.error) { bindObjScale(qs('#pb-res'), PB.obj, redo); bindObjImg(qs('#pb-res'), PB.obj, redo); }
       qsa('[data-pe]').forEach(function (b) { b.addEventListener('click', function () { var p = PB.obj.P[+b.getAttribute('data-pe')]; PB.obj.sel = p.label; objEditor(PB.obj, p, 'pts', redo); }); });
       var pa = qs('#pb-add'); if (pa) pa.addEventListener('click', function () { objEditor(PB.obj, null, 'pts', redo); });
+      var pk = qs('#pb-ck'); if (pk) pk.addEventListener('click', function () {
+        var L = PB.obj.P.filter(function (q) { return !q.chk; }), n = L.length, step = function (i) { if (i >= n) return toast('Хоботки перевірено');
+          var q = L[i]; PB.obj.sel = q.label; objEditor(PB.obj, q, 'pts', redo, { i: i, n: n, next: function () { step(i + 1); } }); };
+        step(0); });
       var cs = qs('#pb-csv'); if (cs) cs.addEventListener('click', function () {
         var q = function (v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; }, o = PB.obj;
         var pt = function (a) { return a ? a.map(function (z) { return Math.round(z[0] / o.k) + ' ' + Math.round(z[1] / o.k); }).join('; ') : ''; };
