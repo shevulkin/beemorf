@@ -417,13 +417,15 @@
   /* Скільки ділянок-крил на фото (auto.js manyPlan, менше секунди). Рахуємо у фоновому потоці пулу; без нього - 0 (звичайний шлях). */
   function planCount(img) {
     if (!autoAvailable() || !window.BMAuto.manyPlan) return Promise.resolve(0);
+    // 1.39.1: мале фото (бджола великим планом, одне крило) - не скельце. Інакше голова, лапки й тіні ставали 12 «крилами».
+    if (Math.max(img.naturalWidth, img.naturalHeight) < 700) return Promise.resolve(0);
     var p = poolGet(); if (!p) return Promise.resolve(0);
     p.busy = true;
     return new Promise(function (res) {
       var id = ++awSeq, c = document.createElement('canvas');
       c.width = img.naturalWidth; c.height = img.naturalHeight;
       var x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0); var d = x.getImageData(0, 0, c.width, c.height); c.width = c.height = 0;
-      var dog = setTimeout(function () { p.busy = false; delete p.wait[id]; res(0); }, 15000);
+      var dog = setTimeout(function () { delete p.wait[id]; poolDrop(p); res(0); }, 15000);   // 1.39.1: завислий потік зупиняємо
       p.wait[id] = function (m) { if (m.progress) return false; clearTimeout(dog); p.busy = false; res(m.result && m.result.length ? m.result.length : 0); };
       var u = autoUrls();
       try { p.w.postMessage({ id: id, plan: true, autoUrl: u.autoUrl, modelUrl: u.modelUrl, image: d }, [d.data.buffer]); } catch (e) { p.w.postMessage({ id: id, plan: true, autoUrl: u.autoUrl, modelUrl: u.modelUrl, image: d }); }
@@ -459,7 +461,9 @@
           var i = next++, msg = { one: plan[i], key: key };
           if (!o.sent) { msg.image = data; o.sent = true; }
           // 1.35.0: одна ділянка не тримає все скельце. Зависла (понад 90 с) чи впала - потік замінюємо новим, ділянка лишається без точок.
-          var tm, guard = new Promise(function (_, rj) { tm = setTimeout(function () { rj(new Error('slow')); }, 90000); });
+          // 1.39.1: межа 20 с на ділянку і 90 с на все фото; що не встигло - «не виміряно», пораховане лишається.
+          if (Date.now() - t0 > 90000) { results[i] = null; done++; if (onProg) onProg('wing', done / plan.length, done, plan.length); return run(o); }
+          var tm, guard = new Promise(function (_, rj) { tm = setTimeout(function () { rj(new Error('slow')); }, 20000); });
           var step = function () { done++; if (onProg) onProg('wing', done / plan.length, done, plan.length); };
           return Promise.race([o.call(msg), guard]).then(function (r) { clearTimeout(tm); results[i] = r; done++; if (onProg) onProg('wing', done / plan.length, done, plan.length, r); return run(o); }, function () {
             clearTimeout(tm); if (dead) return; results[i] = null; step();
@@ -502,11 +506,13 @@
     return new Promise(function (res, rej) {
       var id = ++awSeq, data = getData(), done = false;
       // Сторож: якщо потік мовчить надто довго (завис або впав без помилки), рахуємо фото без нього.
-      var dog = setTimeout(function () { if (!done) poolDrop(p); }, 90000 + 30000 * (mp || 6));
+      // 1.39.1: межа 60 с; потік зупиняємо (terminate), а фото лишається «не виміряно» - без повтору в потоці сторінки,
+      // який міг би повиснути разом зі сторінкою.
+      var late = false, dog = setTimeout(function () { if (!done) { late = true; poolDrop(p); } }, 60000);
       p.wait[id] = function (m) {
         if (m.progress) { if (onProg) onProg(m.progress.stage, m.progress.f); return false; }
         done = true; clearTimeout(dog); p.busy = false;
-        if (m.error === 'worker') return mainThread().then(res, rej);
+        if (m.error === 'worker') return late ? res(null) : mainThread().then(res, rej);
         if (m.error) rej(new Error(m.error)); else res(m.result);
       };
       var u = autoUrls();
@@ -548,7 +554,7 @@
     return detectData(getData, prog, img.naturalWidth * img.naturalHeight / 1e6).then(function (r) {
       var info = (r && r.info) || {}, vv = info.versions || {};
       // Модуль і модель мають бути однієї версії (3.0: ваги уточнення КІ - у wing_model.json). Інакше - стара модель з кешу.
-      if (vv.auto && vv.model && parseInt(vv.auto, 10) !== parseInt(vv.model, 10)) return { landmarks: null, reliable: false, info: info, reason: 'Браузер тримає стару версію розпізнавання. Оновіть сторінку (потягніть униз або Ctrl+F5) і додайте фото знову.' };
+      if (vv.auto && vv.model && parseInt(vv.auto, 10) < parseInt(vv.model, 10)) return { landmarks: null, reliable: false, info: info, reason: 'Браузер тримає стару версію розпізнавання. Оновіть сторінку (потягніть униз або Ctrl+F5) і додайте фото знову.' };
       if (!r || !r.landmarks || r.landmarks.length !== BMWing.N) return { landmarks: null, reliable: false, info: info, reason: info.reason || NOWING };
       // null: точка поза кадром
       return { landmarks: r.landmarks.map(function (p) { return p ? [+(+p[0]).toFixed(2), +(+p[1]).toFixed(2)] : null; }), reliable: !!r.reliable, info: info, warning: info.warning || '',
@@ -565,8 +571,14 @@
      Кілька крил однієї сімʼї класифікуються за середньою формою. */
   function classifyLm(list) {
     if (!autoAvailable() || !window.BMAuto.classify || !list.length) return null;
-    try { return window.BMAuto.classify(list.length === 1 ? list[0] : list); } catch (e) { return null; }
+    // 1.39.1: той самий набір крил не рахуємо вдруге (раніше кожне оновлення екрана - заново, по 300 прогонів на крило).
+    var key = list.map(function (L) { return L.map(function (p) { return p ? Math.round(p[0] * 10) + ',' + Math.round(p[1] * 10) : '-'; }).join(';'); }).join('|');
+    if (CLS_MEMO.has(key)) return CLS_MEMO.get(key);
+    var r; try { r = window.BMAuto.classify(list.length === 1 ? list[0] : list); } catch (e) { r = null; }
+    if (CLS_MEMO.size > 400) CLS_MEMO.clear();
+    CLS_MEMO.set(key, r); return r;
   }
+  var CLS_MEMO = new Map();
   function sspName(n) { return /^[A-Z]$/.test(n) ? n : 'A. m. ' + n; }
   var LINEAGE = { A: 'A (африканська)', C: 'C (південно-східноєвропейська)', M: 'M (західно- й північноєвропейська)', O: 'O (близькосхідна)' };
   function clsShort(c) { return c && c.subspecies[0].p >= SSP_TH ? c.lineage[0].name + ' · ' + sspName(c.subspecies[0].name) + ' ' + Math.round(c.subspecies[0].p * 100) + ' %' : ''; }
@@ -1162,7 +1174,9 @@
      а після останнього фото - обовʼязково. */
   var colAt = 0;
   function colonySync() {
-    if (nRun && Date.now() - colAt < 5000) return;
+    // 1.39.1: аналіз сімʼї важкий (сотні крил × 300 прогонів) і йде в потоці сторінки: поки фото рахуються, не запускаємо
+    // зовсім (раніше раз на 5 с, і Chrome «замерзав» на 4–5 с щоразу). Після останнього фото - один раз.
+    if (nRun || manyBusy) return;
     colAt = Date.now();
     Q.col = null;
     if (!autoAvailable() || !window.BMAuto.colony) return;
