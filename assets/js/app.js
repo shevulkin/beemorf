@@ -69,7 +69,8 @@
     setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
   }
   function confirmDlg(text) { return Promise.resolve(window.confirm(text)); }
-  var full = function () { return S.me && (FAKE_UI || S.me.ui_mode) === 'full'; };
+  // 1.45.2 (Євген, 30.12): повний режим лише для лабораторії (і прихованої ролі «Селекціонер»); Користувачу - завжди простий.
+  var full = function () { return S.me && isPro() && (FAKE_UI || S.me.ui_mode) === 'full'; };
   var specialist = function () { return !!(S.me && ['scientist', 'expert', 'admin'].indexOf(role()) >= 0); };   // 1.44.0: лабораторія й адміністратор
   /* 1.44.0 (Євген, 29.12): кубітальний індекс - одна шкала, коефіцієнт a/b. Відсотки (за Алпатовим) - лише з особистою
      галочкою в «Налаштуваннях», у дужках: «2,58 (38,7 %)». Офіційні бланки за наказом 234 - у відсотках, як у наказі. */
@@ -191,9 +192,9 @@
   }
   /* Публічні сторінки мають справжні адреси (/quick, /help, /criteria) для пошуковиків;
      особисті розділи живуть за # і не індексуються. Список публічних адрес - app/Core/Seo.php. */
-  var PUBLIC = ['', 'quick', 'help', 'criteria'];
+  var PUBLIC = ['', 'quick', 'help', 'criteria', 'terms'];
   var TITLES = { '': 'BeeMorf: морфологія медоносної бджоли і визначення раси онлайн', quick: 'Морфометрія крила за фото | BeeMorf',
-    help: 'Довідка | BeeMorf', criteria: 'Параметри і джерела норм | BeeMorf' };
+    help: 'Довідка | BeeMorf', criteria: 'Параметри і джерела норм | BeeMorf', terms: 'Умови користування | BeeMorf' };
   function PUB(p) { return BMApi.base + p; }
   function go(p) { history.pushState(null, '', PUB(p)); route(); }
   function curPath() {
@@ -231,7 +232,7 @@
     nav(path);
     // Закритий тест: без схвалення відкриті головна, довідка, критерії, вхід і вихід. Дані однаково захищає сервер.
     var sect = path.replace(/^\//, '').split('/')[0];
-    if (S.closed && !S.access && ['', 'login', 'logout', 'help', 'criteria', 'r'].indexOf(sect) < 0 && !(sect === 'quick' && S.guestSingle)) { accessGate(); $view.focus({ preventScroll: true }); return; }
+    if (S.closed && !S.access && ['', 'login', 'logout', 'help', 'criteria', 'terms', 'r'].indexOf(sect) < 0 && !(sect === 'quick' && S.guestSingle)) { accessGate(); $view.focus({ preventScroll: true }); return; }
     for (var i = 0; i < routes.length; i++) {
       var m = path.match(routes[i][0]);
       if (m) { routes[i][1].apply(null, m.slice(1)); $view.focus({ preventScroll: true }); return; }
@@ -4118,7 +4119,7 @@
     BMApi.get('/samples/' + id).then(function (d) {
       var s = d.sample, sum = d.summary, edit = d.can_edit;
       var tabs = [['wings', 'Крила'], ['result', 'Результат']];
-      tabs.push(['body', 'Ознаки тіла']);
+      if (isPro()) tabs.push(['body', 'Ознаки тіла']);   // 1.45.2: Користувачу вкладку не показуємо, внесені дані лишаються
       tabs.push(['passport', 'Паспорт']);
       if (full()) { tabs.push(['conclusion', 'Висновок']); tabs.push(['dna', 'ДНК']); }
       tabs.push(['export', 'Друк і вивантаження']);
@@ -6548,10 +6549,10 @@
     var u = S.me;
     set('<h1>Налаштування</h1><p class="small muted">Лише для вас, інших користувачів не змінює.</p>' +
       '<form class="card form" id="sf">' +
-      '<div class="field"><label>Режим інтерфейсу</label>' +
-      '<label class="check"><input type="radio" name="ui_mode" value="simple"' + (u.ui_mode !== 'full' ? ' checked' : '') + '> Простий: основні поля й пояснення результату</label>' +
-      '<label class="check"><input type="radio" name="ui_mode" value="full"' + (u.ui_mode === 'full' ? ' checked' : '') + '> Повний: усі поля методики, вимірювання тіла, ДНК, висновок</label>' +
-      '<div class="help small muted">Режим лише ховає чи показує поля. Збережені дані й висновки не змінюються.</div></div>' +
+      (!isPro() ? '' : '<div class="field"><label>Режим інтерфейсу</label>') +
+      (!isPro() ? '' : '<label class="check"><input type="radio" name="ui_mode" value="simple"' + (u.ui_mode !== 'full' ? ' checked' : '') + '> Простий: основні поля й пояснення результату</label>') +
+      (!isPro() ? '' : '<label class="check"><input type="radio" name="ui_mode" value="full"' + (u.ui_mode === 'full' ? ' checked' : '') + '> Повний: усі поля методики, вимірювання тіла, ДНК, висновок</label>') +
+      (!isPro() ? '' : '<div class="help small muted">Режим лише ховає чи показує поля. Збережені дані й висновки не змінюються.</div></div>') +
       '<div class="field"><label class="check"><input type="checkbox" id="sf-quick"' + (quickPref() ? ' checked' : '') + '> Хочу швидкий автоматичний результат</label>' +
       '<div class="help small muted">Результат одразу, без перевірки точок, з позначкою «автоматично, точки не перевірено». У лабораторне дослідження все одно йдуть лише перевірені крила. Діє на цьому пристрої.</div></div>' +
       '<div class="field"><label class="check"><input type="checkbox" id="sf-pct"' + (pctOn() ? ' checked' : '') + '> Показувати кубітальний індекс також у відсотках</label>' +
@@ -6563,7 +6564,7 @@
       setQuickPref(qs('#sf-quick').checked);
       try { localStorage.setItem('bm-pct' + (S.me ? '-' + S.me.id : ''), qs('#sf-pct').checked ? '1' : '0'); } catch (e) {}
       var mode = (qs('[name=ui_mode]:checked') || {}).value;
-      BMApi.post('/me', { ui_mode: mode }).then(loadMe).then(function () { toast('Збережено'); settingsPage(); }).catch(fail);
+      (mode ? BMApi.post('/me', { ui_mode: mode }).then(loadMe) : Promise.resolve()).then(function () { toast('Збережено'); settingsPage(); }).catch(fail);
     });
   }
 
@@ -6849,7 +6850,7 @@
       var M = {}; d.actions.forEach(function (a) { M[a.key] = a.roles.slice(); });
       var cell = function (a, r) { var on = M[a.key].indexOf(r.role) >= 0;
         return '<td class="pm-c" data-rn="' + esc(r.name) + '"><label class="pm-l"><input type="checkbox" data-pa="' + a.key + '" data-pr="' + r.role + '"' + (on ? ' checked' : '') + ' aria-label="' + esc(r.name + ': ' + a.name) + '"></label></td>'; };
-      box.innerHTML = '<p class="small">Галочка - роль має це право. Користувач і Селекціонер прав лабораторії не мають.</p>' +
+      box.innerHTML = '<p class="small">Галочка - роль має це право. Користувач прав лабораторії не має.</p>' +
         '<div class="tbl-wrap"><table class="tbl pm"><thead><tr><th>Дія</th>' + d.roles.map(function (r) { return '<th class="pm-c">' + esc(r.name) + '</th>'; }).join('') + '</tr></thead><tbody>' +
         d.actions.map(function (a) { return '<tr><td><b>' + esc(a.name) + '</b><br><span class="small muted">' + esc(a.help) + '</span></td>' + d.roles.map(function (r) { return cell(a, r); }).join('') + '</tr>'; }).join('') +
         d.locked.map(function (t) { return '<tr class="pm-lock"><td><b>' + esc(t) + '</b><br><span class="small muted">Завжди лише адміністратор, щоб не втратити доступ.</span></td>' + d.roles.map(function (r) { return '<td class="pm-c" data-rn="' + esc(r.name) + '">' + (r.role === 'admin' ? '✓' : '–') + '</td>'; }).join('') + '</tr>'; }).join('') +
@@ -6868,7 +6869,8 @@
   function adminUsers(host) {
     BMApi.get('/admin/users').then(function (d) {
       var roles = d.roles, help = d.role_help || {};
-      var roleOpts = function (sel) { return Object.keys(roles).map(function (r) { return '<option value="' + r + '"' + (sel === r ? ' selected' : '') + '>' + esc(roles[r]) + '</option>'; }).join(''); };
+      // 1.45.2: «Селекціонер» прихований: у списку лише в того, хто вже має цю роль.
+      var roleOpts = function (sel) { return Object.keys(roles).concat(sel && !roles[sel] && (d.roles_all || {})[sel] ? [sel] : []).map(function (r) { roles[r] = roles[r] || d.roles_all[r]; return '<option value="' + r + '"' + (sel === r ? ' selected' : '') + '>' + esc(roles[r]) + '</option>'; }).join(''); };
       var main = d.items.filter(function (u) { return u.access !== 'rejected' || +u.blocked; });
       var rej = d.items.filter(function (u) { return u.access === 'rejected' && !+u.blocked; });
       var card = function (u) {
@@ -7317,7 +7319,7 @@
     return '<div class="card test-card"><h3>Спробувати як…</h3><p class="small">Тестовий режим: сайт показує себе так, як бачить людина з цією роллю. Ваша роль адміністратора не змінюється. ' +
       'Ви працюєте від імені окремої тестової особи (Тестовий клієнт, Тестовий науковець…), бачите лише тестові дані, справжніх людей і проб не торкаєтесь, листи не надсилаються. ' +
       'У Тестового клієнта вже є проба з 10 демо-крилами, з неї можна замовити висновок.</p><div class="btns">' +
-      [['amateur', 'Користувач'], ['pro', 'Селекціонер'], ['scientist', 'Науковець'], ['expert', 'Керівник']].map(function (r) { return '<button type="button" class="btn sm" data-tas="' + r[0] + '">' + r[1] + '</button>'; }).join('') + '</div>' +
+      [['amateur', 'Користувач'], ['scientist', 'Науковець'], ['expert', 'Керівник']].map(function (r) { return '<button type="button" class="btn sm" data-tas="' + r[0] + '">' + r[1] + '</button>'; }).join('') + '</div>' +
       (rows ? '<p class="small muted">Тестових записів зараз: ' + rows + '. <button type="button" class="linkish" data-tclear="1">Очистити тестові дані</button></p>' : '') + '</div>';
   }
   document.addEventListener('click', function (e) {

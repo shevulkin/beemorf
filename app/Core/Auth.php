@@ -30,6 +30,8 @@ class Auth
     public const STAFF = ['scientist', 'expert', 'admin'];
     /** Повний протокол для своїх даних: проби P, подання в базу. */
     public const FULL = ['pro', 'scientist', 'expert', 'admin'];
+    /** 1.45.2 (Євген, 30.12): ролі, яких не пропонуємо при виборі. З коду й бази не видаляємо, щоб можна було повернути. */
+    public const HIDDEN = ['pro'];
     public static function roleName(string $role, string $lang = 'uk'): string
     {
         return ($lang === 'en' ? self::ROLE_NAMES_EN : self::ROLE_NAMES)[$role] ?? $role;
@@ -179,7 +181,7 @@ class Auth
         } else {
             // У закритому тесті нового користувача створюємо завжди, але з доступом 'pending': так він може надіслати запит.
             if (Settings::get('open_registration') !== '1' && !self::closed()) return 'Реєстрацію нових користувачів зараз закрито.';
-            $role = in_array(Settings::get('default_role'), ['amateur', 'pro'], true) ? Settings::get('default_role') : 'amateur';
+            $role = 'amateur';   // 1.45.2: нові люди - завжди «Користувач» («Селекціонер» прихований)
             $id = DB::insert('users', [
                 'email' => $p['email'], 'google_sub' => $p['sub'], 'name' => $p['name'], 'picture' => $p['picture'],
                 'role' => $role, 'access' => self::closed() ? 'pending' : 'approved',

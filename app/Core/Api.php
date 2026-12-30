@@ -1257,7 +1257,7 @@ class Api
     {
         self::admin();
         $q = '%' . trim((string)($_GET['q'] ?? '')) . '%';
-        json_response(['ok' => true, 'roles' => Auth::ROLE_NAMES, 'role_help' => Auth::ROLE_HELP, 'me' => (int)Auth::user()['id'], 'items' => DB::all(
+        json_response(['ok' => true, 'roles' => array_diff_key(Auth::ROLE_NAMES, array_flip(Auth::HIDDEN)), 'roles_all' => Auth::ROLE_NAMES, 'role_help' => Auth::ROLE_HELP, 'me' => (int)Auth::user()['id'], 'items' => DB::all(
             'SELECT u.id, u.email, u.name, u.role, u.access, u.access_note, u.access_requested_at, u.access_rejected_at, u.blocked, u.created_at, u.last_login_at, u.google_sub IS NOT NULL AS has_google,
                     (SELECT COUNT(*) FROM samples s WHERE s.user_id = u.id) AS n_samples,
                     (SELECT COUNT(*) FROM wings w WHERE w.user_id = u.id) AS n_wings,
@@ -1292,6 +1292,8 @@ class Api
         if (isset($in['role'])) {
             if (!in_array($in['role'], Auth::ROLES, true)) throw new InvalidArgumentException('Невідома роль.');
             if ($id === (int)$me['id'] && $in['role'] !== 'admin') throw new InvalidArgumentException('Не можна зняти роль адміністратора із себе.');
+            // 1.45.2: прихованої ролі («Селекціонер») нікому нової не даємо; у кого вона вже є - лишається.
+            if (in_array($in['role'], Auth::HIDDEN, true) && $u['role'] !== $in['role']) throw new InvalidArgumentException('Цю роль приховано. Оберіть «Користувач».');
             $data['role'] = $in['role'];
         }
         if (isset($in['access'])) {
