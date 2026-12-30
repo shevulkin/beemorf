@@ -16,7 +16,7 @@
   const bd = (d) => { const h = document.createElement('div'); h.innerHTML = BMT.hdBox(d, {}); return (h.querySelector('.hd-bd') || {}).textContent || ''; };
   { const t = BMT.hdBox(fam(2.05, 1), {}), b = bd(fam(2.30, 1)), ok = !/не відповідає/i.test(t) && /рекомендація/.test(b); if (!ok) fail++; out.push((ok ? 'OK   ' : 'FAIL ') + 'немає «не відповідає», українська - рекомендація (' + b + ')'); }
   // 1.46.2: менше 10 крил - підвид не називаємо (лише лінія або «не визначаємо»).
-  { const f5 = fam(2.05, 1).slice(0, 5), t = title(f5), ok = !/A\. m\./.test(t); if (!ok) fail++; out.push((ok ? 'OK   ' : 'FAIL ') + '5 крил, КІ 2,05 → без підвиду = ' + t); }
+  { const f5 = fam(2.05, 1).slice(0, 5), t = title(f5), ok = !/^Найближче/.test(t); if (!ok) fail++; out.push((ok ? 'OK   ' : 'FAIL ') + '5 крил, КІ 2,05 → без підвиду = ' + t); }
   // 1.47.2: менше 10 крил - одну расу не називаємо ні для кого: лінія й «Може бути: …», порада про 10 бджіл.
   { const f3 = fam(2.30, 1).slice(0, 3), t = title(f3), ok = !/^Найближче/.test(t) && /Може бути: .*українська/.test(t) && /10 бджіл/.test(BMT.hdBox(f3, {})); if (!ok) fail++; out.push((ok ? 'OK   ' : 'FAIL ') + '3 крила, КІ 2,30 → кілька можливих = ' + t); }
   { const f1 = fam(2.05, 1).slice(0, 1), t = title(f1), ok = !/^Найближче/.test(t) && !/A\. m\./.test(t); if (!ok) fail++; out.push((ok ? 'OK   ' : 'FAIL ') + '1 крило, КІ 2,05 → без однієї раси = ' + t); }

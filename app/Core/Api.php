@@ -114,9 +114,11 @@ class Api
         ['POST', '/stats',                      'statsRecord'],
         ['POST', '/raw',                        'rawRecord'],
         ['GET',  '/admin/raw\.csv',             'adminRawCsv'],
+        ['GET',  '/training',                   'training'],
+        ['GET',  '/admin/training\.csv',        'adminTrainingCsv'],
     ];
 
-    private const OPEN = ['me', 'logout', 'meSave', 'accessRequest', 'testExit', 'resultOpen'];   // resultOpen: результат за приватним посиланням, клієнт без входу
+    private const OPEN = ['me', 'logout', 'meSave', 'accessRequest', 'testExit', 'resultOpen', 'training'];   // resultOpen: результат за приватним посиланням, клієнт без входу
 
     public static function dispatch(string $method, string $path): void
     {
@@ -1117,6 +1119,19 @@ class Api
         if (!$u || Settings::get('raw_enabled') === '0' || !Schema::ready()) json_response(['ok' => true, 'saved' => 0]);
         Stats::rateLimit();
         json_response(['ok' => true, 'saved' => RawLog::quick(input(), (int)$u['id'])]);
+    }
+
+    /** 1.48.0: «На чому навчений BeeMorf» - відкрито всім; повний перелік джерел лише адміністраторові. */
+    private static function training(): void
+    {
+        json_response(['ok' => true] + Training::info(Auth::isAdmin()));
+    }
+
+    private static function adminTrainingCsv(): void
+    {
+        self::admin();
+        self::audit('training.export');
+        self::download('beemorf-training-sources-' . date('Y-m-d') . '.csv', 'text/csv', self::csv(Training::csvRows()));
     }
 
     private static function adminRawCsv(): void

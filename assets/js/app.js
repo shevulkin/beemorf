@@ -216,7 +216,8 @@
     if (PUBLIC.indexOf(rel) < 0) return;
     e.preventDefault(); history.pushState(null, '', PUB(rel)); route(); window.scrollTo(0, 0);
   });
-  window.addEventListener('popstate', route);
+  // 1.48.0: «Назад» при відкритому вікні лише закриває вікно, сторінку не перебудовуємо (інакше зникало й вікно під ним).
+  window.addEventListener('popstate', function () { if (OP_DLG || OP_BACK) { OP_BACK = 0; return; } route(); });
   function route() {
     // Нова версія сайту чекала, поки користувач закінчить: перехід на іншу сторінку - зручний момент оновитись.
     if (SW_PENDING && !(Q.items.length || S.editor)) { location.reload(); return; }
@@ -301,6 +302,7 @@
       '<p>Фото правого переднього крила: 19 точок, індекси й порівняння з нормами рас.</p>' +
       (note ? '<p class="hero-note">' + note + '</p>' : '') + (!S.me ? termsLine() : '') +
       (act || sub ? '<div class="btns hero-act">' + act + sub + '</div>' : '') + verTag() + '</section>' +
+      '<p class="small hm-train" id="hm-train" hidden></p>' +
       '<h2>Що визначає BeeMorf</h2>' +
       '<div class="feat">' +
       '<div class="card"><b>Крило за секунди</b><p>Кубітальний індекс та інші ознаки крила з одного фото, і з якими расами вони збігаються.</p></div>' +
@@ -319,9 +321,43 @@
       installBlock() +
       '<p class="muted small home-src">Методика: 19 точок правого переднього крила (Nawrocka et al. 2018), формат відкритої бази крил Європи (Oleksa et al. 2023), класичні ознаки за наказом Мінагрополітики № 234/2015.</p>'
     );
-    bindInstall();
+    bindInstall(); trainLine();
     var hw = qs(".hm-wing"); if (hw && window.BMPoints && BMPoints.mini) try { BMPoints.mini(hw); } catch (e) {}
   }
+
+  /* 1.48.0 (Євген, 30.12): «На чому навчений BeeMorf» - один рядок на головній, таблиця за расами й джерела за «і».
+     Числа з сервера, а той рахує їх із файлу еталона на сайті: нова версія еталона - нові числа. Повний перелік джерел
+     (DOI, посилання, ліцензії) приходить лише адміністраторові; CC BY (Nawrocka) - автор, ліцензія й посилання видно всім, як вимагає ліцензія. */
+  var TRAIN = null;
+  function nInt(v) { return String(v).replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0'); }
+  function trainLine() {
+    var el = qs('#hm-train'); if (!el) return;
+    var draw = function (d) { if (!d || !d.ref || !qs('#hm-train')) return; el.hidden = false;
+      el.innerHTML = '<b>На чому навчений BeeMorf:</b> ' + nInt(d.points.wings) + ' крил з ' + d.points.countries + ' країн для розстановки точок, ' +
+        nInt(d.ref.wings) + ' крил ' + d.ref.races.length + ' підвидів для порівняння форми · розпізнавання ' + esc(d.recognition) +
+        ' <button type="button" class="hd-i" data-train="1" aria-label="На чому навчений BeeMorf: подробиці й джерела">i</button>'; };
+    if (TRAIN) return draw(TRAIN);
+    BMApi.get('/training').then(function (d) { TRAIN = d; draw(d); }).catch(function () {});
+  }
+  function trainPop() {
+    var d = TRAIN; if (!d) return;
+    var dt = d.date ? d.date.split('-').reverse().join('.') : '';
+    var rows = d.ref.races.map(function (r) { return '<tr><td>' + esc(SSP_UK[r.id] || r.id) + ' <span class="muted">A. m. ' + esc(r.id) + '</span></td><td>' + esc(r.lin) + '</td><td class="num">' + nInt(r.wings) + '</td></tr>'; }).join('');
+    var ua = d.ua.map(function (r) { return '<tr><td>' + esc(r.name) + '</td><td>' + (r.id === 'polis' ? 'M' : 'C') + '?</td><td class="num muted">зразки ще збираємо</td></tr>'; }).join('');
+    var src = d.sources.map(function (s) { return esc(s.short) + (s.license && !d.full ? ' (<a href="' + esc(s.url) + '" target="_blank" rel="noopener">дані</a>, ' + esc(s.license) + (s.changed ? ', змінено' : '') + ')' : ''); }).join('; ');
+    var full = !d.full ? '' : '<h3>Повний перелік (лише адміністратор)</h3><table class="tbl small"><tbody>' + d.sources.map(function (s) {
+        return '<tr><th>' + esc(s.short) + '</th><td>' + esc(s.title) + (s.url ? '<br><a href="' + esc(s.url) + '" target="_blank" rel="noopener">' + esc(s.doi || s.url) + '</a>' : '') + '<br>' + esc(s.license) + '<br><span class="muted">' + esc(s.use) + '</span></td></tr>'; }).join('') +
+      '</tbody></table><p><a class="btn sm" href="' + esc(BMApi.url('/admin/training.csv')) + '">Вивантажити перелік (CSV)</a></p>';
+    alertBox('На чому навчений BeeMorf',
+      '<p class="small"><b>Розстановка 19 точок:</b> ' + nInt(d.points.wings) + ' крил із ' + d.points.countries + ' країн Європи (навчальні сімʼї; сімʼї для перевірки в навчання не входили).</p>' +
+      '<p class="small"><b>Порівняння форми крила:</b> ' + nInt(d.ref.wings) + ' крил ' + d.ref.races.length + ' підвидів, еталон від ' + esc(dt) + '. Кубітальний індекс порівнюємо з нормами рас (норми ' + esc(d.norms) + ').</p>' +
+      '<div class="tbl-wrap"><table class="tbl small tr-tbl"><thead><tr><th>Раса (підвид)</th><th>Лінія</th><th class="num">Крил</th></tr></thead><tbody>' + ua + rows + '</tbody></table></div>' +
+      '<p class="small muted">Українська, карпатська й поліська: еталона форми крила ще немає, порівнюємо лише з нормами кубітального індексу. Числа оновлюються з кожною новою версією еталона. Розпізнавання ' + esc(d.recognition) + '.</p>' +
+      '<p class="small"><b>Джерела:</b> ' + src + '.</p>' + full);
+  }
+  // 1.48.0: підказка під мишею для значків ⓘ - той самий текст, що читає програма для незрячих.
+  document.addEventListener('mouseover', function (e) { var b = e.target.closest && e.target.closest('.hd-i'); if (b && !b.title) b.title = (b.getAttribute('aria-label') || 'Пояснення') + ' (натисніть)'; });
+  document.addEventListener('click', function (e) { var b = e.target.closest && e.target.closest('[data-train]'); if (b) { e.preventDefault(); trainPop(); } });
 
   function installBlock() {
     var standalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone;
@@ -2242,7 +2278,7 @@
     iberiensis: 'іберійська', cecropia: 'грецька', anatoliaca: 'анатолійська', armeniaca: 'вірменська', meda: 'перська', adami: 'критська', cypria: 'кіпрська',
     syriaca: 'сирійська', intermissa: 'північноафриканська (телліанська)', sahariensis: 'сахарська', lamarckii: 'єгипетська', jemenitica: 'єменська',
     scutellata: 'африканська савана', adansonii: 'західноафриканська', capensis: 'капська (Південна Африка)', monticola: 'африканська гірська',
-    litorea: 'африканська прибережна', major: 'марокканська гірська', ruttneri: 'мальтійська', unicolor: 'мадагаскарська' };
+    litorea: 'африканська прибережна', siciliana: 'сицилійська', major: 'марокканська гірська', ruttneri: 'мальтійська', unicolor: 'мадагаскарська' };
   var LIN_UK = { A: 'африканські', C: 'південно-східноєвропейські', M: 'темні європейські', O: 'кавказькі й близькосхідні' };
   function ukName(n) { var u = SSP_UK[n]; return u ? u.charAt(0).toUpperCase() + u.slice(1) : sspName(n); }
   /* Словесна оцінка: відсоток - це схожість форми крила з еталоном, а не «частка крові». */
@@ -6290,8 +6326,11 @@
   /* Вікно поверх сторінки (1.32.0): переносить готовий блок у <dialog> і назад, тож обробники й введене не губляться.
      Esc і «Назад» на телефоні закривають; вікно у вікні не відкриваємо. */
   var OP_DLG = null;
+  /* 1.48.0 (Євген, 30.12: «натискаєш і - і виходиш із перегляду точок»): вікно, відкрите з іншого вікна (підказка «і»),
+     стає поверх нього, а не закриває його; після закриття людина лишається там, де була. Кнопка «Назад» закриває лише верхнє. */
+  var OP_SKIP = 0, OP_BACK = 0;
   function opPop(title, node) {
-    if (OP_DLG) OP_DLG.close();
+    var prev = OP_DLG;
     var home = node.parentNode, mark = document.createComment('op');
     home.insertBefore(mark, node);
     var dl = document.createElement('dialog'); dl.className = 'op-dlg';
@@ -6300,12 +6339,15 @@
     qsa(':scope > details, :scope > .card > details', node).forEach(function (x) { x.open = true; });
     $view.appendChild(dl); OP_DLG = dl; dl.showModal();
     history.pushState({ dlg: 1 }, '');
-    var back = function () { if (OP_DLG === dl) dl.close(); };
+    var back = function () {
+      if (OP_SKIP) { OP_SKIP--; window.addEventListener('popstate', back, { once: true }); return; }   // це наш власний history.back() після закриття верхнього
+      if (OP_DLG === dl) { dl._pop = 1; dl.close(); } else if (dl.isConnected) window.addEventListener('popstate', back, { once: true }); };
     window.addEventListener('popstate', back, { once: true });
     dl.addEventListener('close', function () {
       if (mark.parentNode) { mark.parentNode.insertBefore(node, mark); mark.remove(); node.hidden = true; }
-      dl.remove(); if (OP_DLG === dl) OP_DLG = null;
-      window.removeEventListener('popstate', back); if (history.state && history.state.dlg) history.back();
+      dl.remove(); if (OP_DLG === dl) OP_DLG = prev && prev.isConnected && prev.open ? prev : null;
+      window.removeEventListener('popstate', back);
+      if (!dl._pop && history.state && history.state.dlg) { if (OP_DLG) OP_SKIP++; else OP_BACK = 1; history.back(); }
     });
     qs('[data-dlgx]', dl).addEventListener('click', function () { dl.close(); });
     dl.addEventListener('click', function (e) { if (e.target === dl) dl.close(); });

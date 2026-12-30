@@ -1451,3 +1451,16 @@ body.ck-open { overflow: hidden; }
 .hd-meas { margin: 0 0 .5rem; font-size: .95rem; } .hd-meas .hd-ml { color: var(--muted); }
 .hd-vn { margin: .2rem 0 .6rem; color: var(--muted); }
 .hd-norms { margin: .6rem 0 0; } .hd-norms table { margin-top: .4rem; } .hd-norms th { text-align: left; white-space: nowrap; padding-right: .6rem; }
+/* 1.48.0: «На чому навчений BeeMorf» на головній */
+.hm-train { margin: .25rem 0 1rem; color: var(--muted, #555); line-height: 1.5; }
+.hm-train .hd-i { vertical-align: middle; }
+.tbl th.num { text-align: right; }
+.tr-tbl th, .tr-tbl td { padding: .2rem .55rem; line-height: 1.25; white-space: normal; }
+.tr-tbl td:first-child .muted { font-size: .85em; }
+/* 1.48.0 (Євген: «що це за і»): значок-підказка - маленьке кругле ⓘ у рядку тексту, однакове скрізь;
+   зона дотику більша за сам значок (::after), рядки не розсуває. */
+button.hd-i, .hd-i { display: inline-flex; align-items: center; justify-content: center; position: relative; box-sizing: border-box;
+  width: 1.15em; height: 1.15em; min-width: 0; min-height: 0; padding: 0; margin: 0 .1em; border: 1px solid currentColor; border-radius: 50%;
+  background: none; box-shadow: none; font: italic 700 .8em/1 Georgia, serif; color: var(--muted, #666); vertical-align: .05em; cursor: pointer; flex: none; }
+button.hd-i::after, .hd-i::after { content: ''; position: absolute; inset: -.6rem; }
+button.hd-i:hover, button.hd-i:focus-visible { color: var(--accent, #c77d00); }
