@@ -787,7 +787,7 @@
     var inf = it.info || {}, miss = BMWing.missing(L);
     if (it.atyp) out.msgs.push('Форма крила незвична порівняно з крилами в базі, тому расу за ним не визначаємо. Кубітальний індекс показано. Перевірте, чи всі точки стоять на своїх перетинах жилок.');
     var wk0 = it.st === 'check' ? (inf.weakPts || []) : [];
-    if (it.ciWeak && it.st !== 'fixed' && !wk0.length) out.msgs.push('Кубітальний індекс ненадійний: точку 1, 2 або 4 розпізнано погано. У середнє по сімʼї й висновок про расу він не входить. Натисніть «Виправити точки», перевірте ці три точки, і індекс буде враховано.');
+    if (!ciOk(it) && !wk0.length) out.msgs.push('Кубітальний індекс ненадійний: точку 1, 2 або 4 розпізнано погано. У середнє по сімʼї й висновок про расу він не входить. Натисніть «Виправити точки», перевірте ці три точки, і індекс буде враховано.');
     if (it.asp && it.st !== 'fixed') out.msgs.push('Фото розтягнуте ' + (it.asp.axis === 'x' ? 'по ширині' : 'по висоті') + ', пропорції ми виправили самі. Надсилайте фото з камери без зміни розміру.');
     if (miss.length && it.st !== 'fixed') {
       var pm = (inf.partial && inf.partial.missing && inf.partial.missing.length) ? inf.partial.missing.join('; ') : (miss.length === 1 ? 'точка ' : 'точки ') + miss.join(', ');
@@ -1135,7 +1135,8 @@
   // auto.js 4.4.0: дрібне крило скельця з точками малої мережі (якість «Швидка перевірка», raceOk=false) - не розмите, а орієнтовне.
   function smallQ(x) { return !!(x.manyOf && x.landmarks && x.st !== 'fixed' && (x.info || {}).quality === 'quick'); }
   // Кубітальний індекс надійний, якщо точки 1, 2, 4 знайдено впевнено (auto.js 2.2) або людина перевірила точки.
-  function ciOk(x) { return !(x.ciWeak && x.st !== 'fixed'); }
+  // 1.46.0: людина подивилась і прийняла точки («Проколи на місці») - індекс враховуємо, як і після виправлення.
+  function ciOk(x) { return !(x.ciWeak && x.st !== 'fixed' && !(x.conf && !x.conf.skip)); }
   /* Анонімна статистика вимірів: один рядок на вимір, коли всі фото оброблено. Без фото, назв файлів, точок і IP.
      Ключ виміру випадковий (оновлення того самого виміру не множить рядки), хеш набору фото не дає повторному
      скануванню тих самих фото додати рядок. Вимикається на сторінці; помилки запису на аналіз не впливають. */
@@ -1497,8 +1498,29 @@
   }
   function inGoe(b, v) { var e = 1e-9; return (b[0] == null || v >= b[0] - e) && (b[1] == null || v <= b[1] + e); }
   var H_IN = [];
+  /* 1.46.0 (Євген, 30.12): тексти екрана результату окремо від коду - щоб потім перекласти. */
+  var RT = {
+    measured: 'Виміряно', wings: function (n, t) { return n + ' ' + plural(n, 'надійне крило', 'надійні крила', 'надійних крил') + (t > n ? ' з ' + t : ''); },
+    ci: 'кубітальний індекс', hi: 'гантельний', ds: 'ДЗ додатне',
+    sure: 'впевнено', rec: 'рекомендація', pre: 'попередньо', mixB: 'можлива помісь',
+    nearT: 'Найближче: ', noRace: 'Расу не визначаємо',
+    mixShape: 'Можлива помісь: кубітальний індекс і форма крила вказують на різні раси.',
+    mixSpread: 'Можлива помісь: крила дуже різні між собою. Перевірте, чи всі фото з однієї сімʼї.',
+    mixHyb: 'Можлива помісь: за формою крила частина бджіл іншої лінії.',
+    recUa: 'Це рекомендація: для українських рас немає еталона форми крила, тож упевнено їх за фото не визначити. Офіційний висновок дає лабораторія за українськими нормами.',
+    recFew: function (n) { return 'Для впевненого висновку потрібно щонайменше 30 надійних крил (зараз ' + n + ').'; },
+    outAll: 'Середнє поза нормами всіх рас, з якими порівнюємо; показуємо найближчу.',
+    normsH: 'Норми, з якими порівняли', normCi: 'КІ', srcUa: 'методичні рекомендації 2009', srcIntl: 'Ruttner 1988',
+    country: 'Країна', countryHelp: 'Лише порядок рас у порівнянні: в Україні спершу українські раси, деінде - поширені в Європі й Америці. Сам результат від країни не залежить.',
+    cUA: 'Україна', cOther: 'Інша країна'
+  };
+  /* Країна - приблизно за часовим поясом браузера, без запиту геолокації; людина може змінити в «Налаштуваннях». */
+  function country() { var v = ''; try { v = localStorage.getItem('bm-country') || ''; } catch (e) {}
+    if (v) return v; var tz = ''; try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) {}
+    return /^Europe\/(Kyiv|Kiev|Simferopol|Uzhgorod|Zaporozhye)$/.test(tz) ? 'UA' : 'XX'; }
+  var INTL_CMP = ['ligustica', 'carnica', 'caucasica', 'mellifera'];   // поза Україною: італійська, карніка, кавказька, темна європейська
   // 1.44.0: наскрізний тест висновку (bin/test-verdict.mjs) - лише коли в адресі є ?bmtest, на роботу сайту не впливає.
-  if (/[?&]bmtest\b/.test(location.search)) window.BMT = { hdEval: function (d, o) { return hdEval(d, o); }, hdBox: function (d, o) { return hdBox(d, o); } };
+  if (/[?&]bmtest\b/.test(location.search)) window.BMT = { hdEval: function (d, o) { return hdEval(d, o); }, hdBox: function (d, o) { return hdBox(d, o); }, Q: function () { return Q; }, hiveOf: function (x) { return hiveOf(x); }, qUsed: function () { return typeof qUsed === 'function' ? qUsed() : null; } };
   function hdEval(done, opts) {
     opts = opts || {};
     var E = normEval(done); if (!E) return null;
@@ -1627,7 +1649,7 @@
     // Висновок за нормами (КІ, ДЗ - таблиці В. Андріюка, наказ 234; поза ними - Ruttner 1988).
     var ins = H.inside || [];
     var nTxt = H.unk && ins.length > 1 ? 'У межах: ' + ins.slice(0, 3).map(function (x) { return '<i>' + esc(x.o.rc.name) + '</i>'; }).join(', ') + (ins.length > 3 ? ' та ін.' : '') : H.unk ? (H.near ? 'Найближче: <i>' + esc(H.near.o.rc.name) + '</i>' + (SSP_UK[(H.near.o.rc.near || [])[0]] ? ' (' + esc(SSP_UK[H.near.o.rc.near[0]]) + ')' : '') : 'Українським нормам не відповідає') : esc(opts.quick ? 'Можливо, ' + nm.toLowerCase() : nm);
-    var nSub = H.unk ? 'українським нормам не відповідає' : (H.inN != null ? H.inN + ' з ' + n + ' крил у нормі' : '');
+    var nSub = H.unk ? 'КІ поза нормами українських рас' : (H.inN != null ? H.inN + ' з ' + n + ' крил у нормі' : '');
     // Висновок за формою (лінія й найближчий підвид). Українських рас за формою не називаємо: еталона форми для них немає.
     var c = H.c, lin0 = c && c.lineage[0], ss0 = c && c.subspecies[0], word = function (p) { return p >= 0.8 ? 'ймовірно' : 'можливо'; };
     // 1.44.0 (Євген): у еталоні форми немає карпатської, української й поліської, тож найближчий підвид (часто карніка) збиває з пантелику.
@@ -1666,15 +1688,17 @@
       .sort(function (a, b) { return a.d - b.d || b.sp - a.sp; });
     // 1.44.0 (Євген, 29.12: «одна шкала, числа на бігунках»): три українські раси, спільна шкала 1,3–2,9. Риска сімʼї одна
     // через усі смуги, над нею число один раз; межі - під кінцями смуг; зелена лише смуга, куди риска влучила.
-    var ord = { polis: 0, steppe: 1, carp: 2 };
-    var cmp = all.filter(function (x) { return x.ua; }).sort(function (a, b) { return (ord[a.o.rc.id] || 0) - (ord[b.o.rc.id] || 0); });
-    var av = E.goe.mean, lo = 1.3, hi = 2.9;
+    var ord = { polis: 0, steppe: 1, carp: 2 }, cUA = country() === 'UA' || opts.lab;
+    var cmp = cUA ? all.filter(function (x) { return x.ua; }).sort(function (a, b) { return (ord[a.o.rc.id] || 0) - (ord[b.o.rc.id] || 0); })
+      : all.filter(function (x) { return !x.ua && INTL_CMP.indexOf(x.o.rc.id) >= 0; }).sort(function (a, b) { return INTL_CMP.indexOf(a.o.rc.id) - INTL_CMP.indexOf(b.o.rc.id); });
+    cmp.forEach(function (x) { x.disp = x.ua ? x.name : (SSP_UK[(x.o.rc.near || [])[0]] || x.o.rc.name); });
+    var av = E.goe.mean, lo = 1.3, hi = cUA ? 2.9 : 3.1;
     var P = function (v) { return Math.max(0, Math.min(100, 100 * (v - lo) / (hi - lo))).toFixed(1); };
     var pa = +P(av), out = av < lo ? '← ' : '', out2 = av > hi ? ' →' : '', tx = pa < 10 ? '0' : pa > 90 ? '-100%' : '-50%';
     var ciBlock = '<div class="hd-cmp hd-c2"><div class="hd-c2h"><b>Кубітальний індекс</b></div>' +
       '<div class="hd-c2g"><span class="hd-c2n"></span><span class="hd-c2b hd-c2top"><span class="hd-our" style="left:' + pa + '%;transform:translateX(' + tx + ')">' + out + fmt(av, 2) + out2 + '</span></span></div>' +
       cmp.map(function (x) { var ok = av >= x.b[0] - 1e-9 && av <= x.b[1] + 1e-9, l = +P(x.b[0]), r = +P(x.b[1]);
-        return '<div class="hd-c2g' + (ok ? ' in' : '') + '" title="' + esc(x.src) + '"><span class="hd-c2n">' + esc(x.name) + (ok ? ' ✓' : '') + '</span>' +
+        return '<div class="hd-c2g' + (ok ? ' in' : '') + '" title="' + esc(x.src) + '"><span class="hd-c2n">' + esc(x.disp) + (ok ? ' ✓' : '') + '</span>' +
           '<span class="hd-c2b"><span class="hd-bar"><i class="z" style="left:' + l + '%;width:' + (r - l).toFixed(1) + '%"></i><i class="v" style="left:' + pa + '%"></i></span>' +
           '<span class="hd-c2l" style="left:' + l + '%">' + fmt(x.b[0], 1) + '</span><span class="hd-c2l r" style="left:' + r + '%">' + fmt(x.b[1], 1) + '</span></span></div>'; }).join('') +
       (specialist() && pctOn() ? cmp.map(function (x) { var r = ciOrder(x.o); if (!r) return ''; var a = E.alp.mean, okk = (r.g.ci_min == null || a >= r.g.ci_min) && (r.g.ci_max == null || a <= r.g.ci_max);
@@ -1682,16 +1706,43 @@
       '</div>';
     HD_DET += '<p>Норми кубітального індексу: українські раси - методичні рекомендації 2009 (Поліщук та ін., Київ, с. 4), відповідність наказу № 234/2015 - поруч для лабораторії; формула сайту a/b = d(2,4)/d(1,2) дає на 1–10 % менше, ніж шкала Рутнера, тож значення біля межі - «близько до межі»; підвиди - Ruttner 1988, середнє ± SD (таблиці В. Андріюка). Інші раси й підвиди: ' +
       all.filter(function (x) { return !x.ua; }).map(function (x) { return x.name.replace(/<small>.*<\/small>/, '') + ' ' + fmt(x.b[0], 2) + '–' + fmt(x.b[1], 2) + (av >= x.b[0] && av <= x.b[1] ? ' ✓' : ''); }).join(', ') + '.</p>';
+    /* 1.46.0 (Євген, 30.12): «показувати в першу чергу, що наміряли, а расу - де точно впевнені, або як рекомендація».
+       Три стани: «впевнено» (від 30 надійних крил, норми й форма крила кажуть те саме; українські раси - щонайбільше рекомендація,
+       бо еталона форми їхніх крил немає), «найближче» (рекомендація), «расу не визначаємо, можлива помісь» з причиною.
+       Відсоток помісі не пишемо. Результат від країни не залежить. */
+    // «Крила дуже різні» - за справжнім розкидом КІ (коефіцієнт варіації понад 18 %), а не за часткою крил у вузькій нормі:
+    // у чистій сімʼї окремі крила природно розходяться на ~10 %, і в норму української раси потрапляє менше половини (прогін 28 скелець 28.12).
+    var cv = E.goe && E.goe.sd != null && E.goe.mean ? E.goe.sd / E.goe.mean : 0, wideCv = n >= 5 && cv > 0.18;
+    var mixW = opts.quick ? '' : agree === 'bad' ? RT.mixShape : wideCv ? RT.mixSpread : hy.k === 'bad' ? RT.mixHyb : '';
+    var top0 = H.unk ? all[0] : null;   // найближча з усіх (українські й міжнародні), за відстанню КІ, далі за формою крила
+    var vName = H.unk ? (top0 ? (top0.ua ? top0.name : '<i>' + esc(top0.o.rc.name) + '</i>' + (SSP_UK[(top0.o.rc.near || [])[0]] ? ' (' + esc(SSP_UK[top0.o.rc.near[0]]) + ')' : '')) : '') : esc(nm);
+    var vUa = H.unk ? !!(top0 && top0.ua) : true;
+    var sureOk = !opts.quick && !mixW && !vUa && n >= 30 && top0 && top0.d === 0 && expS && ss0 && expS === ss0.name && (top0.o.rc.near || [])[0] === expS;
+    var vState = mixW ? 'mix' : sureOk ? 'sure' : 'near';
+    var vTitle = vState === 'mix' ? RT.noRace : vState === 'sure' ? vName : RT.nearT + vName;
+    var vBadge = vState === 'mix' ? RT.mixB : vState === 'sure' ? RT.sure : opts.quick ? RT.pre : RT.rec;
+    kl = vState === 'mix' ? 'low' : vState === 'sure' ? 'ok' : 'mid';
+    var vNote = vState === 'mix' ? mixW : vState === 'near' ? ((vUa ? RT.recUa + ' ' : '') + (n < 30 && !vUa ? RT.recFew(n) + ' ' : '') + (H.unk && top0 && top0.d > 0 ? RT.outAll : '')) : '';
+    var meas = '<p class="hd-meas"><span class="hd-ml">' + RT.measured + ':</span> ' + RT.ci + ' <b>' + fmt(ci, 2) + '</b>' + pctTxt(E.alp.mean) +
+      (DS_ON && pos != null ? ' · ' + RT.ds + ' <b>' + (n === 1 ? (pos ? '+' : '−') : Math.round(pos) + ' %') + '</b>' : '') +
+      (hm != null ? ' · ' + RT.hi + ' <b>' + fmt(hm, 2) + '</b>' : '') + ' · ' + RT.wings(n, done.length) + '</p>';
+    var normsD = '<details class="hd-norms"><summary class="small">' + RT.normsH + '</summary><table class="tbl small"><tbody>' +
+      cmp.concat(all.filter(function (x) { return cmp.indexOf(x) < 0 && x === top0; })).map(function (x) {
+        var r0 = mainRows(x.o)[0], g = r0 && r0.g, extra = [];
+        if (g && hasF(g, 'hi')) extra.push('гантельний ' + rangeTxt(g, 'hi'));
+        if (g && (g.pos_min != null || g.pos_max != null)) extra.push('ДЗ+ ' + rangeTxt(g, 'pos', null, '%'));
+        return '<tr><th>' + (x.ua ? esc(x.name) : esc(SSP_UK[(x.o.rc.near || [])[0]] || x.o.rc.name)) + '</th><td>' + RT.normCi + ' ' + fmt(x.b[0], 2) + '–' + fmt(x.b[1], 2) + (extra.length ? '; ' + extra.join('; ') : '') +
+          ' <span class="muted">(' + (x.ua ? RT.srcUa : RT.srcIntl) + ')</span></td></tr>'; }).join('') + '</tbody></table></details>';
     var rows = ciBlock +
       (DS_ON && pos != null ? rowI('ds', 'Дискоїдальне зміщення', 'попередньо', '<span class="hd-sp"></span>', n === 1 ? (pos ? 'додатне' : wd[0].r.ds_sign < 0 ? 'відʼємне' : 'нульове') : 'додатне у ' + Math.round(pos) + ' % крил', pos >= 80 ? 'ok' : pos < 50 ? 'bad' : 'mid') : '') +
       (c && ss0 ? rowI('sh', 'Форма крила, 19 точок', '', '<span class="hd-sp"></span>', 'лінія ' + esc(lin0.name), lin0.p >= 0.8 ? 'ok' : 'mid') : '');
     // 1.44.0 (Євген): внутрішньопородні типи у визначенні й результатах не враховуємо ніде (лише довідка в «Довідці»); khmRow лишився невикористаним.
-    return '<div class="hd hd2 hd-' + kl + '"><div class="hd-top"><h3>' + (H.unk ? 'Українським нормам не відповідає' : esc(opts.quick ? 'Можливо, ' + nm.toLowerCase() : nm)) + '</h3><span class="hd-bd">' + esc(badge) + '</span>' +
-      '<button type="button" class="hd-i" data-hdi="det" aria-label="Подробиці">i</button></div>' +
+    return '<div class="hd hd2 hd-' + kl + '">' + meas + '<div class="hd-top"><h3>' + vTitle + '</h3><span class="hd-bd">' + esc(vBadge) + '</span>' +
+      '<button type="button" class="hd-i" data-hdi="det" aria-label="Подробиці">i</button></div>' + (vNote ? '<p class="small hd-vn">' + esc(vNote) + '</p>' : '') +
       '<div class="hd-body' + (cloud ? ' two' : '') + '"><div>' +
       '<div class="hd-two"><div class="hd-c"><span class="hd-cl2">За нормами</span><b>' + nTxt + '</b><small>' + esc(nSub) + '</small></div>' +
       '<div class="hd-c"><span class="hd-cl2">За формою крила <button type="button" class="hd-i" data-hdi="form" aria-label="Що таке форма крила">i</button></span><b>' + fTxt + '</b><small>' + fSub + '</small></div></div>' + agH +
-      '<div class="hd-rows">' + rows + '</div>' +
+      '<div class="hd-rows">' + rows + '</div>' + normsD +
       (n > 1 && hy.k !== 'na' ? '<p class="hd-hy hd-' + hy.k + '"><b>' + esc(hy.t) + '</b></p>' : '') + '</div>' + cloud + '</div></div>';
   }
   var HD_DET = '';
@@ -2858,7 +2909,8 @@
       '<button class="btn sm" id="q-opts-t">' + L('Масштаб і код', 'Scale and code') + '</button><button class="btn sm danger" id="q-clear">' + L('Очистити', 'Clear') + '</button></div></div>' +
       (gate ? progress() + gateCard(gate) + hivePanel() + mapsBlock() :
       progress() + mixNote() + unitsBlock(done) + saveBar() + checkBar() + hivePanel() + (oneMode() ? oneCard() : resTable(done)) + mapsBlock() + qWhen(done) + statsBox()) +
-      (single() ? '<div class="card"><p class="small">' + esc(SINGLE_NOTE) + ' <a href="' + loginHref() + '">Увійти й попросити доступ</a></p></div>' : '') +
+      // 1.46.0: примітка для гостя вже є вгорі сторінки - тут не повторюємо.
+
       (done.length && !single() && !gate ? '<div class="card q-exp"><b>' + L('Вивантажити:', 'Download:') + '</b> ' +
         '<button class="btn sm primary" id="q-xlsx">' + L('Excel за методикою', 'Excel (methodology template)') + '</button>' +
         '<button class="btn sm" id="q-csv">' + L('Координати CSV', 'Coordinates CSV') + '</button><button class="btn sm" id="q-tps">' + L('Координати TPS', 'Coordinates TPS') + '</button>' +
@@ -3382,7 +3434,7 @@
       $('ck-ok').classList.toggle('primary', !(unc && !cur.conf)); $('ck-skip').classList.toggle('primary', !!(unc && !cur.conf));
       $('ck-all').hidden = !cur.manyOf; $('ck-prev').disabled = i === 0;
       bulk = null; mode(false);
-      if (unc && !cur.conf && cur.info.unclearNote) hint(esc(cur.info.unclearNote) + ' Якщо точки все ж на перетинах - «Точки видно, врахувати».');
+      if (unc && !cur.conf && cur.info.unclearNote) hint(esc(cur.info.unclearNote) + ' <b>Як перезняти:</b> ближче, щоб крило займало більшу частину кадру, рівне світло без відблисків, фокус на жилках. Якщо точки все ж на перетинах - «Точки видно, врахувати».');
       ckCrop(cur).then(function (cr) {
         var toC = function (P) { return cr ? P.map(function (p) { return p ? [p[0] - cr.x, p[1] - cr.y] : null; }) : P.map(function (p) { return p ? p.slice() : null; }); };
         if (ed) ed.destroy();
@@ -3449,7 +3501,7 @@
     var busy = Q.items.some(function (x) { return x.st === 'wait' || x.st === 'run' || x.st === 'manyq'; });
     return '<div class="card q-ck q-gate"><div><b>Перевірте точки: ' + g.n + ' з ' + g.all + '.</b> <span class="small muted">Результат зʼявиться, коли всі крила буде прийнято або не враховано' + (busy ? '; готові можна перевіряти вже зараз' : '') + '.</span></div>' +
       '<button type="button" class="btn primary" data-ck="">Перевірити ' + (g.all - g.n) + ' ' + plural(g.all - g.n, 'крило', 'крила', 'крил') + '</button>' +
-      '<p class="small muted" style="margin:.4rem 0 0">Хочете бачити результат одразу, без перевірки? Увімкніть це в <a href="#/settings">Налаштуваннях</a>.</p></div>';
+      (!S.me ? '' : '<p class="small muted" style="margin:.4rem 0 0">Хочете бачити результат одразу, без перевірки? Увімкніть це в <a href="#/settings">Налаштуваннях</a>.</p>') + '</div>';
   }
   function autoCheck() {
     if (quickPref() || Q.ckShut || qs('.ck-ov') || location.hash.indexOf('quick') < 0 && location.pathname.indexOf('quick') < 0) return;
@@ -6555,6 +6607,8 @@
       (!isPro() ? '' : '<div class="help small muted">Режим лише ховає чи показує поля. Збережені дані й висновки не змінюються.</div></div>') +
       '<div class="field"><label class="check"><input type="checkbox" id="sf-quick"' + (quickPref() ? ' checked' : '') + '> Хочу швидкий автоматичний результат</label>' +
       '<div class="help small muted">Результат одразу, без перевірки точок, з позначкою «автоматично, точки не перевірено». У лабораторне дослідження все одно йдуть лише перевірені крила. Діє на цьому пристрої.</div></div>' +
+      '<div class="field"><label for="sf-cty">' + RT.country + '</label><select id="sf-cty"><option value="UA"' + (country() === 'UA' ? ' selected' : '') + '>' + RT.cUA + '</option><option value="XX"' + (country() !== 'UA' ? ' selected' : '') + '>' + RT.cOther + '</option></select>' +
+      '<div class="help small muted">' + RT.countryHelp + '</div></div>' +
       '<div class="field"><label class="check"><input type="checkbox" id="sf-pct"' + (pctOn() ? ' checked' : '') + '> Показувати кубітальний індекс також у відсотках</label>' +
       '<div class="help small muted">Основна шкала - коефіцієнт a/b, як у Європі й методичних рекомендаціях 2009. З галочкою поруч у дужках - відсоток за Алпатовим (наказ № 234): 2,58 (38,7 %). Діє на цьому пристрої.</div></div>' +
       '<div class="btns"><button class="btn primary">Зберегти</button></div></form>' +
@@ -6562,7 +6616,7 @@
     qs('#sf').addEventListener('submit', function (e) {
       e.preventDefault();
       setQuickPref(qs('#sf-quick').checked);
-      try { localStorage.setItem('bm-pct' + (S.me ? '-' + S.me.id : ''), qs('#sf-pct').checked ? '1' : '0'); } catch (e) {}
+      try { localStorage.setItem('bm-pct' + (S.me ? '-' + S.me.id : ''), qs('#sf-pct').checked ? '1' : '0'); localStorage.setItem('bm-country', qs('#sf-cty').value); } catch (e) {}
       var mode = (qs('[name=ui_mode]:checked') || {}).value;
       (mode ? BMApi.post('/me', { ui_mode: mode }).then(loadMe) : Promise.resolve()).then(function () { toast('Збережено'); settingsPage(); }).catch(fail);
     });
