@@ -1717,7 +1717,7 @@
     var top0 = H.unk ? all[0] : null;   // найближча з усіх (українські й міжнародні), за відстанню КІ, далі за формою крила
     var vName = H.unk ? (top0 ? (top0.ua ? top0.name : '<i>' + esc(top0.o.rc.name) + '</i>' + (SSP_UK[(top0.o.rc.near || [])[0]] ? ' (' + esc(SSP_UK[top0.o.rc.near[0]]) + ')' : '')) : '') : esc(nm);
     var vUa = H.unk ? !!(top0 && top0.ua) : true;
-    var sureOk = !opts.quick && !mixW && !vUa && n >= 30 && top0 && top0.d === 0 && expS && ss0 && expS === ss0.name && (top0.o.rc.near || [])[0] === expS;
+    var sureOk = !opts.quick && !mixW && !vUa && n >= 30 && top0 && top0.d === 0 && expS && H.ssp === expS && (top0.o.rc.near || [])[0] === expS;   // H.ssp - підвид лише понад поріг ймовірності (sspTh)
     var vState = mixW ? 'mix' : sureOk ? 'sure' : 'near';
     var vTitle = vState === 'mix' ? RT.noRace : vState === 'sure' ? vName : RT.nearT + vName;
     var vBadge = vState === 'mix' ? RT.mixB : vState === 'sure' ? RT.sure : opts.quick ? RT.pre : RT.rec;
