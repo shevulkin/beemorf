@@ -15,19 +15,19 @@ final class Training
     private const POINTS = ['wings' => 21207, 'countries' => 13, 'src' => 'oleksa', 'tune' => 2723, 'test' => 2551, 'total' => 26481,
         // Країни - з autolandmarks/nn/prep.py (C = AT, ES, GR, HR, HU, MD, ME, PL, PT, RO, RS, SI, TR); навчальна частина береться вся (lim=None).
         'list' => ['Австрія', 'Греція', 'Іспанія', 'Молдова', 'Польща', 'Португалія', 'Румунія', 'Сербія', 'Словенія', 'Туреччина', 'Угорщина', 'Хорватія', 'Чорногорія'],
-        'sets' => [['src' => 'oleksa', 'name' => 'Oleksa et al. 2023, відкрита база крил Європи (навчальні сімʼї)', 'wings' => 21207]]];
+        'sets' => [['src' => 'oleksa', 'name' => 'Oleksa et al. 2023, відкрита база крил Європи (навчальні зразки)', 'wings' => 21207]]];
 
     /** Повний перелік: лише для адміністратора. public - що бачать усі (автори, рік; для CC BY ще ліцензія й посилання, бо цього вимагає ліцензія). */
     private const SOURCES = [
         'oleksa' => ['short' => 'Oleksa et al. 2023', 'title' => 'Collection of wing images for conservation of honey bees (Apis mellifera) biodiversity in Europe',
             'doi' => '10.5281/zenodo.7244070', 'url' => 'https://doi.org/10.5281/zenodo.7244070', 'license' => 'Public Domain', 'attr' => false,
-            'use' => 'Розстановка 19 точок (навчальні сімʼї, 21 207 крил, 13 країн); еталон форми: 40 сімей Іспанії й Португалії (iberiensis), 31 сімʼя Словенії й Австрії (carnica)'],
+            'use' => 'Розстановка 19 точок (навчальні зразки, 21 207 крил, 13 країн); еталон форми: 40 зразків Іспанії й Португалії (iberiensis), 31 зразок Словенії й Австрії (carnica)'],
         'nawrocka' => ['short' => 'Nawrocka et al. 2018', 'title' => 'Computer software for identification of honey bee subspecies and evolutionary lineages (Apidologie 49:172-184); дані: Zenodo',
             'doi' => '10.5281/zenodo.7567336', 'url' => 'https://doi.org/10.5281/zenodo.7567336', 'license' => 'CC BY 4.0', 'attr' => true,
             'use' => 'Еталон форми крила 25 підвидів: 1 832 крила, 187 сімей (координати вирівняно до розмітки Oleksa - змінено)'],
         'henriques' => ['short' => 'Henriques et al. 2018', 'title' => 'High sample throughput genotyping for estimating C-lineage introgression in the dark honeybee (Sci Rep 8:11145)',
             'doi' => '10.1038/s41598-018-29469-5', 'url' => 'https://doi.org/10.1038/s41598-018-29469-5', 'license' => 'стаття (джерело віднесення сімей до iberiensis)', 'attr' => false,
-            'use' => 'Віднесення сімей Іспанії й Португалії до A. m. iberiensis'],
+            'use' => 'Віднесення зразків Іспанії й Португалії до A. m. iberiensis'],
         'ruttner' => ['short' => 'Ruttner 1988', 'title' => 'Biogeography and Taxonomy of Honeybees (Springer)', 'doi' => '', 'url' => '', 'license' => 'книга, норми', 'attr' => false,
             'use' => 'Норми кубітального індексу підвидів (середнє ± SD, таблиці В. Андріюка)'],
         'polishchuk' => ['short' => 'Поліщук та ін. 2009', 'title' => 'Методичні рекомендації (Київ)', 'doi' => '', 'url' => '', 'license' => 'методичні рекомендації, норми', 'attr' => false,
@@ -99,7 +99,7 @@ final class Training
         if (!preg_match('/Nawrocka[^;]*?(\d+) wings, (\d+) colonies/', $src, $m)) return [];
         $nw = (int)$m[1]; $out = [['src' => 'nawrocka', 'name' => 'Nawrocka et al. 2018 (колекція Рутнера, Оберурзель)', 'wings' => $nw, 'colonies' => (int)$m[2]]];
         $col = 0; if (preg_match_all('/(\d+) colonies as/', $src, $mm)) $col = array_sum(array_map('intval', $mm[1]));
-        if ($n > $nw) $out[] = ['src' => 'oleksa', 'name' => 'Oleksa et al. 2023: Іспанія й Португалія (іберійська), Словенія й Австрія (карніка)', 'wings' => $n - $nw, 'colonies' => $col];
+        if ($n > $nw) $out[] = ['src' => 'oleksa', 'unit' => 'зразків', 'name' => 'Oleksa et al. 2023: Іспанія й Португалія (іберійська), Словенія й Австрія (карніка)', 'wings' => $n - $nw, 'colonies' => $col];
         return $out;
     }
 
