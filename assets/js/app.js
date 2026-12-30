@@ -289,7 +289,7 @@
        Закритий тест: гість не може завантажити фото, тому головна кнопка для нього - «Увійти через Google». */
     /* 1.25.1: логотип є в шапці, тож тут його не повторюємо. Вхід один - «Увійти» в меню (угорі, на телефоні внизу);
        гостеві під час закритого тесту головна дія саме вхід, і рядок під описом каже про це. */
-    var gate = S.closed && !S.access, one = gate && S.guestSingle, act = '', sub = '', note = '';
+    var gate = S.closed && !S.access, one = gate && S.guestSingle, act = '', sub = '', note = '', UAc = country() === 'UA';
     if (!gate) act = '<a class="btn primary big" href="' + PUB('quick') + '">Завантажити фото крил</a>';
     else if (one) { act = '<a class="btn primary big" href="' + PUB('quick') + '">Перевірити одне крило</a>';
       note = 'Закрите тестування: без входу можна перевірити одне крило.'; }
@@ -306,7 +306,7 @@
       '<h2>Що визначає BeeMorf</h2>' +
       '<div class="feat">' +
       '<div class="card"><b>Крило за секунди</b><p>Кубітальний індекс та інші ознаки крила з одного фото, і з якими расами вони збігаються.</p></div>' +
-      '<div class="card"><b>Уся проба</b><p>Хоботок, тергіти, воскове дзеркальце, опушення, маса: висновок за сукупністю ознак, з нормами наказу № 234/2015 та інших джерел.</p></div>' +
+      '<div class="card"><b>Уся проба</b><p>Хоботок, тергіти, воскове дзеркальце, опушення, маса: висновок за сукупністю ознак, ' + (UAc ? 'з нормами наказу № 234/2015 та інших джерел' : 'з нормами рас із наукових джерел і офіційних стандартів') + '.</p></div>' +
       '<div class="card"><b>Дані у вас</b><p>Фото не залишають пристрій. Проби зберігаються в кабінеті, вивантаження в Excel, CSV і TPS.</p></div>' +
       '</div>' +
       // 1.40.0: як визначаємо расу за крилом - коротко, з кнопкою на той самий інтерактивний опис 19 точок, що й у «Довідці».
@@ -317,9 +317,9 @@
       '<li>Сфотографуйте праве переднє крило (основою праворуч, переднім краєм угору) або ціле скельце: крила рядами, номер вулика внизу по центру. <button type="button" class="linkbtn" data-lay="1">Як розкласти</button></li>' +
       '<li>BeeMorf сам знаходить усі крила, ставить 19 точок, читає номер вулика й рахує індекси. Ви перевіряєте точки.</li>' +
       '<li>Отримайте результат одразу, навіть на телефоні. Можна завантажити одразу всі крила сімʼї.</li>' +
-      '<li>У кабінеті зберігайте проби, друкуйте бланки й вивантажуйте дані за шаблоном методичних рекомендацій.</li></ol>' +
+      '<li>' + (UAc ? 'У кабінеті зберігайте проби, друкуйте бланки й вивантажуйте дані за шаблоном методичних рекомендацій.' : 'У кабінеті зберігайте проби й вивантажуйте дані в Excel, CSV і TPS (для MorphoJ, IdentiFly).') + '</li></ol>' +
       installBlock() +
-      '<p class="muted small home-src">Методика: 19 точок правого переднього крила (Nawrocka et al. 2018), формат відкритої бази крил Європи (Oleksa et al. 2023), класичні ознаки за наказом Мінагрополітики № 234/2015.</p>'
+      '<p class="muted small home-src">Методика: 19 точок правого переднього крила (Nawrocka et al. 2018), формат відкритої бази крил Європи (Oleksa et al. 2023), ' + (UAc ? 'класичні ознаки за наказом Мінагрополітики № 234/2015.' : 'норми підвидів за Ruttner 1988 і офіційними стандартами (Україна, Німеччина, Словенія).') + '</p>'
     );
     bindInstall(); trainLine();
     var hw = qs(".hm-wing"); if (hw && window.BMPoints && BMPoints.mini) try { BMPoints.mini(hw); } catch (e) {}
@@ -1558,6 +1558,7 @@
   function country() { var v = ''; try { v = localStorage.getItem('bm-country') || ''; } catch (e) {}
     if (v) return v; var tz = ''; try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) {}
     return /^Europe\/(Kyiv|Kiev|Simferopol|Uzhgorod|Zaporozhye)$/.test(tz) ? 'UA' : 'XX'; }
+  window.BMCountry = country; window.BMPct = function () { return pctOn(); };   // 1.48.1: для points.js (тексти довідки за країною)
   var INTL_CMP = ['ligustica', 'carnica', 'caucasica', 'mellifera'];   // поза Україною: італійська, карніка, кавказька, темна європейська
   // 1.44.0: наскрізний тест висновку (bin/test-verdict.mjs) - лише коли в адресі є ?bmtest, на роботу сайту не впливає.
   if (/[?&]bmtest\b/.test(location.search)) window.BMT = { hdEval: function (d, o) { return hdEval(d, o); }, hdBox: function (d, o) { return hdBox(d, o); }, Q: function () { return Q; }, hiveOf: function (x) { return hiveOf(x); }, qUsed: function () { return typeof qUsed === 'function' ? qUsed() : null; } };
