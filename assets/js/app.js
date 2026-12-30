@@ -2242,7 +2242,7 @@
   function summary(done, tf) {
     // Дрібні крила зі скельця без точок (1.35.0): не відмова, а місце для «Швидкої перевірки» по всьому зразку.
     // Оцінку за орієнтовними точками auto.js 4.4.0 покажемо тут, коли перевірять, чи їй можна вірити.
-    if (!done.length) { var qw = qDone().filter(function (x) { return !x.excl && !unclear(x) && smallQ(x) && (!tf || tf(x)); });
+    if (!done.length) { var qw = qDone().filter(function (x) { return !x.excl && !unclear(x) && (smallQ(x) || (single() && x.landmarks && x.st !== 'fixed' && (x.info || {}).quality === 'quick')) && (!tf || tf(x)); });   // 1.47.1: гість - одне крило, вирізане зі скельця, теж «Швидка перевірка»
       // Швидка перевірка за орієнтовними точками: раса лише «попередньо», певність низька, у висновок не йде.
       if (qw.length) { var qh = hdBox(qw.map(function (x) { return Object.assign({}, x, { ciWeak: false }); }), { quick: true }); /* КІ дрібних крил орієнтовний - саме це й показуємо */ if (qh) return '<div class="card q-sum">' + qh + '</div>'; }
       // 1.44.0: усі крила нечіткі - чесно пишемо, що висновку немає і як перезняти.
