@@ -1464,3 +1464,5 @@ button.hd-i, .hd-i { display: inline-flex; align-items: center; justify-content:
   background: none; box-shadow: none; font: italic 700 .8em/1 Georgia, serif; color: var(--muted, #666); vertical-align: .05em; cursor: pointer; flex: none; }
 button.hd-i::after, .hd-i::after { content: ''; position: absolute; inset: -.6rem; }
 button.hd-i:hover, button.hd-i:focus-visible { color: var(--accent, #c77d00); }
+.ft-ver { opacity: .6; font-size: .85em; }
+.ver-st { margin: .3rem 0 0; font-size: .72rem; color: #8a8a8a; text-align: right; }

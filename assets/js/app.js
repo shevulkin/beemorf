@@ -40,7 +40,8 @@
   }
   function fail(e) {
     if (e && e.status === 401) { S.me = null; nav(); location.hash = '#/login'; if (e.message) toast(e.message, true); return; }
-    toast(e && e.message ? e.message : 'Помилка', true);
+    var st = typeof verStamp === 'function' && S.versions ? verStamp() : '';
+    toast((e && e.message ? e.message : 'Помилка') + (st ? ' (' + st + ')' : ''), true);
   }
   function set(html) { $view.innerHTML = html; window.scrollTo(0, 0); }
   function qs(sel, root) { return (root || $view).querySelector(sel); }
@@ -356,9 +357,10 @@
     var P = d.points, rs = d.ref.sets || [], A = d.all, ov = A ? P.wings + d.ref.wings - A.wings : 0;
     var ctab = function (L, ttl) { return '<div><details class="small"><summary>' + ttl + '</summary><div class="tbl-wrap"><table class="tbl small tr-tbl"><thead><tr><th>Країна</th><th class="num">Крил</th></tr></thead><tbody>' + setRows(L) + '<tr><th>Разом</th><th class="num">' + nInt(sum(L)) + '</th></tr></tbody></table></div></details></div>'; };
     alertBox('Звідки ці крила',
-      (A ? '<p><b>Усього проаналізовано ' + nInt(A.wings) + ' ' + plural(A.wings, 'крило', 'крила', 'крил') + ' бджіл із ' + A.countries + ' ' + zKr(A.countries) + '.</b></p>' : '') +
-      '<p class="small muted">Це два різні набори крил. Щоб навчитися знаходити й вимірювати крило, раса не потрібна, тож крил багато; а порівнювати можна лише з крилами, раса яких точно відома, тому їх менше.' +
-      (ov > 0 ? ' ' + nInt(ov) + ' крил входять в обидва набори: ' + nInt(P.wings) + ' + ' + nInt(d.ref.wings) + ' − ' + nInt(ov) + ' = ' + nInt(A.wings) + '.' : '') + '</p>' +
+      // 1.48.5: текст погоджено з Євгеном.
+      '<p><b>' + nInt(P.wings) + ' ' + plural(P.wings, 'крило', 'крила', 'крил') + ':</b> на них BeeMorf вчився знаходити крило на фото й вимірювати його.</p>' +
+      '<p><b>' + nInt(d.ref.wings) + ' ' + plural(d.ref.wings, 'крило', 'крила', 'крил') + ' ' + d.ref.races.length + ' відомих рас:</b> з ними він порівнює ваше крило.</p>' +
+      (ov > 0 ? '<p>' + nInt(ov) + ' ' + plural(ov, 'крило', 'крила', 'крил') + ' використано в обох випадках' + (A ? ', тому разом ' + nInt(A.wings) + '.' : '.') + '</p>' : '') +
       '<h3>1. На них система вчилася знаходити й вимірювати крило: ' + nInt(P.wings) + ' ' + plural(P.wings, 'крило', 'крила', 'крил') + '</h3>' +
       '<div class="tbl-wrap"><table class="tbl small tr-tbl"><thead><tr><th>Набір</th><th class="num">Крил</th></tr></thead><tbody>' + setRows(P.sets || []) +
       '<tr><th>Разом</th><th class="num">' + nInt(sum(P.sets || [])) + '</th></tr></tbody></table></div>' +
@@ -1263,9 +1265,11 @@
     var v = [S.algoVer && 'розпізнавання ' + verShort(S.algoVer), V.formulas && 'формули ' + V.formulas, S.normsVer && 'норми ' + S.normsVer].filter(Boolean).join(', ');
     // Версія двигуна розпізнавання видна без натискання (Євген: щоб була на скріншотах); решта - за натисканням.
     var rec = S.algoVer ? verShort(S.algoVer) : V.recognition;
-    return '<details class="ver-tag"><summary>розпізнавання ' + esc(rec) + ' · сайт ' + esc(V.site) + '</summary>' + (extra ? esc(extra) + '. ' : '') + 'Версії: ' + esc(v) + '. Перша цифра змінюється, коли змінюються результати.</details>';
+    return '<details class="ver-tag"><summary>' + esc(verStamp()) + '</summary>' + (extra ? esc(extra) + '. ' : '') + 'Версії: сайт ' + esc(V.site) + ', ' + esc(v) + '. Перша цифра змінюється, коли змінюються результати.</details>';
   }
   function verShort(v) { return String(v || '').split('+')[0]; }
+  /* 1.48.5 (Євген: версія розпізнавання потрібна на скріншотах): один дрібний напис «website v1.48.5 · scan v6.2.0». */
+  function verStamp() { var V = S.versions || {}, rec = S.algoVer ? verShort(S.algoVer) : V.recognition; return (V.site ? 'website v' + V.site : '') + (V.site && rec ? ' · ' : '') + (rec ? 'scan v' + rec : ''); }
   function qWhen(done) {
     if (!done.length) return '';
     if (!Q.at) Q.at = new Date();
@@ -1822,7 +1826,7 @@
       '<div class="hd-two"><div class="hd-c"><span class="hd-cl2">За нормами</span><b>' + nTxt + '</b><small>' + esc(nSub) + '</small></div>' +
       '<div class="hd-c"><span class="hd-cl2">За формою крила <button type="button" class="hd-i" data-hdi="form" aria-label="Що таке форма крила">i</button></span><b>' + fTxt + '</b><small>' + fSub + '</small></div></div>' + agH +
       '<div class="hd-rows">' + rows + '</div>' + normsD +
-      (n > 1 && hy.k !== 'na' ? '<p class="hd-hy hd-' + hy.k + '"><b>' + esc(hy.t) + '</b></p>' : '') + '</div>' + cloud + '</div></div>';
+      (n > 1 && hy.k !== 'na' ? '<p class="hd-hy hd-' + hy.k + '"><b>' + esc(hy.t) + '</b></p>' : '') + '</div>' + cloud + '</div><p class="ver-st">' + esc(verStamp()) + '</p></div>';
   }
   var HD_DET = '';
   function hdCloud(w) {
@@ -3476,6 +3480,7 @@
       '<p class="ck-hint" id="ck-hint"></p>' +
       '<div class="ck-f" id="ck-fv"><button type="button" class="btn" id="ck-prev" aria-label="Попереднє">←</button><button type="button" class="btn" id="ck-skip">Не враховувати</button>' +
       '<button type="button" class="btn" id="ck-edit">Редагувати</button><button type="button" class="btn primary ck-ok" id="ck-ok">✓ Прийняти</button></div>' +
+      '<p class="ver-st">' + esc(verStamp()) + '</p>' +
       '<div class="ck-f" id="ck-fw" hidden><span class="ck-why">Чому не враховувати?</span><button type="button" class="btn" data-why="blur">Нечітко</button><button type="button" class="btn" data-why="wrong">Не розпізнано</button>' +
       '<button type="button" class="btn" data-why="damaged">Пошкоджене</button><span class="ck-sec"><button type="button" class="linkbtn" id="ck-whyx">Назад</button></span></div>' +
       // 1.45.1 (Євген, 30.12): чотири явні дії редагування - як розпізнало, крок назад, крок вперед, зберегти.
@@ -4243,7 +4248,7 @@
       'Нова версія точніше ставить точку 3 на частині сканів, тож визначення раси може трохи відрізнятися. Щоб уточнити, завантажте ці фото ще раз.</p>' : '');
     var ver = (a.length ? 'розпізнавання ' + a.join(', ') : '') + (d.morph && d.morph.norms_ver ? (a.length ? '; ' : '') + 'норми ' + d.morph.norms_ver : '');
     if (!specialist() && !full()) ver = '';   // 1.45.1: версії розпізнавання й норм - для лабораторії, пасічникові зайве
-    return '<div class="small muted s-dates">' + parts.join(' · ') + (ver ? ' <details class="ver-tag"><summary>' + esc(a.length ? 'розпізнавання ' + a.join(', ') : 'версії') + '</summary>' + esc(ver) + '. Якщо сайт оновить розпізнавання чи норми, буде видно, що змінились бджоли, а не сайт.</details>' : '') + '</div>' + oldTxt;
+    return '<div class="small muted s-dates">' + parts.join(' · ') + (ver ? ' <details class="ver-tag"><summary>версії</summary>' + esc(ver) + '. Якщо сайт оновить розпізнавання чи норми, буде видно, що змінились бджоли, а не сайт.</details>' : '') + '</div>' + oldTxt;
   }
 
   function sample(id, tab) {
