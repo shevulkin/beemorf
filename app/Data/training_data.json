@@ -1,0 +1,189 @@
+{
+ "auto_js": "6.2.0",
+ "date": "2026-12-30",
+ "summary": {
+  "unique_wings": 23149,
+  "countries": 51,
+  "landmarks_wings": 21207,
+  "landmarks_colonies": 1380,
+  "landmarks_countries": 13,
+  "classifier_wings": 2342,
+  "classifier_colonies": 258,
+  "note": "Точки (усі частини) — лише навчальні сім'ї Oleksa 2023 (21 207 крил). Раса — Nawrocka 2018 (1 832 крила, 187 сімей) + 510 крил 71 сім'ї Oleksa, з них 400 уже серед 21 207, нових 110. Разом унікальних крил без подвійного рахунку — unique_wings. Калібрування зсуву HR (середнє 1 600 хорватських крил, з них 320 поза навчальними) і негативні приклади (зображення без крила медоносної бджоли) сюди не входять."
+ },
+ "datasets": [
+  {
+   "id": "oleksa2023",
+   "cite": "Oleksa et al. 2023",
+   "doi": "10.5281/zenodo.7244070",
+   "license": "Public Domain",
+   "wings_total": 26481,
+   "colonies_total": 1725,
+   "split": "за сім'ями: train 1380 / val 173 / test 172 сімей (21 207 / 2 723 / 2 551 крил); список у beemorf/europe26k/split.json"
+  },
+  {
+   "id": "nawrocka2018",
+   "cite": "Nawrocka et al. 2018",
+   "doi": "10.5281/zenodo.7567336",
+   "license": "CC BY 4.0",
+   "wings_total": 1832,
+   "colonies_total": 187
+  }
+ ],
+ "parts": {
+  "templates": {
+   "file": "wing_model.json (шаблони околу точок)",
+   "wings": 3000,
+   "from": "oleksa2023 train, випадкова вибірка",
+   "by_country": {
+    "AT": 26,
+    "ES": 294,
+    "GR": 165,
+    "HR": 686,
+    "HU": 61,
+    "MD": 21,
+    "ME": 34,
+    "PL": 664,
+    "PT": 110,
+    "RO": 740,
+    "RS": 40,
+    "SI": 87,
+    "TR": 72
+   }
+  },
+  "shape_model": {
+   "file": "wing_model.json (середня форма, перевірка форми)",
+   "wings": 4242,
+   "from": "oleksa2023 train, кожне 5-те",
+   "by_country": {
+    "AT": 36,
+    "ES": 418,
+    "GR": 231,
+    "HR": 977,
+    "HU": 69,
+    "MD": 26,
+    "ME": 48,
+    "PL": 973,
+    "PT": 154,
+    "RO": 1042,
+    "RS": 47,
+    "SI": 119,
+    "TR": 102
+   }
+  },
+  "ciRefine": {
+   "file": "wing_model.json ciRefine 1.0.0 (точки 1, 2, 4)",
+   "wings": 10156,
+   "from": "oleksa2023 train, до 1500 на країну",
+   "val_wings": 704
+  },
+  "pt3Fix": {
+   "file": "wing_model.json pt3Fix 1.0.0 (точка 3)",
+   "wings": 6000,
+   "from": "oleksa2023 train, випадкова вибірка",
+   "by_country": {
+    "AT": 50,
+    "ES": 604,
+    "GR": 336,
+    "HR": 1413,
+    "HU": 97,
+    "MD": 32,
+    "ME": 70,
+    "PL": 1350,
+    "PT": 211,
+    "RO": 1440,
+    "RS": 76,
+    "SI": 174,
+    "TR": 147
+   }
+  },
+  "big_net": {
+   "file": "wing_nn.json 1.0.0",
+   "wings": 21207,
+   "from": "oleksa2023 train, усі",
+   "extra": "934 зображення без крила медоносної бджоли як негативні приклади"
+  },
+  "small_net": {
+   "file": "wing_small.json 2.0.0 (мала мережа + ciref)",
+   "wings": 21207,
+   "from": "oleksa2023 train, усі",
+   "extra": "ті самі негативні приклади"
+  },
+  "classifier": {
+   "file": "wing_model.json classifier (LDA, раса)",
+   "wings": 2342,
+   "from": "nawrocka2018 1832 + oleksa2023 510 (ES 140, PT 60 як iberiensis; SI 210, AT 100 як carnica; 71 сім'я)",
+   "oleksa_outside_train_wings": 110,
+   "calibration": "зсув між лабораторіями = середнє хорватських сімей Oleksa (до 10 крил, 160 сімей, 1 600 крил) мінус карніки Nawrocka"
+  }
+ },
+ "landmarks_by_country": {
+  "Austria": 178,
+  "Spain": 2092,
+  "Greece": 1154,
+  "Croatia": 4884,
+  "Hungary": 346,
+  "Moldova": 127,
+  "Montenegro": 240,
+  "Poland": 4868,
+  "Portugal": 770,
+  "Romania": 5207,
+  "Serbia": 239,
+  "Slovenia": 595,
+  "Turkey": 507
+ },
+ "unique_by_country": {
+  "Romania": 5227,
+  "Croatia": 4894,
+  "Poland": 4868,
+  "Spain": 2137,
+  "Greece": 1314,
+  "Portugal": 785,
+  "Slovenia": 675,
+  "Turkey": 557,
+  "Hungary": 366,
+  "Serbia": 269,
+  "Austria": 247,
+  "Montenegro": 240,
+  "Moldova": 127,
+  "Italy": 110,
+  "Kenya": 98,
+  "Russia": 78,
+  "South Africa": 77,
+  "Egypt": 69,
+  "Madagascar": 69,
+  "Georgia": 60,
+  "Armenia": 58,
+  "Malta": 50,
+  "Burundi": 50,
+  "Iran": 49,
+  "Jordan": 49,
+  "Tanzania": 47,
+  "Norway": 40,
+  "Algeria": 39,
+  "Yemen": 39,
+  "Cyprus": 39,
+  "Ivory Coast": 30,
+  "Central African Republic": 30,
+  "Morocco": 30,
+  "Somalia": 30,
+  "France": 30,
+  "England": 30,
+  "Iraq": 28,
+  "Ghana": 20,
+  "Tunisia": 20,
+  "Chad": 20,
+  "Lebanon": 20,
+  "Israel": 19,
+  "Mozambique": 18,
+  "Oman": 17,
+  "Republic of the Congo": 16,
+  "Saudi Arabia": 15,
+  "Guinea": 10,
+  "Nigeria": 10,
+  "Rhodesia": 10,
+  "Denmark": 10,
+  "Sudan": 9
+ },
+ "not_used": "фото Євгена, кафедри, Sanzhara, Calfee, ODbL-набори — у навчанні жодної частини не використано; test-сім'ї Oleksa точки не бачили"
+}

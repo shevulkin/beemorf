@@ -11,7 +11,11 @@ declare(strict_types=1);
 final class Training
 {
     /** Навчання розстановки точок: навчальні сімʼї Oleksa et al. 2023 (поділ за сімʼями, тестові й налаштувальні не входили). */
-    private const POINTS = ['wings' => 21207, 'countries' => 13, 'src' => 'oleksa'];
+    // Звіт autolandmarks 11 (21.12.2026): 26 481 крило, 13 країн, поділ за сімʼями - навчання 21 207, налаштування 2 723, тест 2 551.
+    private const POINTS = ['wings' => 21207, 'countries' => 13, 'src' => 'oleksa', 'tune' => 2723, 'test' => 2551, 'total' => 26481,
+        // Країни - з autolandmarks/nn/prep.py (C = AT, ES, GR, HR, HU, MD, ME, PL, PT, RO, RS, SI, TR); навчальна частина береться вся (lim=None).
+        'list' => ['Австрія', 'Греція', 'Іспанія', 'Молдова', 'Польща', 'Португалія', 'Румунія', 'Сербія', 'Словенія', 'Туреччина', 'Угорщина', 'Хорватія', 'Чорногорія'],
+        'sets' => [['src' => 'oleksa', 'name' => 'Oleksa et al. 2023, відкрита база крил Європи (навчальні сімʼї)', 'wings' => 21207]]];
 
     /** Повний перелік: лише для адміністратора. public - що бачать усі (автори, рік; для CC BY ще ліцензія й посилання, бо цього вимагає ліцензія). */
     private const SOURCES = [
@@ -31,6 +35,23 @@ final class Training
     ];
 
     private const UA = ['steppe' => 'Українська', 'carp' => 'Карпатська', 'polis' => 'Поліська'];
+
+    /** 1.48.2: назви країн для розбивки з app/Data/training_data.json (файл від треду розпізнавання, закритий від вебу). */
+    private const CTRY = ['Austria' => 'Австрія', 'Spain' => 'Іспанія', 'Greece' => 'Греція', 'Croatia' => 'Хорватія', 'Hungary' => 'Угорщина', 'Moldova' => 'Молдова',
+        'Montenegro' => 'Чорногорія', 'Poland' => 'Польща', 'Portugal' => 'Португалія', 'Romania' => 'Румунія', 'Serbia' => 'Сербія', 'Slovenia' => 'Словенія', 'Turkey' => 'Туреччина',
+        'Italy' => 'Італія', 'Kenya' => 'Кенія', 'Russia' => 'Росія', 'South Africa' => 'Південна Африка', 'Egypt' => 'Єгипет', 'Madagascar' => 'Мадагаскар', 'Georgia' => 'Грузія',
+        'Armenia' => 'Вірменія', 'Malta' => 'Мальта', 'Burundi' => 'Бурунді', 'Iran' => 'Іран', 'Jordan' => 'Йорданія', 'Tanzania' => 'Танзанія', 'Norway' => 'Норвегія',
+        'Algeria' => 'Алжир', 'Yemen' => 'Ємен', 'Cyprus' => 'Кіпр', 'Ivory Coast' => 'Кот-дʼІвуар', 'Central African Republic' => 'Центральноафриканська Республіка',
+        'Morocco' => 'Марокко', 'Somalia' => 'Сомалі', 'France' => 'Франція', 'England' => 'Англія', 'Iraq' => 'Ірак', 'Ghana' => 'Гана', 'Tunisia' => 'Туніс', 'Chad' => 'Чад',
+        'Lebanon' => 'Ліван', 'Israel' => 'Ізраїль', 'Mozambique' => 'Мозамбік', 'Oman' => 'Оман', 'Republic of the Congo' => 'Республіка Конго', 'Saudi Arabia' => 'Саудівська Аравія',
+        'Guinea' => 'Гвінея', 'Nigeria' => 'Нігерія', 'Rhodesia' => 'Родезія (нині Зімбабве)', 'Denmark' => 'Данія', 'Sudan' => 'Судан'];
+
+    private static function byCountry(array $m): array
+    {
+        arsort($m); $o = [];
+        foreach ($m as $k => $v) $o[] = ['name' => self::CTRY[$k] ?? $k, 'wings' => (int)$v];
+        return $o;
+    }
 
     public static function info(bool $full): array
     {
@@ -52,14 +73,34 @@ final class Training
             $pub[] = $p;
         }
         $mt = @filemtime($dir . 'wing_ref.json');
+        $td = json_decode((string)@file_get_contents(dirname(__DIR__) . '/Data/training_data.json'), true) ?: [];
+        $sm = $td['summary'] ?? [];
+        $pts = self::POINTS;
+        if (!empty($td['landmarks_by_country'])) {
+            $pts['wings'] = (int)($sm['landmarks_wings'] ?? array_sum($td['landmarks_by_country'])); $pts['colonies'] = (int)($sm['landmarks_colonies'] ?? 0);
+            $pts['countries'] = count($td['landmarks_by_country']); $pts['by_country'] = self::byCountry($td['landmarks_by_country']);
+            $pts['sets'][0]['wings'] = $pts['wings'];
+        }
+        $all = !empty($td['unique_by_country']) ? ['wings' => (int)array_sum($td['unique_by_country']), 'countries' => count($td['unique_by_country']), 'by_country' => self::byCountry($td['unique_by_country']), 'date' => (string)($td['date'] ?? '')] : null;
         return [
-            'points' => self::POINTS,
-            'ref' => ['wings' => (int)($ref['n'] ?? array_sum($sub)), 'races' => $races, 'lineages' => $lin, 'version' => (string)($ref['version'] ?? ''), 'semver' => (string)($ref['semver'] ?? '')],
+            'points' => $pts, 'all' => $all,
+            'ref' => ['wings' => (int)($ref['n'] ?? array_sum($sub)), 'sets' => self::refSets($ref), 'races' => $races, 'lineages' => $lin, 'version' => (string)($ref['version'] ?? ''), 'semver' => (string)($ref['semver'] ?? '')],
             'ua' => array_map(fn($k, $v) => ['id' => $k, 'name' => $v, 'wings' => 0], array_keys(self::UA), self::UA),
             'recognition' => (string)($ver['recognition'] ?? ''), 'norms' => (string)($ver['norms'] ?? ''),
             'date' => preg_match('/^\d{4}-\d{2}-\d{2}/', (string)($ref['version'] ?? ''), $dm) ? $dm[0] : ($mt ? date('Y-m-d', $mt) : ''),
             'sources' => $pub, 'full' => $full,
         ];
+    }
+
+    /** З яких наборів складено еталон рас: числа з рядка source у wing_ref.json, решта - додані сімʼї Oleksa (сума = n). */
+    private static function refSets(array $ref): array
+    {
+        $n = (int)($ref['n'] ?? 0); $src = (string)($ref['source'] ?? '');
+        if (!preg_match('/Nawrocka[^;]*?(\d+) wings, (\d+) colonies/', $src, $m)) return [];
+        $nw = (int)$m[1]; $out = [['src' => 'nawrocka', 'name' => 'Nawrocka et al. 2018 (колекція Рутнера, Оберурзель)', 'wings' => $nw, 'colonies' => (int)$m[2]]];
+        $col = 0; if (preg_match_all('/(\d+) colonies as/', $src, $mm)) $col = array_sum(array_map('intval', $mm[1]));
+        if ($n > $nw) $out[] = ['src' => 'oleksa', 'name' => 'Oleksa et al. 2023: Іспанія й Португалія (іберійська), Словенія й Австрія (карніка)', 'wings' => $n - $nw, 'colonies' => $col];
+        return $out;
     }
 
     /** CSV повного переліку для офіційного запиту. */

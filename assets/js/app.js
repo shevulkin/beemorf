@@ -329,12 +329,14 @@
      Числа з сервера, а той рахує їх із файлу еталона на сайті: нова версія еталона - нові числа. Повний перелік джерел
      (DOI, посилання, ліцензії) приходить лише адміністраторові; CC BY (Nawrocka) - автор, ліцензія й посилання видно всім, як вимагає ліцензія. */
   var TRAIN = null;
+  function zKr(n) { return n % 10 === 1 && n % 100 !== 11 ? 'країни' : 'країн'; }   // «з 51 країни», «з 13 країн»
   function nInt(v) { return String(v).replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0'); }
   function trainLine() {
     var el = qs('#hm-train'); if (!el) return;
     var draw = function (d) { if (!d || !d.ref || !qs('#hm-train')) return; el.hidden = false;
-      el.innerHTML = '<b>На чому навчений BeeMorf:</b> ' + nInt(d.points.wings) + ' крил з ' + d.points.countries + ' країн для розстановки точок, ' +
-        nInt(d.ref.wings) + ' крил ' + d.ref.races.length + ' підвидів для порівняння форми · розпізнавання ' + esc(d.recognition) +
+      var A = d.all || { wings: d.points.wings + d.ref.wings, countries: d.points.countries };
+      el.innerHTML = '<b>Навчено на ' + nInt(A.wings) + ' крилах з ' + A.countries + ' ' + zKr(A.countries) + ':</b> ' + nInt(d.points.wings) + ' навчили сайт бачити й міряти крило, ' +
+        nInt(d.ref.wings) + ' ' + plural(d.ref.wings, 'крило', 'крила', 'крил') + ' ' + d.ref.races.length + ' підвидів з відомою расою - те, з чим він порівнює ваше · розпізнавання ' + esc(d.recognition) +
         ' <button type="button" class="hd-i" data-train="1" aria-label="На чому навчений BeeMorf: подробиці й джерела">i</button>'; };
     if (TRAIN) return draw(TRAIN);
     BMApi.get('/training').then(function (d) { TRAIN = d; draw(d); }).catch(function () {});
@@ -348,14 +350,26 @@
     var full = !d.full ? '' : '<h3>Повний перелік (лише адміністратор)</h3><table class="tbl small"><tbody>' + d.sources.map(function (s) {
         return '<tr><th>' + esc(s.short) + '</th><td>' + esc(s.title) + (s.url ? '<br><a href="' + esc(s.url) + '" target="_blank" rel="noopener">' + esc(s.doi || s.url) + '</a>' : '') + '<br>' + esc(s.license) + '<br><span class="muted">' + esc(s.use) + '</span></td></tr>'; }).join('') +
       '</tbody></table><p><a class="btn sm" href="' + esc(BMApi.url('/admin/training.csv')) + '">Вивантажити перелік (CSV)</a></p>';
+    var setRows = function (L, colon) { return L.map(function (x) { return '<tr><td>' + esc(x.name) + (x.colonies ? ' <span class="muted">' + nInt(x.colonies) + ' сімей</span>' : '') + '</td><td class="num">' + nInt(x.wings) + '</td></tr>'; }).join(''); };
+    var sum = function (L) { return L.reduce(function (a, x) { return a + x.wings; }, 0); };
+    var P = d.points, rs = d.ref.sets || [], A = d.all, ov = A ? P.wings + d.ref.wings - A.wings : 0;
+    var ctab = function (L, ttl) { return '<div><details class="small"><summary>' + ttl + '</summary><div class="tbl-wrap"><table class="tbl small tr-tbl"><thead><tr><th>Країна</th><th class="num">Крил</th></tr></thead><tbody>' + setRows(L) + '<tr><th>Разом</th><th class="num">' + nInt(sum(L)) + '</th></tr></tbody></table></div></details></div>'; };
     alertBox('На чому навчений BeeMorf',
-      '<p class="small"><b>Розстановка 19 точок:</b> ' + nInt(d.points.wings) + ' крил із ' + d.points.countries + ' країн Європи (навчальні сімʼї; сімʼї для перевірки в навчання не входили).</p>' +
-      '<p class="small"><b>Порівняння форми крила:</b> ' + nInt(d.ref.wings) + ' крил ' + d.ref.races.length + ' підвидів, еталон від ' + esc(dt) + '. Кубітальний індекс порівнюємо з нормами рас (норми ' + esc(d.norms) + ').</p>' +
-      '<div class="tbl-wrap"><table class="tbl small tr-tbl"><thead><tr><th>Раса (підвид)</th><th>Лінія</th><th class="num">Крил</th></tr></thead><tbody>' + ua + rows + '</tbody></table></div>' +
-      '<p class="small muted">Українська, карпатська й поліська: еталона форми крила ще немає, порівнюємо лише з нормами кубітального індексу. Числа оновлюються з кожною новою версією еталона. Розпізнавання ' + esc(d.recognition) + '.</p>' +
+      (A ? '<p><b>Навчено на ' + nInt(A.wings) + ' крилах з ' + A.countries + ' ' + zKr(A.countries) + '.</b></p>' : '') +
+      '<p class="small muted">Це два різні набори крил. Щоб навчитися бачити й міряти крило, раса не потрібна, тож крил багато; а порівнювати можна лише з крилами, раса яких точно відома, тому їх менше.' +
+      (ov > 0 ? ' ' + nInt(ov) + ' крил входять в обидва набори: ' + nInt(P.wings) + ' + ' + nInt(d.ref.wings) + ' − ' + nInt(ov) + ' = ' + nInt(A.wings) + '.' : '') + '</p>' +
+      '<h3>1. Навчили бачити й міряти крило: ' + nInt(P.wings) + ' крил</h3>' +
+      '<div class="tbl-wrap"><table class="tbl small tr-tbl"><thead><tr><th>Набір</th><th class="num">Крил</th></tr></thead><tbody>' + setRows(P.sets || []) +
+      '<tr><th>Разом</th><th class="num">' + nInt(sum(P.sets || [])) + '</th></tr></tbody></table></div>' +
+      (P.by_country ? ctab(P.by_country, 'За країнами (' + P.countries + ')') : '') + '<p class="small muted">' + (P.colonies ? nInt(P.colonies) + ' сімей, ' : '') + P.countries + ' країн. Ще ' + nInt(P.tune + P.test) + ' ' + plural(P.tune + P.test, 'крило', 'крила', 'крил') + ' тих самих країн (' + nInt(P.tune) + ' для налаштування, ' + nInt(P.test) + ' для перевірки) у навчання не входили: на них сайт перевіряли.</p>' +
+      '<h3>2. З чим порівнюємо расу: ' + nInt(d.ref.wings) + ' ' + plural(d.ref.wings, 'крило', 'крила', 'крил') + ', ' + d.ref.races.length + ' підвидів</h3>' +
+      (rs.length ? '<div class="tbl-wrap"><table class="tbl small tr-tbl"><thead><tr><th>Набір</th><th class="num">Крил</th></tr></thead><tbody>' + setRows(rs) + '<tr><th>Разом</th><th class="num">' + nInt(sum(rs)) + '</th></tr></tbody></table></div>' : '') +
+      '<div><details class="small"><summary>За расами (' + (d.ref.races.length + d.ua.length) + ')</summary><div class="tbl-wrap"><table class="tbl small tr-tbl"><thead><tr><th>Раса (підвид)</th><th>Лінія</th><th class="num">Крил</th></tr></thead><tbody>' + ua + rows +
+      '<tr><th>Разом</th><th></th><th class="num">' + nInt(d.ref.races.reduce(function (a, r) { return a + r.wings; }, 0)) + '</th></tr></tbody></table></div></details></div>' +
+      (A && A.by_country ? ctab(A.by_country, 'Усі ' + nInt(A.wings) + ' крил за країнами (' + A.countries + ')') : '') +
+      '<p class="small muted">Українська, карпатська й поліська: крил з відомою расою ще не маємо, порівнюємо лише з нормами кубітального індексу (норми ' + esc(d.norms) + '). Еталон від ' + esc(dt) + ', розпізнавання ' + esc(d.recognition) + '. Числа оновлюються з кожною новою версією.</p>' +
       '<p class="small"><b>Джерела:</b> ' + src + '.</p>' + full);
   }
-  // 1.48.0: підказка під мишею для значків ⓘ - той самий текст, що читає програма для незрячих.
   document.addEventListener('mouseover', function (e) { var b = e.target.closest && e.target.closest('.hd-i'); if (b && !b.title) b.title = (b.getAttribute('aria-label') || 'Пояснення') + ' (натисніть)'; });
   document.addEventListener('click', function (e) { var b = e.target.closest && e.target.closest('[data-train]'); if (b) { e.preventDefault(); trainPop(); } });
 
@@ -1551,13 +1565,20 @@
     few10: 'Для точнішої відповіді сфотографуйте 10 бджіл з одного вулика.',
     cNote: 'Карніку, карпатську й українську сайт за формою крила поки не розрізняє.',
     normsH: 'Норми, з якими порівняли', normCi: 'КІ', srcUa: 'методичні рекомендації 2009', srcIntl: 'Ruttner 1988',
-    country: 'Країна', countryHelp: 'Лише порядок рас у порівнянні: в Україні спершу українські раси, деінде - поширені в Європі й Америці. Сам результат від країни не залежить.',
+    country: 'Країна', countryHelp: 'Впливає на порядок рас у порівнянні й на приклади в текстах: в Україні - українські раси й норми наказу, деінде - поширені в Європі й Америці. Норми інших країн додамо після перевірки. Сам результат від країни не залежить.',
     cUA: 'Україна', cOther: 'Інша країна'
   };
   /* Країна - приблизно за часовим поясом браузера, без запиту геолокації; людина може змінити в «Налаштуваннях». */
+  /* 1.48.2: конкретна країна (для норм своєї країни, коли їх перевіримо). Поки норми лише України; решта - як «інша країна». */
+  var COUNTRIES = [['UA', 'Україна'], ['PL', 'Польща'], ['DE', 'Німеччина'], ['AT', 'Австрія'], ['SI', 'Словенія'], ['CZ', 'Чехія'], ['SK', 'Словаччина'], ['HR', 'Хорватія'], ['RO', 'Румунія'], ['MD', 'Молдова'],
+    ['LT', 'Литва'], ['LV', 'Латвія'], ['EE', 'Естонія'], ['KZ', 'Казахстан'], ['GE', 'Грузія'], ['TR', 'Туреччина'], ['CN', 'Китай'], ['US', 'США'], ['CA', 'Канада'], ['GB', 'Велика Британія'], ['FR', 'Франція'], ['IT', 'Італія'], ['ES', 'Іспанія'], ['XX', 'Інша країна']];
   function country() { var v = ''; try { v = localStorage.getItem('bm-country') || ''; } catch (e) {}
-    if (v) return v; var tz = ''; try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) {}
-    return /^Europe\/(Kyiv|Kiev|Simferopol|Uzhgorod|Zaporozhye)$/.test(tz) ? 'UA' : 'XX'; }
+    if (v && COUNTRIES.some(function (c) { return c[0] === v; })) return v; var tz = ''; try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) {}
+    if (/^Europe\/(Kyiv|Kiev|Simferopol|Uzhgorod|Zaporozhye)$/.test(tz)) return 'UA';
+    var TZ = { 'Europe/Warsaw': 'PL', 'Europe/Berlin': 'DE', 'Europe/Vienna': 'AT', 'Europe/Ljubljana': 'SI', 'Europe/Prague': 'CZ', 'Europe/Bratislava': 'SK', 'Europe/Zagreb': 'HR',
+      'Europe/Bucharest': 'RO', 'Europe/Chisinau': 'MD', 'Europe/Vilnius': 'LT', 'Europe/Riga': 'LV', 'Europe/Tallinn': 'EE', 'Asia/Almaty': 'KZ', 'Asia/Qostanay': 'KZ', 'Asia/Aqtobe': 'KZ',
+      'Asia/Tbilisi': 'GE', 'Europe/Istanbul': 'TR', 'Asia/Shanghai': 'CN', 'Europe/London': 'GB', 'Europe/Paris': 'FR', 'Europe/Rome': 'IT', 'Europe/Madrid': 'ES' };
+    return TZ[tz] || 'XX'; }
   window.BMCountry = country; window.BMPct = function () { return pctOn(); };   // 1.48.1: для points.js (тексти довідки за країною)
   var INTL_CMP = ['ligustica', 'carnica', 'caucasica', 'mellifera'];   // поза Україною: італійська, карніка, кавказька, темна європейська
   // 1.44.0: наскрізний тест висновку (bin/test-verdict.mjs) - лише коли в адресі є ?bmtest, на роботу сайту не впливає.
@@ -6671,16 +6692,17 @@
       (!isPro() ? '' : '<div class="help small muted">Режим лише ховає чи показує поля. Збережені дані й висновки не змінюються.</div></div>') +
       '<div class="field"><label class="check"><input type="checkbox" id="sf-quick"' + (quickPref() ? ' checked' : '') + '> Хочу швидкий автоматичний результат</label>' +
       '<div class="help small muted">Результат одразу, без перевірки точок, з позначкою «автоматично, точки не перевірено». У лабораторне дослідження все одно йдуть лише перевірені крила. Діє на цьому пристрої.</div></div>' +
-      '<div class="field"><label for="sf-cty">' + RT.country + '</label><select id="sf-cty"><option value="UA"' + (country() === 'UA' ? ' selected' : '') + '>' + RT.cUA + '</option><option value="XX"' + (country() !== 'UA' ? ' selected' : '') + '>' + RT.cOther + '</option></select>' +
+      '<div class="field"><label for="sf-cty">' + RT.country + '</label><select id="sf-cty">' + COUNTRIES.map(function (c) { return '<option value="' + c[0] + '"' + (country() === c[0] ? ' selected' : '') + '>' + esc(c[1]) + '</option>'; }).join('') + '</select>' +
       '<div class="help small muted">' + RT.countryHelp + '</div></div>' +
+      (country() !== 'UA' ? '' :
       '<div class="field"><label class="check"><input type="checkbox" id="sf-pct"' + (pctOn() ? ' checked' : '') + '> Показувати кубітальний індекс також у відсотках</label>' +
-      '<div class="help small muted">Основна шкала - коефіцієнт a/b, як у Європі й методичних рекомендаціях 2009. З галочкою поруч у дужках - відсоток за Алпатовим (наказ № 234): 2,58 (38,7 %). Діє на цьому пристрої.</div></div>' +
+      '<div class="help small muted">Основна шкала - коефіцієнт a/b, як у Європі й методичних рекомендаціях 2009. З галочкою поруч у дужках - відсоток за Алпатовим (наказ № 234): 2,58 (38,7 %). Діє на цьому пристрої.</div></div>') +
       '<div class="btns"><button class="btn primary">Зберегти</button></div></form>' +
       (isAdmin() ? '<p class="small"><a href="#/admin/settings">Налаштування для всіх користувачів</a> - в адмініструванні.</p>' : ''));
     qs('#sf').addEventListener('submit', function (e) {
       e.preventDefault();
       setQuickPref(qs('#sf-quick').checked);
-      try { localStorage.setItem('bm-pct' + (S.me ? '-' + S.me.id : ''), qs('#sf-pct').checked ? '1' : '0'); localStorage.setItem('bm-country', qs('#sf-cty').value); } catch (e) {}
+      try { if (qs('#sf-pct')) localStorage.setItem('bm-pct' + (S.me ? '-' + S.me.id : ''), qs('#sf-pct').checked ? '1' : '0'); localStorage.setItem('bm-country', qs('#sf-cty').value); } catch (e) {}
       var mode = (qs('[name=ui_mode]:checked') || {}).value;
       (mode ? BMApi.post('/me', { ui_mode: mode }).then(loadMe) : Promise.resolve()).then(function () { toast('Збережено'); settingsPage(); }).catch(fail);
     });
@@ -7093,10 +7115,10 @@
   function docs(kind) {
     if (!kind) {
       set('<h1>Документи і звіти</h1><p class="muted">Протоколи методики заповнюються з ваших даних. Кожен документ можна надрукувати, а таблиці вивантажити в Excel.</p>' +
-        '<ul class="list">' + DOCS.map(function (d) {
+        '<ul class="list">' + DOCS.filter(function (d) { return country() === 'UA' || ['d1', 'd2'].indexOf(d[0]) < 0; }).map(function (d) {
           return '<li><a href="#/docs/' + d[0] + '"><div class="grow"><div class="title">' + esc(d[1]) + '</div><div class="small muted">' + esc(d[2]) + '</div></div><span class="chev"></span></a></li>';
         }).join('') + '</ul><h2>Бланки документів дослідження</h2><ul class="list" id="doc-blanks"><li class="muted small">Завантаження…</li></ul>');
-      docForms().then(function (D) { var el = qs('#doc-blanks'); if (el) el.innerHTML = D.forms.map(function (f) {
+      docForms().then(function (D) { var el = qs('#doc-blanks'); if (el) el.innerHTML = D.forms.filter(function (f) { return country() === 'UA' || !/234/.test(f.source || ''); }).map(function (f) {
         return '<li><a href="#/form/' + f.id + '"><div class="grow"><div class="title">' + esc(f.title) + (f.proposal ? ' <span class="badge">пропозиція</span>' : '') + '</div><div class="small muted">' + esc(f.source) + '</div></div><span class="chev"></span></a></li>'; }).join(''); }).catch(function () {});
       return;
     }
@@ -7251,13 +7273,14 @@
   /* Сторінка «Параметри і джерела»: усе, за чим сайт визначає лінію, підвид і расу, з посиланнями.
      Норми КІ/ДЗ беруться з налаштувань (те саме, що бачить підказка), тому сторінка завжди актуальна. */
   function criteria() {
-    var N = normsOf();
+    var N = normsOf(), I = country() !== 'UA';   // 1.48.2: для іншої країни без посилань на методику 09 і наказ № 234 - лише міжнародні джерела
+    var c09 = function (t) { return I ? String(t).replace(/\s*\(09,[^)]*\)/g, '').replace(/\s*\(методика 09[^)]*\)/g, '') : t; };
     var link = function (t) { return esc(t).replace(/(https?:\/\/[^\s;,]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>'); };
     var ref = function (t, url) { return '<li>' + esc(t) + (url ? ' <a href="' + url + '" target="_blank" rel="noopener">' + esc(url.replace(/^https:\/\/(doi\.org\/)?/, url.indexOf('doi.org') > 0 ? 'DOI ' : '')) + '</a>' : '') + '</li>'; };
     var grp = function (g) {
       var races = N.races.filter(function (r) { return (r.group || 'ua') === g; });
       return N.sources.filter(function (sr) { return races.some(function (r) { return sr.ranges && sr.ranges[r.id]; }); }).map(function (sr) {
-        return '<h3>' + esc(sr.name) + (sr.enabled ? '' : ' <span class="muted">(вимкнено)</span>') + '</h3>' +
+        return '<h3>' + esc(c09(sr.name)) + (sr.enabled ? '' : ' <span class="muted">(вимкнено)</span>') + '</h3>' +
           '<p class="small">' + (sr.cite ? link(sr.cite) : '<span class="muted">Джерело не вказано.</span>') + '</p>' +
           '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>' + (g === 'intl' ? 'Підвид' : 'Раса') + '</th><th>Норми (КІ ' + (sr.scale === 'goe' ? 'за Гетце a/b' : 'за Алпатовим, %') + ', ДЗ та інші ознаки)</th></tr></thead><tbody>' +
           races.filter(function (r) { return sr.ranges[r.id]; }).map(function (r) { return '<tr><th>' + esc(r.name) + '</th><td>' + esc(normTxt(sr.ranges[r.id], sr.scale)) + '</td></tr>'; }).join('') +
@@ -7275,17 +7298,18 @@
       ref('Nawrocka A. et al. Computer software for identification of honey bee subspecies and evolutionary lineages. Apidologie, 2018, 49(2): 172–184.', 'https://doi.org/10.1007/s13592-017-0538-y') +
       ref('Еталонні дані Nawrocka et al. 2018 (Zenodo, CC BY 4.0).', 'https://doi.org/10.5281/zenodo.7567336') +
       ref('Oleksa A. et al. Honey bee (Apis mellifera) wing images: a tool for identification and conservation. GigaScience, 2023, 12: giad019 (формат координат, демо-крило).', 'https://doi.org/10.1093/gigascience/giad019') +
-      ref('Методика BeeMorf 09, 8.1 (форма крила за 19 точками).', '') + '</ul></div>' +
+      (I ? '' : ref('Методика BeeMorf 09, 8.1 (форма крила за 19 точками).', '')) + '</ul></div>' +
       '<div class="card"><h2>2. Класичні ознаки крила</h2><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Ознака</th><th>Як рахується</th><th>Джерело</th></tr></thead><tbody>' +
       '<tr><th>Кубітальний індекс за Гетце</th><td>a / b: a - відрізок між точками 2 і 4, b - між точками 1 і 2; поруч 90 % межі з урахуванням похибки точок</td><td>Ruttner, Tassencourt, Louveaux 1978 (<a href="https://doi.org/10.1051/apido:19780408" target="_blank" rel="noopener">DOI</a>); Tofilski, <a href="https://honeybee.drawwing.org/book/cubital-index" target="_blank" rel="noopener">Cubital index</a></td></tr>' +
-      '<tr><th>Кубітальний індекс за Алпатовим</th><td>100 · b / a, %</td><td>наказ № 234/2015; монографія 2021; методика 09, 8.2</td></tr>' +
-      '<tr><th>Дискоїдальне зміщення</th><td>готується: формулу для 19 точок звіряємо з перевіреним джерелом, тому на сайті поки не показуємо. Координати точок зберігаються, тож пізніше його можна буде перерахувати</td><td>наказ № 234/2015; методика 09, 8.3</td></tr>' +
-      '<tr><th>Гантельний індекс</th><td>(1–4) / (3–6), <span class="muted">попередньо; у чек-листі рас лише там, де є норма</span></td><td>методика 09, 8.3; для темної лісової менше 0,923 - Herdebuchreglement apisuisse 2013 (<a href="https://apis-mellifera-mellifera.de/downloads/herdebuchreglement_2013d1.pdf" target="_blank" rel="noopener">PDF</a>)</td></tr>' +
+      (I ? '' : '<tr><th>Кубітальний індекс за Алпатовим</th><td>100 · b / a, %</td><td>наказ № 234/2015; монографія 2021; методика 09, 8.2</td></tr>') +
+      '<tr><th>Дискоїдальне зміщення</th><td>готується: формулу для 19 точок звіряємо з перевіреним джерелом, тому на сайті поки не показуємо. Координати точок зберігаються, тож пізніше його можна буде перерахувати</td><td>' + (I ? 'Ruttner 1988' : 'наказ № 234/2015; методика 09, 8.3') + '</td></tr>' +
+      '<tr><th>Гантельний індекс</th><td>(1–4) / (3–6), <span class="muted">попередньо; у чек-листі рас лише там, де є норма</span></td><td>' + (I ? '' : 'методика 09, 8.3; ') + 'для темної лісової менше 0,923 - Herdebuchreglement apisuisse 2013 (<a href="https://apis-mellifera-mellifera.de/downloads/herdebuchreglement_2013d1.pdf" target="_blank" rel="noopener">PDF</a>)</td></tr>' +
       '</tbody></table></div></div>' +
-      '<div class="card"><h2>3. Норми міжнародних підвидів</h2><p class="small muted">Довідково: за кубітальним індексом підвиди сильно перекриваються, тому головне - форма крила (розділ 1). Значення з методики BeeMorf 09, додаток Е.</p>' + grp('intl') + '</div>' +
+      '<div class="card"><h2>3. Норми міжнародних підвидів</h2><p class="small muted">Довідково: за кубітальним індексом підвиди сильно перекриваються, тому головне - форма крила (розділ 1).' + (I ? '' : ' Значення з методики BeeMorf 09, додаток Е.') + '</p>' + grp('intl') + '</div>' +
+      (I ? '' : 
       '<div class="card"><h2>4. Норми українських рас</h2><p class="small muted">Методика BeeMorf 09, таблиця 2.4. Звʼязок рас з підвидами: ' +
         N.races.filter(function (r) { return (r.group || 'ua') === 'ua'; }).map(function (r) { return esc(r.name) + ' ~ ' + (r.near || []).map(sspName).join(', '); }).join('; ') +
-        ' (методика 09, 1.5.2). Хоботок, тергіти, воскове дзеркальце й інші ознаки тіла вносяться у вкладці проби «Ознаки тіла»; висновок проби порівнює їх з цими нормами.</p>' + grp('ua') + '</div>' +
+        ' (методика 09, 1.5.2). Хоботок, тергіти, воскове дзеркальце й інші ознаки тіла вносяться у вкладці проби «Ознаки тіла»; висновок проби порівнює їх з цими нормами.</p>' + grp('ua') + '</div>') +
       '<p class="small muted">Норми редагує адміністратор у розділі «Адміністрування → Норми рас»; ця сторінка завжди показує чинні значення.</p>' +
       '<p class="small muted">Логотип: крило бджоли з фото автора BeeMorf; стики жилок звірено з відкритим набором фото крил бджоли з України (Sanzhara et al. 2026, CC BY 4.0). Шрифт логотипа й заголовків Montserrat (SIL Open Font License 1.1).</p>');
   }
@@ -7307,15 +7331,16 @@
       '<li>Телефон на опорі, 10–15 см до скельця, без зуму; фокус - дотиком на крила.</li>' +
       '<li>Фото передавайте файлом (пошта, диск), не через месенджер: він стискає фото, і точки стають орієнтовними.</li></ul>' + '</details>' +
       '<details class="hlp"><summary>Як читати результат</summary><ul>' +
-      '<li>Велико - раса, суворо за нормами наказу № 234 (кубітальний індекс 55–60 % українська, 45–50 % карпатська, 60–65 % поліська). Якщо зразок не входить у жодну, так і пишемо й показуємо найближчий підвид за таблицями Ruttner (1988).</li>' +
-      '<li>Дрібніше - підвид латиною й еволюційна лінія (A, C, M, O) за формою всіх 19 точок; лінія визначається певніше, ніж раса.</li>' +
+      '<li>Угорі - що виміряно: кубітальний індекс, дискоїдальне зміщення, скільки крил надійні.</li>' +
+      '<li>Далі раса. «Впевнено» - лише від 30 надійних крил, коли норми й форма крила кажуть те саме. «Найближче: …» - рекомендація. До 10 крил сайт одну расу не називає: показує лінію й кілька можливих рас і радить сфотографувати 10 бджіл з вулика. «Можлива помісь» - з причиною.</li>' +
+      '<li>«За формою крила» - еволюційна лінія (A, C, M, O) за всіма 19 точками; лінія визначається певніше, ніж раса.</li>' +
       '<li>«Проходить» - коли середнє в нормі раси і в нормі хоча б половина крил. Якщо крила дуже різні, помісь не оцінюємо: перевірте, чи всі фото з однієї сімʼї.</li>' +
       '<li>На фото крила світлі цятки - знайдені точки всіх крил проби. Щільна цятка - крила однакові, розсип - розкид.</li>' +
       '<li>Це оцінка за крилом, без ДНК; висновок для племінного обліку дає лише лабораторна перевірка.</li></ul>' + '</details>' +
       '<details class="hlp"><summary>Керування</summary><ul><li>Дотик - наступна точка; потягнути точку - перемістити (зʼявиться лупа).</li><li>Два пальці або коліщатко миші - масштаб; потягнути фото - зсув.</li>' +
       '<li>На компʼютері: стрілки зсувають вибрану точку на 1 піксель, Shift+стрілка на 10, Ctrl+Z скасовує.</li></ul>' + '</details>' +
       '<details class="hlp"><summary>Вивантаження</summary><p>TPS і CSV координат відкриваються в IdentiFly, MorphoJ, tpsRelw, R (geomorph) і сумісні з відкритою базою крил Oleksa et al. 2023 (Zenodo, DOI 10.5281/zenodo.7244070). ' +
-      'Таблиці XLSX/CSV мають колонки шаблону методичних рекомендацій.</p></details></div>');
+      (country() === 'UA' ? 'Таблиці XLSX/CSV мають колонки шаблону методичних рекомендацій.' : '') + '</p></details></div>');
     if (window.BMPoints && qs('#pts')) try { BMPoints.mount(qs('#pts')); } catch (e) {}
   }
 
