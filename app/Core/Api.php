@@ -1307,7 +1307,10 @@ class Api
         if (!$data) throw new InvalidArgumentException('Нічого не змінено.');
         DB::update('users', $data, 'id = ?', [$id]);
         self::audit('user.update', 'user:' . $id, $u['email'] . ' ' . json_encode($data, JSON_UNESCAPED_UNICODE));
-        json_response(['ok' => true]);
+        // 1.45.1 (Євген, 30.12): щойно доступ відкрито, людині лист «можна входити» з посиланням на сайт.
+        $mailed = null;
+        if (($data['access'] ?? '') === 'approved' && $u['access'] !== 'approved' && empty($u['blocked'])) $mailed = Mailer::accessGranted($u);
+        json_response(['ok' => true, 'mailed' => $mailed]);
     }
 
     /** Прибрати зі списку людину без жодних даних (наприклад, відхилений запит). Людей з пасіками, пробами чи крилами не видаляємо. */

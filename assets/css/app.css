@@ -1444,3 +1444,6 @@ body.ck-open { overflow: hidden; }
 .q-savebar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; }
 @media (max-width: 760px) { .q-savebar { position: sticky; bottom: calc(68px + env(safe-area-inset-bottom, 0px)); z-index: 5; box-shadow: 0 -2px 10px rgba(0,0,0,.08); } }
 .q-svd .field { margin-bottom: 10px; }
+/* 1.45.1: редагування точок - «Як розпізнало», «Назад», «Вперед» в один ряд, «Зберегти» на всю ширину на телефоні. */
+@media (max-width: 760px) { .ck-fe .btn { flex: 1 1 0; padding-left: .3rem; padding-right: .3rem; font-size: .85rem; white-space: nowrap; } #ck-reset { flex-grow: 1.5; } .ck-fe .ck-ok { flex-basis: 100%; } }
+.ck-ed { overflow: hidden; } .ck-ed .ed-canvas { position: absolute; left: 0; top: 0; }

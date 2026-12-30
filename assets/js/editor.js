@@ -67,6 +67,8 @@
 
     this._onResize = function () { self.resize(); self.draw(); };
     window.addEventListener('resize', this._onResize);
+    // 1.45.1: розмір місця під крилом міняється й без зміни вікна (кнопки, підказка) - стежимо за самим місцем.
+    if (window.ResizeObserver) { this._ro = new ResizeObserver(function () { if (!self.ready) return; var r = self.host.getBoundingClientRect(); if (Math.abs(r.width - self.w) > 1 || Math.abs(r.height - self.h) > 1) { self.resize(); self.draw(); } }); this._ro.observe(this.host); }
     this.bind();
   }
 
@@ -167,7 +169,8 @@
       if (h >= 0) {
         self.snapshot();
         var sp = self.toScr(self.points[h]);
-        self.drag = { i: h, dx: sp[0] - p[0], dy: sp[1] - p[1] };
+        // 1.45.1: пальцем точка йде вдвічі повільніше за палець - палець відходить і не закриває її, а зсув точніший.
+        self.drag = { i: h, dx: sp[0] - p[0], dy: sp[1] - p[1], touch: e.pointerType === 'touch', sx: sp[0], sy: sp[1], px: p[0], py: p[1], orig: self.points[h].slice() };
         self.sel = h; self.draw(); self.showLoupe(sp[0], sp[1]); if (self.opts.onSel) self.opts.onSel(h);
       } else {
         self.pan = { ox: self.ox, oy: self.oy };
@@ -188,7 +191,7 @@
         self.scale = ns; self.ox = mx - self.pinch.m[0] * ns; self.oy = my - self.pinch.m[1] * ns;
         self.draw();
       } else if (self.drag) {
-        var sx = p[0] + self.drag.dx, sy = p[1] + self.drag.dy;
+        var D = self.drag, k = D.touch ? 0.5 : 1, sx = D.sx + (p[0] - D.px) * k, sy = D.sy + (p[1] - D.py) * k;
         self.points[self.drag.i] = self.clampImg(self.ptImg(sx, sy));
         self.draw(); self.showLoupe(sx, sy);
         if (!self.opts.pin) self.emit();   // 1.44.0: у вікні перевірки розрахунок крила - після відпускання точки
@@ -305,30 +308,48 @@
   Editor.prototype.startCalibration = function (done) { this.calib = { pts: [], done: done }; this.draw(); };
   Editor.prototype.cancelCalibration = function () { this.calib = null; this.draw(); };
 
+  /* 1.45.1 (Євген, 30.12): у лупі видно, де ти на крилі - сусідні точки з номерами, де точка була до зсуву (порожнє кільце)
+     і менше збільшення, щоб лишався орієнтир. Лупа в куті, протилежному пальцю. */
   Editor.prototype.showLoupe = function (sx, sy) {
-    var L = this.loupe, size = 132, z = Math.max(3, 6 / this.scale) * this.scale;   // лупа: не менше 3× від екрана
-    var dpr = this.dpr;
+    var L = this.loupe, size = this.w < 600 ? 168 : 140;
+    // Збільшення таке, щоб найближча сусідня точка була в лупі (~55 пікс. від центру): видно, куди веде точка.
+    var cp = this.sel >= 0 && this.points[this.sel], dn = Infinity;
+    if (cp) for (var n = 0; n < this.points.length; n++) { var pn = this.points[n]; if (pn && n !== this.sel) dn = Math.min(dn, Math.hypot(pn[0] - cp[0], pn[1] - cp[1])); }
+    var z = Math.max(this.scale * 1.3, Math.min(this.scale * 4, 12, dn === Infinity ? this.scale * 2.5 : 55 / Math.max(dn, 1)));
+    var dpr = this.dpr, self = this;
     L.width = size * dpr; L.height = size * dpr;
     L.style.width = size + 'px'; L.style.height = size + 'px';
-    // Лупу ставимо в кут, протилежний пальцю, щоб він її не закривав.
     L.style.left = (sx < this.w / 2 ? this.w - size - 8 : 8) + 'px';
-    L.style.top = '8px';
+    L.style.top = (sy < size + 24 && this.h > 2 * size + 40 ? this.h - size - 8 : 8) + 'px';
     L.style.display = 'block';
-    var c = L.getContext('2d');
+    var c = L.getContext('2d'), m = size / 2;
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
     c.clearRect(0, 0, size, size);
     c.save();
-    c.beginPath(); c.arc(size / 2, size / 2, size / 2 - 2, 0, Math.PI * 2); c.clip();
-    c.fillStyle = '#fff'; c.fillRect(0, 0, size, size);
-    var ip = this.toImg(sx, sy);
-    c.imageSmoothingEnabled = false;
-    c.drawImage(this.img, size / 2 - ip[0] * z, size / 2 - ip[1] * z, this.img.naturalWidth * z, this.img.naturalHeight * z);
-    c.strokeStyle = 'rgba(220,0,0,.9)'; c.lineWidth = 1;
-    c.beginPath(); c.moveTo(size / 2, 6); c.lineTo(size / 2, size / 2 - 6); c.moveTo(size / 2, size / 2 + 6); c.lineTo(size / 2, size - 6);
-    c.moveTo(6, size / 2); c.lineTo(size / 2 - 6, size / 2); c.moveTo(size / 2 + 6, size / 2); c.lineTo(size - 6, size / 2); c.stroke();
+    c.beginPath(); c.arc(m, m, m - 2, 0, Math.PI * 2); c.clip();
+    c.fillStyle = '#000'; c.fillRect(0, 0, size, size);
+    var ip = this.toImg(sx, sy), src = this._pinImg || this.img;
+    var T = function (q) { return [m + (q[0] + 0.5 - ip[0]) * z, m + (q[1] + 0.5 - ip[1]) * z]; };   // точки - центри пікселів
+    c.imageSmoothingEnabled = z < 4;
+    c.drawImage(src, m - ip[0] * z, m - ip[1] * z, this.img.naturalWidth * z, this.img.naturalHeight * z);
+    // Сусідні точки з номерами - орієнтир.
+    c.font = '600 11px system-ui, sans-serif'; c.textBaseline = 'middle'; c.textAlign = 'left';
+    for (var k = 0; k < this.points.length; k++) { var q = this.points[k]; if (!q || k === this.sel) continue; var t = T(q);
+      if (t[0] < -20 || t[1] < -20 || t[0] > size + 20 || t[1] > size + 20) continue;
+      c.fillStyle = '#fff'; c.beginPath(); c.arc(t[0], t[1], 2, 0, 7); c.fill();
+      c.fillStyle = 'rgba(0,0,0,.6)'; c.fillRect(t[0] + 4, t[1] - 7, k >= 9 ? 16 : 10, 14); c.fillStyle = '#fff'; c.fillText(String(k + 1), t[0] + 5, t[1]); }
+    // Де точка була до зсуву.
+    if (this.drag && this.drag.orig) { var o = T(this.drag.orig); c.strokeStyle = 'rgba(255,214,10,.95)'; c.lineWidth = 1.5; c.beginPath(); c.arc(o[0], o[1], 5, 0, 7); c.stroke();
+      c.setLineDash([3, 3]); c.beginPath(); c.moveTo(o[0], o[1]); c.lineTo(m, m); c.stroke(); c.setLineDash([]); }
+    c.strokeStyle = 'rgba(79,195,255,.95)'; c.lineWidth = 1;
+    c.beginPath(); c.moveTo(m, 6); c.lineTo(m, m - 5); c.moveTo(m, m + 5); c.lineTo(m, size - 6);
+    c.moveTo(6, m); c.lineTo(m - 5, m); c.moveTo(m + 5, m); c.lineTo(size - 6, m); c.stroke();
+    c.fillStyle = '#fff'; c.beginPath(); c.arc(m, m, 1.3, 0, 7); c.fill();
+    if (this.sel >= 0) { c.font = '700 12px system-ui, sans-serif'; var lb = 'Точка ' + (this.sel + 1), lw = c.measureText(lb).width + 10;
+      c.fillStyle = 'rgba(0,0,0,.7)'; c.fillRect(m - lw / 2, 10, lw, 17); c.fillStyle = '#4fc3ff'; c.textAlign = 'center'; c.fillText(lb, m, 18.5); }
     c.restore();
-    c.strokeStyle = '#8a5a00'; c.lineWidth = 3;
-    c.beginPath(); c.arc(size / 2, size / 2, size / 2 - 2, 0, Math.PI * 2); c.stroke();
+    c.strokeStyle = '#4fc3ff'; c.lineWidth = 3;
+    c.beginPath(); c.arc(m, m, m - 2, 0, Math.PI * 2); c.stroke();
   };
   Editor.prototype.hideLoupe = function () { this.loupe.style.display = 'none'; };
 
@@ -421,6 +442,7 @@
 
   Editor.prototype.destroy = function () {
     window.removeEventListener('resize', this._onResize);
+    if (this._ro) this._ro.disconnect();
     this.host.innerHTML = '';
   };
 

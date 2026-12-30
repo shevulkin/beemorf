@@ -69,13 +69,16 @@
     setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
   }
   function confirmDlg(text) { return Promise.resolve(window.confirm(text)); }
-  var full = function () { return S.me && S.me.ui_mode === 'full'; };
-  var specialist = function () { return !!(S.me && ['scientist', 'expert', 'admin'].indexOf(S.me.role) >= 0); };   // 1.44.0: лабораторія й адміністратор
+  var full = function () { return S.me && (FAKE_UI || S.me.ui_mode) === 'full'; };
+  var specialist = function () { return !!(S.me && ['scientist', 'expert', 'admin'].indexOf(role()) >= 0); };   // 1.44.0: лабораторія й адміністратор
   /* 1.44.0 (Євген, 29.12): кубітальний індекс - одна шкала, коефіцієнт a/b. Відсотки (за Алпатовим) - лише з особистою
      галочкою в «Налаштуваннях», у дужках: «2,58 (38,7 %)». Офіційні бланки за наказом 234 - у відсотках, як у наказі. */
   var pctOn = function () { try { return localStorage.getItem('bm-pct' + (S.me ? '-' + S.me.id : '')) === '1'; } catch (e) { return false; } };
   var pctTxt = function (alp, d) { return pctOn() && alp != null && isFinite(alp) ? ' (' + fmt(alp, d == null ? 1 : d) + ' %)' : ''; };
-  var role = function () { return S.me ? S.me.role : null; };
+  // ?bmtest&bmrole=amateur - лише вигляд інтерфейсу для перевірки (сервер права перевіряє сам).
+  var FAKE_UI = /[?&]bmtest\b/.test(location.search) && (location.search.match(/[?&]bmui=(\w+)/) || [])[1];
+  var FAKE_ROLE = /[?&]bmtest\b/.test(location.search) && (location.search.match(/[?&]bmrole=(\w+)/) || [])[1];
+  var role = function () { return S.me ? (FAKE_ROLE || S.me.role) : null; };
   var isPro = function () { return ['pro', 'scientist', 'expert', 'admin'].indexOf(role()) >= 0; };
   var isExpert = function () { return ['expert', 'admin'].indexOf(role()) >= 0; };
   var isStaff = function () { return ['scientist', 'expert', 'admin'].indexOf(role()) >= 0; };
@@ -244,12 +247,12 @@
       items.push(['#/proboscis', 'Хоботок']);
       items.push(['#/cabinet', 'Кабінет']);
       if (isStaff()) (window.innerWidth < 700 ? more : items).push(['#/orders', 'Замовлення']);   // на телефоні 5 пунктів, щоб підписи не обрізались
-      more.push(['#/docs', 'Документи']);
+      if (isStaff()) more.push(['#/docs', 'Документи']);   // 1.45.1: бланки наказу 234 - для лабораторії, пасічникові зайве
       if (isExpert()) more.push(['#/review', 'Рецензії']);
       if (isAdmin()) more.push([S.accPending ? '#/admin/overview' : '#/admin', '<span class="nav-b">Адміністрування' +
         (S.accPending ? '<b class="nav-cnt" title="Запити на доступ">' + S.accPending + '</b>' : '') + '</span>']);
       more.push(['#/settings', 'Налаштування']);
-      more.push(['#/outbox', 'Чекає надсилання']);
+      if (isStaff() || OUTN || OUTREJ || OUTWAIT) more.push(['#/outbox', 'Чекає надсилання']);   // пасічникові - лише коли щось справді чекає
       more.push([PUB('help'), 'Довідка']);
       more.push(['#/logout', 'Вийти']);
     } else {
@@ -2473,10 +2476,12 @@
         (Q.saveTo === 'lab' ? '<div class="field"><label for="sv-for">Для кого</label><input id="sv-for" maxlength="190" value="' + esc(Q.labFor || '') + '" placeholder="Кафедра бджільництва"><div class="help small muted">У дослідження йдуть лише крила з підтвердженими точками.</div></div>' :
           '<div class="field"><label for="sv-ap">Пасіка</label>' + (Q.aps ? (aps.length ? '<select id="sv-ap">' + (aps.length !== 1 ? '<option value="">Оберіть пасіку</option>' : '') + aps.map(function (a) { return '<option value="' + a.id + '"' + (String(a.id) === String(ap) ? ' selected' : '') + '>' + esc(a.name) + '</option>'; }).join('') + '</select>' :
             '<p class="small">Пасіки ще немає. <button type="button" class="linkbtn" id="sv-hv2">Створити пасіку</button></p>') : '<p class="small muted">Завантаження…</p>') + '</div>') +
-        '<p><button type="button" class="btn primary" id="sv-go">Зберегти</button> <span class="small muted" id="sv-st"></span></p>';
+        '<p class="sv-act"><button type="button" class="btn primary" id="sv-go">Зберегти</button> <button type="button" class="btn" id="sv-no">Не зберігати</button></p><p class="small muted" id="sv-st"></p>';
       var toHv = function () { if (OP_DLG) OP_DLG.close(); Q.hvOpen = true; render(); var h = qs('#hv'); if (h) { h.open = true; h.scrollIntoView({ block: 'start' }); } };
       [qs('#sv-hv', d), qs('#sv-hv2', d)].forEach(function (b) { if (b) b.addEventListener('click', toHv); });
       qsa('input[name="sv-to"]', d).forEach(function (r) { r.addEventListener('change', function () { Q.saveTo = r.value; try { localStorage.setItem(key, r.value); } catch (e) {} draw(); }); });
+      // 1.45.1 (Євген, 30.12): явна кнопка «Не зберігати» замість хрестика. Для цього самого стану вікно саме вже не вискакує.
+      qs('#sv-no', d).addEventListener('click', function () { Q.noSave = qSig(Q.items, Q.hive); if (OP_DLG) OP_DLG.close(); toast('Не збережено. Результат лишається на цьому пристрої, поки не натиснете «Очистити».'); });
       qs('#sv-go', d).addEventListener('click', function () {
         var st = qs('#sv-st', d), btn = this, say = function (t) { st.textContent = t; };
         if (one) { var v = String((qs('#sv-h', d) || {}).value || '').trim(); if (!v) return say('Впишіть номер вулика.'); Q.hive = Q.hive || {}; Q.hive[p0.hash] = v; }
@@ -3341,8 +3346,11 @@
       '<button type="button" class="btn" id="ck-edit">Редагувати</button><button type="button" class="btn primary ck-ok" id="ck-ok">✓ Прийняти</button></div>' +
       '<div class="ck-f" id="ck-fw" hidden><span class="ck-why">Чому не враховувати?</span><button type="button" class="btn" data-why="blur">Нечітко</button><button type="button" class="btn" data-why="wrong">Не розпізнано</button>' +
       '<button type="button" class="btn" data-why="damaged">Пошкоджене</button><span class="ck-sec"><button type="button" class="linkbtn" id="ck-whyx">Назад</button></span></div>' +
-      '<div class="ck-f" id="ck-fe" hidden><button type="button" class="btn" id="ck-undo" aria-label="Скасувати крок">↶ Скасувати</button><button type="button" class="btn" id="ck-redo" aria-label="Повторити крок">↷</button><button type="button" class="btn primary ck-ok" id="ck-done">✓ Готово</button>' +
-      '<span class="ck-sec"><button type="button" class="linkbtn" id="ck-reset">Скинути все</button> <button type="button" class="linkbtn" id="ck-cancel">Вийти без змін</button></span></div>';
+      // 1.45.1 (Євген, 30.12): чотири явні дії редагування - як розпізнало, крок назад, крок вперед, зберегти.
+      '<div class="ck-f ck-fe" id="ck-fe" hidden><button type="button" class="btn" id="ck-reset" title="Повернути точки, як їх поставило автоматичне розпізнавання">↺ Як розпізнало</button>' +
+      '<button type="button" class="btn" id="ck-undo" aria-label="Крок назад">↶ Назад</button><button type="button" class="btn" id="ck-redo" aria-label="Крок вперед">↷ Вперед</button>' +
+      '<button type="button" class="btn primary ck-ok" id="ck-done">✓ Зберегти</button>' +
+      '<span class="ck-sec"><button type="button" class="linkbtn" id="ck-cancel">Вийти без змін</button></span></div>';
     document.body.appendChild(ov); document.body.classList.add('ck-open');
     var $ = function (id) { return qs('#' + id, ov); }, zEl = qs('.ck-z', ov);
     var done = function () { return L.filter(function (x) { return x.conf; }).length; };
@@ -3358,7 +3366,7 @@
       if (i >= todo.length) {
         var busy = Q.items.some(function (x) { return x.st === 'wait' || x.st === 'run' || x.st === 'manyq'; });
         var inc = L.filter(function (x) { return x.conf && !x.conf.skip; }).length, bl = L.filter(function (x) { return x.excl === 'blur' || unclear(x); }).length;
-        if (!busy && S.me && !single() && qUnsaved()) setTimeout(openSave, 400);
+        if (!busy && S.me && !single() && qUnsaved() && Q.noSave !== qSig(Q.items, Q.hive)) setTimeout(openSave, 400);
         close(); toast(busy ? 'Перевірено ' + done() + '. Решта крил ще рахується: вікно відкриється, коли вони будуть готові.' :
           'Враховано ' + inc + ' з ' + L.length + (bl ? ', нечітких ' + bl : '') + (inc < 20 && L.length >= 20 ? '. Для норми потрібно 20–30 чітких крил: краще перезняти нечіткі.' : '')); return;
       }
@@ -3379,10 +3387,11 @@
         if (ed) ed.destroy();
         var host = $('ck-ed'); ed = new window.BMEditor(host, { src: cr ? cr.src : cur.src, points: toC(cur.landmarks), pin: true, fitPts: true, showNums: false, editable: false,
           bad: (cur.iss && cur.st !== 'fixed') ? cur.iss.pts || [] : [],
-          onChange: function (pts) { if (!ed || !ed.ready || !edit) return; var P = cr ? pts.map(function (p) { return p ? [p[0] + cr.x, p[1] + cr.y] : null; }) : pts;
+          onChange: function (pts) { if (!ed || !ed.ready || !edit) return; ckBtns(); var P = cr ? pts.map(function (p) { return p ? [p[0] + cr.x, p[1] + cr.y] : null; }) : pts;
             var dif = P.length === BMWing.N && P.some(function (p, k) { var q = cur.landmarks[k]; return !p !== !q || (p && (Math.abs(p[0] - q[0]) > 0.05 || Math.abs(p[1] - q[1]) > 0.05)); });
             if (dif) { moved = true; cur.landmarks = P; } } });
         host.appendChild(zEl);   // кнопки збільшення лишаються поверх крила
+        if (window.BMT) window.BMT.ed = ed;   // лише для наскрізного тесту (?bmtest)
         // 1.44.0: обране збільшення переходить на наступне крило, крило - по центру.
         if (Q.ckZoom && Q.ckZoom > 1.01) { var e1 = ed, t0 = Date.now(), zt = setInterval(function () { if (e1 !== ed || Date.now() - t0 > 4000) return clearInterval(zt); if (e1.ready && e1.fitScale) { clearInterval(zt); e1.zoom(Q.ckZoom); } }, 50); }
       });
@@ -3398,11 +3407,13 @@
     document.addEventListener('keydown', key); window.addEventListener('hashchange', close);
     $('ck-x').addEventListener('click', function () { close(true); });
     $('ck-ok').addEventListener('click', accept);
-    $('ck-edit').addEventListener('click', function () { mode(true); });
+    $('ck-edit').addEventListener('click', function () { mode(true); setTimeout(ckBtns, 0); });
     $('ck-done').addEventListener('click', function () { mode(false); accept(); });
     $('ck-cancel').addEventListener('click', cancelEd);
-    $('ck-undo').addEventListener('click', function () { if (ed) ed.undo(); });
-    $('ck-redo').addEventListener('click', function () { if (ed) ed.redo(); });
+    // Назад / Вперед сірі, коли кроку немає.
+    var ckBtns = function () { if (!ed) return; $('ck-undo').disabled = !ed.canUndo(); $('ck-redo').disabled = !ed.canRedo(); };
+    $('ck-undo').addEventListener('click', function () { if (ed) { ed.undo(); ckBtns(); } });
+    $('ck-redo').addEventListener('click', function () { if (ed) { ed.redo(); ckBtns(); } });
     // «Скинути все» - до автоматичних точок (або до тих, що були на початку), одним кроком, який теж можна скасувати.
     $('ck-reset').addEventListener('click', function () { if (!ed) return; var base = cur.lmAuto || orig, cr = cur._crop && cur.manyOf ? cur._crop : null; ed.resetTo(cr ? base.map(function (p) { return p ? [p[0] - cr.x, p[1] - cr.y] : null; }) : base); });
     $('ck-zi').addEventListener('click', function () { if (ed) ed.zoom(1.4); });
@@ -4039,17 +4050,18 @@
     P.forEach(function (f) { byKey[f.key] = f; });
     var passport = s.passport || {};
     var pFilled = Object.keys(passport).filter(function (k) { return passport[k] != null && passport[k] !== ''; }).length;
+    var simple = !specialist() && !full();   // 1.45.1: пасічникові - без підказок формату коду, розміру проби й посилань на методику
     host.innerHTML = '<form class="form" id="sf"><fieldset><legend>Проба</legend><div class="form cols cols3">' +
-      field('code', byKey.sample.label, s.code, { required: true, help: byKey.sample.note }) +
+      field('code', byKey.sample.label, s.code, { required: true, help: simple ? '' : byKey.sample.note }) +
       (isPro() ? selectField('purpose', byKey.purpose.label, s.purpose, { O: 'O - ознайомче (орієнтовна оцінка)', P: 'P - племінне (наказ 234, серпень, 50 бджіл)' },
                    { help: 'Дані P і O не змішуються (методика 4.4, 9.8).' })
                : '<input type="hidden" name="purpose" value="O">') +
       field('date', 'Дата відбору бджіл', s.date, { type: 'date', help: 'Коли бджіл зібрали з вулика. Якщо не вказати, буде дата створення проби. Порівняння сімʼї в часі йде за цією датою.' }) +
-      field('n_bees', byKey.n_bees.label, s.n_bees, { type: 'number', help: 'P: ' + (S.limits.p_min_bees || 50) + ' бджіл; O: не менше 30.' }) +
+      (simple ? '' : field('n_bees', byKey.n_bees.label, s.n_bees, { type: 'number', help: 'P: ' + (S.limits.p_min_bees || 50) + ' бджіл; O: не менше 30.' })) +
       (full() ? dictField(byKey.caste, s.caste) + dictField(byKey.source_frame, s.source_frame) + dictField(byKey.fixation, s.fixation) +
                 field('collector', 'Хто відібрав', s.collector) : '') +
       field('notes', 'Примітки', s.notes, { textarea: true, full: true }) + '</div></fieldset>' +
-      '<details class="fs-d"' + (s.id ? '' : ' open') + '><summary><b>Стан сімʼї й оцінки пасічника</b> <span class="small muted">заповнено ' + pFilled + ' · аркуш «Паспорт проби», п. 8.14 (COLOSS BEEBOOK)</span></summary><div class="form cols cols3">' +
+      '<details class="fs-d"' + (s.id ? '' : ' open') + '><summary><b>Стан сімʼї й оцінки пасічника</b> <span class="small muted">заповнено ' + pFilled + (simple ? '' : ' · аркуш «Паспорт проби», п. 8.14 (COLOSS BEEBOOK)') + '</span></summary><div class="form cols cols3">' +
       dictFields('passport', 'passport', passport, { prefix: 'p_' }) + '</div></details>' +
       '<div class="btns"><button class="btn primary">Зберегти</button>' + (s.id ? '<button type="button" class="btn danger" id="del">Видалити пробу</button>' : '') + '</div></form>';
     var f = qs('#sf', host);
@@ -4097,6 +4109,7 @@
       (old3.length ? '<p class="small muted">ℹ ' + cnt(old3.length) + ' розпізнано версією 3: кубітальний індекс у них той самий, що дала б нова версія. ' +
       'Нова версія точніше ставить точку 3 на частині сканів, тож визначення раси може трохи відрізнятися. Щоб уточнити, завантажте ці фото ще раз.</p>' : '');
     var ver = (a.length ? 'розпізнавання ' + a.join(', ') : '') + (d.morph && d.morph.norms_ver ? (a.length ? '; ' : '') + 'норми ' + d.morph.norms_ver : '');
+    if (!specialist() && !full()) ver = '';   // 1.45.1: версії розпізнавання й норм - для лабораторії, пасічникові зайве
     return '<div class="small muted s-dates">' + parts.join(' · ') + (ver ? ' <details class="ver-tag"><summary>' + esc(a.length ? 'розпізнавання ' + a.join(', ') : 'версії') + '</summary>' + esc(ver) + '. Якщо сайт оновить розпізнавання чи норми, буде видно, що змінились бджоли, а не сайт.</details>' : '') + '</div>' + oldTxt;
   }
 
@@ -4646,21 +4659,24 @@
   };
   function tabExport(host, d, id) {
     var sheets = S.forms.sheets;
+    // 1.45.1 (Євген, 30.12): пасічникові в простому режимі - лише друк звіту й одна таблиця Excel; бланки 234, TPS і шаблон методики - для лабораторії.
+    var simple = !specialist() && !full();
     host.innerHTML =
-      '<h2>Друк</h2><div class="btns"><a class="btn" href="#/print/' + id + '">Друк звіту по пробі</a><a class="btn" href="#/docs">Протоколи й форми наказу 234</a><a class="btn" href="#/blank?n=' + (d.sample.n_bees || 30) + '">Порожній бланк для лабораторії</a></div>' +
-      '<h2>Для міжнародних програм</h2><div class="btns">' +
+      '<h2>Друк</h2><div class="btns"><a class="btn" href="#/print/' + id + '">Друк звіту по пробі</a>' + (simple ? '' : '<a class="btn" href="#/docs">Протоколи й форми наказу 234</a><a class="btn" href="#/blank?n=' + (d.sample.n_bees || 30) + '">Порожній бланк для лабораторії</a>') + '</div>' +
+      (simple ? '<h2>Таблиця</h2><p class="small muted">Усі виміри й результати проби одним файлом Excel.</p>' : '') +
+      (simple ? '' : '<h2>Для міжнародних програм</h2><div class="btns">' +
       '<a class="btn" href="' + BMApi.url('/samples/' + id + '/export.tps') + '">TPS (IdentiFly, MorphoJ, tpsRelw)</a>' +
       '<a class="btn" href="' + BMApi.url('/samples/' + id + '/coords.csv') + '">CSV координат (база Oleksa / Zenodo)</a></div>' +
       '<h2>Таблиці за шаблоном методики</h2>' +
       '<p class="small muted">Колонки збігаються з файлом BeeMorf_шаблон_даних.xlsx, тому дані різних лабораторій можна обʼєднувати без переробки. ' +
-      'Набір колонок краще не скорочувати для наукових даних; вибір колонок нижче для власних звітів.</p>' +
-      '<form id="ex" class="card">' + Object.keys(sheets).map(function (k) {
+      'Набір колонок краще не скорочувати для наукових даних; вибір колонок нижче для власних звітів.</p>') +
+      '<form id="ex"' + (simple ? '' : ' class="card"') + '><div' + (simple ? ' hidden' : '') + '>' + Object.keys(sheets).map(function (k) {
         return '<details><summary class="check"><input type="checkbox" name="sh_' + k + '" checked> <b>' + esc(sheets[k].sheet) + '</b> <span class="small muted">' + esc(SHEET_HELP[k] || '') + '</span></summary>' +
           '<div class="small" style="columns:2 14rem;margin:.4rem 0 .8rem 1.6rem">' + sheets[k].fields.map(function (f) {
             return '<label class="check"><input type="checkbox" name="col_' + k + '_' + f.key + '" checked> ' + esc(f.key) + ' <span class="muted">' + esc(f.label) + '</span></label>';
           }).join('') + '</div></details>';
-      }).join('') +
-      '<div class="btns"><button class="btn primary" type="button" id="xlsx">Excel (XLSX), усі вибрані аркуші</button><button class="btn" type="button" id="csv">CSV (окремий файл на аркуш)</button></div></form>';
+      }).join('') + '</div>' +
+      '<div class="btns"><button class="btn primary" type="button" id="xlsx">' + (simple ? 'Завантажити Excel' : 'Excel (XLSX), усі вибрані аркуші') + '</button>' + (simple ? '' : '<button class="btn" type="button" id="csv">CSV (окремий файл на аркуш)</button>') + '</div></form>';
     function pick() {
       var f = formData(qs('#ex')), out = [];
       Object.keys(sheets).forEach(function (k) {
@@ -4678,7 +4694,7 @@
         })));
       });
     });
-    qs('#csv').addEventListener('click', function () {
+    if (qs('#csv')) qs('#csv').addEventListener('click', function () {
       var p = pick();
       withSheets(function (data) {
         p.forEach(function (s, i) {
@@ -6812,8 +6828,8 @@
     on('[data-acc]', 'click', function () {
       var row = this.closest('.acc-row'), id = row.getAttribute('data-id'), a = this.getAttribute('data-acc');
       var body = a === 'approved' ? { access: a, role: qs('[data-arole]', row).value } : { access: a };
-      BMApi.post('/admin/users/' + id, body).then(function () {
-        toast(a === 'approved' ? 'Доступ відкрито' : 'Запит відхилено'); S.accPending = Math.max(0, (S.accPending || 1) - 1); nav(); again();
+      BMApi.post('/admin/users/' + id, body).then(function (r) {
+        toast(a === 'approved' ? 'Доступ відкрито' + (r && r.mailed ? ', людині надіслано лист' : r && r.mailed === false ? '. Лист не надіслано, повідомте людину самі' : '') : 'Запит відхилено'); S.accPending = Math.max(0, (S.accPending || 1) - 1); nav(); again();
       }).catch(fail);
     }, host);
   }
@@ -6893,7 +6909,7 @@
         var b = this.nextElementSibling, open = b.classList.toggle('hidden') === false; this.setAttribute('aria-expanded', open ? 'true' : 'false');
       }, host);
       var idOf = function (el) { return el.closest('.person').getAttribute('data-id'); };
-      var save = function (id, body, msg) { return BMApi.post('/admin/users/' + id, body).then(function () { toast(msg); adminUsers(host); }).catch(function (e) { fail(e); adminUsers(host); }); };
+      var save = function (id, body, msg) { return BMApi.post('/admin/users/' + id, body).then(function (r) { toast(msg + (r && r.mailed ? ', людині надіслано лист' : r && r.mailed === false ? '. Лист не надіслано, повідомте людину самі' : '')); adminUsers(host); }).catch(function (e) { fail(e); adminUsers(host); }); };
       on('[data-prole]', 'change', function () {
         var sel = this, r = sel.value, row = sel.closest('.person');
         qs('.role-help', row).textContent = help[r] || '';
@@ -7245,7 +7261,7 @@
     };
   }
   var OBSAVED = false;
-  window.addEventListener('bm-outbox', function (e) { var d = e.detail || {}; OUTN = d.n || 0; OUTREJ = d.rej || 0; OUTWAIT = d.wait || 0; if (!OUTN) NEEDLOGIN = false; offBar(); });
+  window.addEventListener('bm-outbox', function (e) { var d = e.detail || {}; OUTN = d.n || 0; OUTREJ = d.rej || 0; OUTWAIT = d.wait || 0; if (!OUTN) NEEDLOGIN = false; offBar(); if (S.me && !isStaff()) nav(); });
   setInterval(function () { if (OUTN && navigator.onLine !== false && !NEEDLOGIN) BMApi.flush(); }, 60000);   // мережа буває «є», але сервер недоступний
   window.addEventListener('offline', function () { S.offline = true; offBar(); });
   window.addEventListener('online', function () { loadMe().then(function () { BMApi.flush(); }).catch(function () {}); });

@@ -32,6 +32,21 @@ class Mailer
         self::send($to, $subj, $body, 'user:' . ($u['id'] ?? ''));
     }
 
+    /** Лист людині: доступ відкрито, можна входити (вхід лише через Google, без паролів). */
+    public static function accessGranted(array $u): bool
+    {
+        $to = (string)($u['email'] ?? '');
+        if (!filter_var($to, FILTER_VALIDATE_EMAIL)) return false;
+        $name = trim((string)($u['name'] ?? ''));
+        $site = self::absUrl('');
+        $body = ($name !== '' ? "Вітаємо, $name!\n\n" : "Вітаємо!\n\n")
+              . "Ваш доступ до BeeMorf відкрито. Тепер можна входити на сайт і завантажувати фото крил.\n\n"
+              . "Сайт: $site\n"
+              . "Вхід - кнопкою «Увійти через Google» тим самим обліковим записом Google ($to). Паролів немає.\n\n"
+              . "Цей лист надіслано автоматично. Відповідати на нього не треба.\n";
+        return self::send($to, 'BeeMorf: доступ відкрито, можна входити', $body, 'user:' . ($u['id'] ?? ''));
+    }
+
     private static function absUrl(string $path): string
     {
         $host = $_SERVER['HTTP_HOST'] ?? '';
