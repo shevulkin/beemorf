@@ -1511,8 +1511,8 @@
     recFew: function (n) { return 'Для впевненого висновку потрібно щонайменше 30 надійних крил (зараз ' + n + ').'; },
     outAll: 'Середнє поза нормами всіх рас, з якими порівнюємо; показуємо найближчу.',
     cSure: 'За формою крила впевнено лінія C. Карніку, карпатську й українську сайт за формою крила поки не розрізняє: еталона наших рас немає. Тому підвид - лише рекомендація.',
-    fewSsp: function (n) { return 'За ' + n + ' ' + (n === 1 ? 'крилом' : 'крилами') + ' підвид не називаємо, лише лінію: для підвиду потрібно щонайменше 10 надійних крил.'; },
-    lineT: 'лінія ',
+    lineT: 'лінія ', lineC: 'Лінія ', maybe: 'Може бути: ',
+    few10: 'Для точнішої відповіді сфотографуйте 10 бджіл з одного вулика.',
     cNote: 'Карніку, карпатську й українську сайт за формою крила поки не розрізняє.',
     normsH: 'Норми, з якими порівняли', normCi: 'КІ', srcUa: 'методичні рекомендації 2009', srcIntl: 'Ruttner 1988',
     country: 'Країна', countryHelp: 'Лише порядок рас у порівнянні: в Україні спершу українські раси, деінде - поширені в Європі й Америці. Сам результат від країни не залежить.',
@@ -1652,7 +1652,7 @@
       (opts.lab && n < ((S.limits && S.limits.hyb_min_wings) || 30) ? '<p>Відхилення від наказу 234: крил менше ' + ((S.limits && S.limits.hyb_min_wings) || 30) + '. Рішення за науковим керівником.</p>' : '');
     // Висновок за нормами (КІ, ДЗ - таблиці В. Андріюка, наказ 234; поза ними - Ruttner 1988).
     var ins = H.inside || [];
-    var nTxt = H.unk && ins.length > 1 ? 'У межах: ' + ins.slice(0, 3).map(function (x) { return '<i>' + esc(x.o.rc.name) + '</i>'; }).join(', ') + (ins.length > 3 ? ' та ін.' : '') : H.unk ? (H.near ? 'Найближче: <i>' + esc(H.near.o.rc.name) + '</i>' + (SSP_UK[(H.near.o.rc.near || [])[0]] ? ' (' + esc(SSP_UK[H.near.o.rc.near[0]]) + ')' : '') : 'Українським нормам не відповідає') : esc(opts.quick ? 'Можливо, ' + nm.toLowerCase() : nm);
+    var nTxt = H.unk && ins.length > 1 ? 'У межах: ' + ins.slice(0, 3).map(function (x) { return '<i>' + esc(x.o.rc.name) + '</i>'; }).join(', ') + (ins.length > 3 ? ' та ін.' : '') : H.unk ? (H.near ? 'Найближче: <i>' + esc(H.near.o.rc.name) + '</i>' + (SSP_UK[(H.near.o.rc.near || [])[0]] ? ' (' + esc(SSP_UK[H.near.o.rc.near[0]]) + ')' : '') : 'Українським нормам не відповідає') : esc(n < 10 ? 'Індекс у межах норми: ' + nm.toLowerCase() : opts.quick ? 'Можливо, ' + nm.toLowerCase() : nm);
     var nSub = H.unk ? 'КІ поза нормами українських рас' : (H.inN != null ? H.inN + ' з ' + n + ' крил у нормі' : '');
     // Висновок за формою (лінія й найближчий підвид). Українських рас за формою не називаємо: еталона форми для них немає.
     var c = H.c, lin0 = c && c.lineage[0], ss0 = c && c.subspecies[0], word = function (p) { return p >= 0.8 ? 'ймовірно' : 'можливо'; };
@@ -1728,12 +1728,21 @@
     var cOnly = vState === 'sure' && HD_LIN[expS] === 'C';
     if (cOnly) vState = 'near';
     // За одним чи кількома крилами (менше 10) підвид випадковий (зокрема для бджіл США й Канади) - називаємо лише лінію, однаково для всіх країн.
-    var fewS = vState === 'near' && !vUa && n < 10;
-    if (fewS) { var lz = H.lin || (lin0 && lin0.name); vName = lz ? RT.lineT + esc(LINEAGE[lz] || lz) + (H.lin ? '' : '?') : ''; }
     var vTitle = vState === 'mix' || !vName ? RT.noRace : vState === 'sure' ? vName : RT.nearT + vName;
+    /* 1.47.2 (Євген, 30.12): до 10 надійних крил жодної раси одну не називаємо, однаково для всіх (і українських теж).
+       Показуємо лінію за формою крила й кілька рас, з якими сумісні лінія та кубітальний індекс цього крила,
+       і радимо сфотографувати 10 бджіл з вулика. Від 10 крил - як і було, «Найближче: …». */
+    var few = vState === 'near' && n < 10;
+    if (few) { var lz = H.lin || (lin0 && lin0.name), linOf = function (x) { return x.ua ? (x.o.rc.id === 'polis' ? 'M' : 'C') : HD_LIN[(x.o.rc.near || [])[0]] || ''; };
+      var pool = all.filter(function (x) { return (cUA || !x.ua) && (!lz || linOf(x) === lz); }), d0 = pool.length ? pool[0].d : 0;
+      var cand = pool.filter(function (x) { return x.d <= d0 + 0.05; }).sort(function (a, b) { return cUA ? (b.ua - a.ua) || a.d - b.d : a.d - b.d; });
+      var cN = cand.slice(0, 3).map(function (x) { return x.ua ? raceUk(x.o.rc).toLowerCase() : SSP_UK[(x.o.rc.near || [])[0]] || x.o.rc.name; });
+      var cL = cN.length > 1 ? cN.slice(0, -1).join(', ') + ' або ' + cN[cN.length - 1] : cN[0] || '';
+      vTitle = (lz ? RT.lineC + esc(LINEAGE[lz] || lz) + (H.lin ? '' : '?') + '. ' : '') + (cL ? RT.maybe + esc(cL) + (cand.length > 3 ? ' та ін.' : '') : lz ? '' : RT.noRace);
+      vTitle = vTitle.replace(/\. $/, ''); }
     var vBadge = vState === 'mix' ? RT.mixB : vState === 'sure' ? RT.sure : opts.quick ? RT.pre : RT.rec;
     kl = vState === 'mix' ? 'low' : vState === 'sure' ? 'ok' : 'mid';
-    var vNote = vState === 'mix' ? mixW : vState === 'near' ? (cOnly ? RT.cSure : (vUa ? RT.recUa + ' ' : '') + (fewS ? RT.fewSsp(n) + ' ' : n < 30 && !vUa ? RT.recFew(n) + ' ' : '') + (H.unk && top0 && top0.d > 0 && !fewS ? RT.outAll + ' ' : '') + (!vUa && !fewS && top0 && HD_LIN[(top0.o.rc.near || [])[0]] === 'C' ? RT.cNote : '')) : '';
+    var vNote = vState === 'mix' ? mixW : few ? RT.few10 : vState === 'near' ? (cOnly ? RT.cSure : (vUa ? RT.recUa + ' ' : '') + (n < 30 && !vUa ? RT.recFew(n) + ' ' : '') + (H.unk && top0 && top0.d > 0 ? RT.outAll + ' ' : '') + (!vUa && top0 && HD_LIN[(top0.o.rc.near || [])[0]] === 'C' ? RT.cNote : '')) : '';
     var meas = '<p class="hd-meas"><span class="hd-ml">' + RT.measured + ':</span> ' + RT.ci + ' <b>' + fmt(ci, 2) + '</b>' + pctTxt(E.alp.mean) +
       (DS_ON && pos != null ? ' · ' + RT.ds + ' <b>' + (n === 1 ? (pos ? '+' : '−') : Math.round(pos) + ' %') + '</b>' : '') +
       (hm != null ? ' · ' + RT.hi + ' <b>' + fmt(hm, 2) + '</b>' : '') + ' · ' + RT.wings(n, done.length) + '</p>';
