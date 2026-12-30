@@ -14,5 +14,7 @@
   // 1.46.0: «Українським нормам не відповідає» більше не пишемо; українські раси - щонайбільше рекомендація.
   const bd = (d) => { const h = document.createElement('div'); h.innerHTML = BMT.hdBox(d, {}); return (h.querySelector('.hd-bd') || {}).textContent || ''; };
   { const t = BMT.hdBox(fam(2.05, 1), {}), b = bd(fam(2.30, 1)), ok = !/не відповідає/i.test(t) && /рекомендація/.test(b); if (!ok) fail++; out.push((ok ? 'OK   ' : 'FAIL ') + 'немає «не відповідає», українська - рекомендація (' + b + ')'); }
+  // 1.46.2: менше 10 крил - підвид не називаємо (лише лінія або «не визначаємо»).
+  { const f5 = fam(2.05, 1).slice(0, 5), t = title(f5), ok = !/A\. m\./.test(t); if (!ok) fail++; out.push((ok ? 'OK   ' : 'FAIL ') + '5 крил, КІ 2,05 → без підвиду = ' + t); }
   return out.join(' | ') + ' | FAIL ' + fail;
 })()

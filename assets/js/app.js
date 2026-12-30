@@ -1510,6 +1510,10 @@
     recUa: 'Це рекомендація: для українських рас немає еталона форми крила, тож упевнено їх за фото не визначити. Офіційний висновок дає лабораторія за українськими нормами.',
     recFew: function (n) { return 'Для впевненого висновку потрібно щонайменше 30 надійних крил (зараз ' + n + ').'; },
     outAll: 'Середнє поза нормами всіх рас, з якими порівнюємо; показуємо найближчу.',
+    cSure: 'За формою крила впевнено лінія C. Карніку, карпатську й українську сайт за формою крила поки не розрізняє: еталона наших рас немає. Тому підвид - лише рекомендація.',
+    fewSsp: function (n) { return 'За ' + n + ' ' + (n === 1 ? 'крилом' : 'крилами') + ' підвид не називаємо, лише лінію: для підвиду потрібно щонайменше 10 надійних крил.'; },
+    lineT: 'лінія ',
+    cNote: 'Карніку, карпатську й українську сайт за формою крила поки не розрізняє.',
     normsH: 'Норми, з якими порівняли', normCi: 'КІ', srcUa: 'методичні рекомендації 2009', srcIntl: 'Ruttner 1988',
     country: 'Країна', countryHelp: 'Лише порядок рас у порівнянні: в Україні спершу українські раси, деінде - поширені в Європі й Америці. Сам результат від країни не залежить.',
     cUA: 'Україна', cOther: 'Інша країна'
@@ -1719,10 +1723,17 @@
     var vUa = H.unk ? !!(top0 && top0.ua) : true;
     var sureOk = !opts.quick && !mixW && !vUa && n >= 30 && top0 && top0.d === 0 && expS && H.ssp === expS && (top0.o.rc.near || [])[0] === expS;   // H.ssp - підвид лише понад поріг ймовірності (sspTh)
     var vState = mixW ? 'mix' : sureOk ? 'sure' : 'near';
-    var vTitle = vState === 'mix' ? RT.noRace : vState === 'sure' ? vName : RT.nearT + vName;
+    /* 1.46.2 (перевірка на базі Oleksa 2023, 30.12): Хорватія - 56 з 57 «впевнено» правильні (карніка), але Румунія - 85 «впевнено: карніка»
+       там, де місцева карпатська. Карпатської й української в еталоні форми немає, тож для лінії C впевнено кажемо лише про лінію. */
+    var cOnly = vState === 'sure' && HD_LIN[expS] === 'C';
+    if (cOnly) vState = 'near';
+    // За одним чи кількома крилами (менше 10) підвид випадковий (зокрема для бджіл США й Канади) - називаємо лише лінію, однаково для всіх країн.
+    var fewS = vState === 'near' && !vUa && n < 10;
+    if (fewS) { var lz = H.lin || (lin0 && lin0.name); vName = lz ? RT.lineT + esc(LINEAGE[lz] || lz) + (H.lin ? '' : '?') : ''; }
+    var vTitle = vState === 'mix' || !vName ? RT.noRace : vState === 'sure' ? vName : RT.nearT + vName;
     var vBadge = vState === 'mix' ? RT.mixB : vState === 'sure' ? RT.sure : opts.quick ? RT.pre : RT.rec;
     kl = vState === 'mix' ? 'low' : vState === 'sure' ? 'ok' : 'mid';
-    var vNote = vState === 'mix' ? mixW : vState === 'near' ? ((vUa ? RT.recUa + ' ' : '') + (n < 30 && !vUa ? RT.recFew(n) + ' ' : '') + (H.unk && top0 && top0.d > 0 ? RT.outAll : '')) : '';
+    var vNote = vState === 'mix' ? mixW : vState === 'near' ? (cOnly ? RT.cSure : (vUa ? RT.recUa + ' ' : '') + (fewS ? RT.fewSsp(n) + ' ' : n < 30 && !vUa ? RT.recFew(n) + ' ' : '') + (H.unk && top0 && top0.d > 0 && !fewS ? RT.outAll + ' ' : '') + (!vUa && !fewS && top0 && HD_LIN[(top0.o.rc.near || [])[0]] === 'C' ? RT.cNote : '')) : '';
     var meas = '<p class="hd-meas"><span class="hd-ml">' + RT.measured + ':</span> ' + RT.ci + ' <b>' + fmt(ci, 2) + '</b>' + pctTxt(E.alp.mean) +
       (DS_ON && pos != null ? ' · ' + RT.ds + ' <b>' + (n === 1 ? (pos ? '+' : '−') : Math.round(pos) + ' %') + '</b>' : '') +
       (hm != null ? ' · ' + RT.hi + ' <b>' + fmt(hm, 2) + '</b>' : '') + ' · ' + RT.wings(n, done.length) + '</p>';
