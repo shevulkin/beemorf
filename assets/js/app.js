@@ -334,10 +334,11 @@
   function trainLine() {
     var el = qs('#hm-train'); if (!el) return;
     var draw = function (d) { if (!d || !d.ref || !qs('#hm-train')) return; el.hidden = false;
-      var A = d.all || { wings: d.points.wings + d.ref.wings, countries: d.points.countries };
-      el.innerHTML = '<b>Навчено на ' + nInt(A.wings) + ' крилах з ' + A.countries + ' ' + zKr(A.countries) + ':</b> ' + nInt(d.points.wings) + ' навчили сайт бачити й міряти крило, ' +
-        nInt(d.ref.wings) + ' ' + plural(d.ref.wings, 'крило', 'крила', 'крил') + ' ' + d.ref.races.length + ' підвидів з відомою расою - те, з чим він порівнює ваше · розпізнавання ' + esc(d.recognition) +
-        ' <button type="button" class="hd-i" data-train="1" aria-label="На чому навчений BeeMorf: подробиці й джерела">i</button>'; };
+      var A = d.all || { wings: d.points.wings + d.ref.wings, countries: d.points.countries }, nr = d.ref.races.length;
+      // 1.48.4 (Євген: «коротко, лаконічно і зрозуміло»): два речення; числа, таблиці й версія - під ⓘ.
+      el.innerHTML = 'Ми навчили BeeMorf на ' + nInt(A.wings) + ' ' + plural(A.wings, 'крилі', 'крилах', 'крилах') + ' бджіл із ' + A.countries + ' ' + zKr(A.countries) + '. ' +
+        'Він сам вимірює ваше крило й порівнює його з ' + nr + ' расами світу. ' +
+        '<button type="button" class="hd-i" data-train="1" aria-label="Звідки ці крила: подробиці й джерела">i</button>'; };
     if (TRAIN) return draw(TRAIN);
     BMApi.get('/training').then(function (d) { TRAIN = d; draw(d); }).catch(function () {});
   }
@@ -354,15 +355,15 @@
     var sum = function (L) { return L.reduce(function (a, x) { return a + x.wings; }, 0); };
     var P = d.points, rs = d.ref.sets || [], A = d.all, ov = A ? P.wings + d.ref.wings - A.wings : 0;
     var ctab = function (L, ttl) { return '<div><details class="small"><summary>' + ttl + '</summary><div class="tbl-wrap"><table class="tbl small tr-tbl"><thead><tr><th>Країна</th><th class="num">Крил</th></tr></thead><tbody>' + setRows(L) + '<tr><th>Разом</th><th class="num">' + nInt(sum(L)) + '</th></tr></tbody></table></div></details></div>'; };
-    alertBox('На чому навчений BeeMorf',
-      (A ? '<p><b>Навчено на ' + nInt(A.wings) + ' крилах з ' + A.countries + ' ' + zKr(A.countries) + '.</b></p>' : '') +
-      '<p class="small muted">Це два різні набори крил. Щоб навчитися бачити й міряти крило, раса не потрібна, тож крил багато; а порівнювати можна лише з крилами, раса яких точно відома, тому їх менше.' +
+    alertBox('Звідки ці крила',
+      (A ? '<p><b>Усього проаналізовано ' + nInt(A.wings) + ' ' + plural(A.wings, 'крило', 'крила', 'крил') + ' бджіл із ' + A.countries + ' ' + zKr(A.countries) + '.</b></p>' : '') +
+      '<p class="small muted">Це два різні набори крил. Щоб навчитися знаходити й вимірювати крило, раса не потрібна, тож крил багато; а порівнювати можна лише з крилами, раса яких точно відома, тому їх менше.' +
       (ov > 0 ? ' ' + nInt(ov) + ' крил входять в обидва набори: ' + nInt(P.wings) + ' + ' + nInt(d.ref.wings) + ' − ' + nInt(ov) + ' = ' + nInt(A.wings) + '.' : '') + '</p>' +
-      '<h3>1. Навчили бачити й міряти крило: ' + nInt(P.wings) + ' крил</h3>' +
+      '<h3>1. На них система вчилася знаходити й вимірювати крило: ' + nInt(P.wings) + ' ' + plural(P.wings, 'крило', 'крила', 'крил') + '</h3>' +
       '<div class="tbl-wrap"><table class="tbl small tr-tbl"><thead><tr><th>Набір</th><th class="num">Крил</th></tr></thead><tbody>' + setRows(P.sets || []) +
       '<tr><th>Разом</th><th class="num">' + nInt(sum(P.sets || [])) + '</th></tr></tbody></table></div>' +
       (P.by_country ? ctab(P.by_country, 'За країнами (' + P.countries + ')') : '') + '<p class="small muted">' + (P.colonies ? nInt(P.colonies) + ' зразків (сімей або зборів з квіток), ' : '') + P.countries + ' країн. Ще ' + nInt(P.tune + P.test) + ' ' + plural(P.tune + P.test, 'крило', 'крила', 'крил') + ' тих самих країн (' + nInt(P.tune) + ' для налаштування, ' + nInt(P.test) + ' для перевірки) у навчання не входили: на них сайт перевіряли.</p>' +
-      '<h3>2. З чим порівнюємо расу: ' + nInt(d.ref.wings) + ' ' + plural(d.ref.wings, 'крило', 'крила', 'крил') + ', ' + d.ref.races.length + ' підвидів</h3>' +
+      '<h3>2. З ними система порівнює ваше крило, щоб визначити расу: ' + nInt(d.ref.wings) + ' ' + plural(d.ref.wings, 'крило', 'крила', 'крил') + ' ' + d.ref.races.length + ' відомих рас</h3>' +
       (rs.length ? '<div class="tbl-wrap"><table class="tbl small tr-tbl"><thead><tr><th>Набір</th><th class="num">Крил</th></tr></thead><tbody>' + setRows(rs) + '<tr><th>Разом</th><th class="num">' + nInt(sum(rs)) + '</th></tr></tbody></table></div>' : '') +
       '<div><details class="small"><summary>За расами (' + (d.ref.races.length + d.ua.length) + ')</summary><div class="tbl-wrap"><table class="tbl small tr-tbl"><thead><tr><th>Раса (підвид)</th><th>Лінія</th><th class="num">Крил</th></tr></thead><tbody>' + ua + rows +
       '<tr><th>Разом</th><th></th><th class="num">' + nInt(d.ref.races.reduce(function (a, r) { return a + r.wings; }, 0)) + '</th></tr></tbody></table></div></details></div>' +
