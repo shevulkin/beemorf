@@ -3464,6 +3464,7 @@
       if (moved) { if (!cur.lmAuto) cur.lmAuto = orig; cur.st = 'fixed'; calc(cur); }
       cur.conf = { at: Date.now(), by: S.me ? S.me.id : null, ed: !!(cur.lmAuto) };
       if (cur.excl && AUTO_EX[cur.excl]) delete cur.excl;   // людина подивилась і прийняла: крило рахується
+      calc(cur);   // 1.47.0: перерахувати підказки («КІ ненадійний» зникає після підтвердження)
       i++; qSave(); show();
     };
     var key = function (e) { if (e.key === 'Escape') return edit ? cancelEd() : close(true); if (e.key === 'Enter' && !/INPUT|BUTTON/.test((e.target || {}).tagName)) { e.preventDefault(); if (edit) { mode(false); accept(); } else accept(); } };

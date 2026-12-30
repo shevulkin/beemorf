@@ -16,7 +16,7 @@
   var MODEL = null, loading = null;
   // Версія модуля (MAJOR.MINOR.PATCH). MAJOR — змінилися точки чи визначення раси (старі й нові виміри не порівнювати без перерахунку);
   // MINOR — додано можливість без зміни попередніх результатів; PATCH — дрібне виправлення. Історія — CHANGELOG.md.
-  var VERSION = '6.1.0';
+  var VERSION = '6.2.0';
   function versions() { return { auto: VERSION, model: MODEL && MODEL.semver || null, nn: NN && NN.semver || null, ref: REF && REF.semver || null }; }
   var CANW = 900, FIXWEAK = !(global.BMAuto && global.BMAuto.noFixWeak);
 
@@ -1460,14 +1460,15 @@
   // 6.1.0: «нечітке» крило (info.unclear) — у середнє без підтвердження не йде. Пороги підібрано за похибкою КІ на розмічених крилах
   // (імітація фото, валідаційні сім'ї Oleksa), перевірено на інших (Сербія, Kaur 2023): відкидає ~35 % крил малої мережі,
   // у решти похибка КІ крила медіана / p90 6,2 / 15,0 → 4,9 / 12,9 %, у відкинутих 7,2 / 20,2 %; ловить 5 з 7 грубих промахів (> 25 %).
-  var UNCL = { minLen: 110, minPeak: 0.90, maxMove: 1.5 };
-  function unclearMark(info, q) {
+  var UNCL = { minLen: 110, minPeak: 0.90, maxMove: 1.5, maxTouch: 0.6 }; // maxTouch (6.2.0): спільна межа з сусіднім злиплим крилом, частка ширини крила
+  function unclearMark(info, q, cd) {
     var why = [];
     if (info.wingLengthPx < UNCL.minLen) why.push('few_pixels');
     if (q && q.peakMean < UNCL.minPeak) why.push('blurry');
     if (info.refMovePct > UNCL.maxMove) why.push('off_veins');
+    if (cd && cd.touch > UNCL.maxTouch) why.push('touching');
     info.unclear = why.length > 0; info.unclearReasons = why;
-    if (why.length) info.unclearNote = 'Нечітке крило: ' + why.map(function (w) { return { few_pixels: 'замало пікселів (крило ' + Math.round(info.wingLengthPx) + ' пікс., треба від ' + UNCL.minLen + ')', blurry: 'жилки розмиті, мережа невпевнена', off_veins: 'точки 1, 2, 4 довелося сильно зсувати — ймовірно, не на перетинах' }[w]; }).join('; ') + '. У середнє не враховується без підтвердження.';
+    if (why.length) info.unclearNote = 'Нечітке крило: ' + why.map(function (w) { return { few_pixels: 'замало пікселів (крило ' + Math.round(info.wingLengthPx) + ' пікс., треба від ' + UNCL.minLen + ')', blurry: 'жилки розмиті, мережа невпевнена', touching: 'крило щільно прилягає до сусіднього, жилки можуть змішатися', off_veins: 'точки 1, 2, 4 довелося сильно зсувати — ймовірно, не на перетинах' }[w]; }).join('; ') + '. У середнє не враховується без підтвердження.';
   }
   function cirRefine(g0, P) {
     if (!SCIR || !P || !P[0] || !P[1] || !P[3] || !P[16] || !P[18]) return null;
@@ -1740,9 +1741,10 @@
     }
     // 4.4.0: силуети крил за мембраною (крило темніше за світле тло; на просвіт це видно навіть на блідих крилах)
     var MB = membraneMask(g), mo = comps(MB.m, 0.03, null, 0, 0.78); // силует крила суцільний (заповнює ~0,6–0,7 рамки), тож межа вища, ніж для жилок if (api._dbgMemb) api._dbgMemb(MB, w, h, f);
-    mo.forEach(function (q) { var t = 0; q.px.forEach(function (p) { t += MB.d[p]; }); q.memb = true; q.dk = t / q.px.length; var vn = 0; q.px.forEach(function (p) { if (m0[p]) vn++; }); q.vein = vn / q.px.length; q.fill = q.a / (q.len * f * Math.max(q.wid * f, 1)); });
+    mo.forEach(function (q) { var t = 0; q.px.forEach(function (p) { t += MB.d[p]; }); q.memb = true; q.dk = t / q.px.length; var vn = 0; q.px.forEach(function (p) { if (m0[p]) vn++; }); q.vein = vn / q.px.length; q.fill = q.a / (q.len * f * Math.max(q.wid * f, 1)); }); if (api._dbgMo) api._dbgMo(MB, mo, w, h, f);
     // ділянка жилок усередині силуету — те саме крило: лишаємо силует (його довжина — повна довжина крила)
     // крило на просвіт — бліда пляма (цифри й чорнило значно темніші), видовжена, але не смуга (край скла, лінійка)
+    var moAll = mo.slice();
     mo = mo.filter(function (q) { var r = q.len / Math.max(q.wid, 1); var ex = Math.abs(Math.cos(q.ang)) * q.len / 2 + Math.abs(Math.sin(q.ang)) * q.wid / 2, ey = Math.abs(Math.sin(q.ang)) * q.len / 2 + Math.abs(Math.cos(q.ang)) * q.wid / 2, bd = 3 / f;
       if (q.cx - ex < bd || q.cy - ey < bd || q.cx + ex > g0.w - bd || q.cy + ey > g0.h - bd) return false; // обрізане краєм кадру (рамка екрана, край столу)
       return q.dk <= 24 && r >= 1.8 && r <= 7 && q.fill >= 0.28; });
@@ -1752,6 +1754,85 @@
     var ml = mo.map(function (q) { return q.len; }).sort(function (u, v) { return u - v; }), mmed = ml.length ? ml[ml.length >> 1] : 0;
     // лише форма (без підтвердження мережею) — коли на фото явно скельце з багатьма однаковими крилами (від 8 схожих плям);
     // на фото з хоботками й лінійкою таких плям менше, і там крило має підтвердити мала мережа
+    // 6.2.0: злиплі крила (віялом, кінчик до кореня, одне на одному) — одна пляма пластинки на 2–6 крил.
+    // Ділимо за картою відстаней до краю плями: стискаємо, поки пляма не розпадеться на ядра, далі ядра ростуть назад.
+    // Частину беремо, лише якщо всі великі частини схожі на окреме крило типової для цього скельця довжини.
+    // лише на скельці з багатьма однаковими крилами (від 8, як shapeWing): там типова довжина крила надійна
+    var nSim = mo.filter(function (q) { return q.len >= 0.55 * mmed && q.len <= 1.6 * mmed; }).length;
+    if (mmed > 0 && nSim >= 8 && !api._noSplit) {
+      var wingOk = function (q) { var r = q.len / Math.max(q.wid, 1), ex = Math.abs(Math.cos(q.ang)) * q.len / 2 + Math.abs(Math.sin(q.ang)) * q.wid / 2, ey = Math.abs(Math.sin(q.ang)) * q.len / 2 + Math.abs(Math.cos(q.ang)) * q.wid / 2, bd = 3 / f;
+        if (q.cx - ex < bd || q.cy - ey < bd || q.cx + ex > g0.w - bd || q.cy + ey > g0.h - bd) return false;
+        return q.dk <= 24 && q.dk >= Math.max(8, 0.55 * dmed) && r >= 1.8 && r <= 7 && q.fill >= 0.28 && q.len >= 0.6 * mmed && q.len <= 1.45 * mmed; };
+      var areas = mo.map(function (q) { return q.a; }).sort(function (u, v) { return u - v; }), amed = areas[areas.length >> 1];
+      var added = [], gone = [];
+      moAll.forEach(function (q) {
+        var inMo = mo.indexOf(q) >= 0;
+        if (q.dk > 26 || q.dk < Math.max(6, 0.45 * dmed) || q.a > 8 * amed || q.a < 1.5 * amed) return;
+        if (inMo && q.len <= 1.35 * mmed && q.wid <= 0.5 * mmed) return; // звичайне окреме крило
+        if (q.len < 0.8 * mmed || q.len > 6 * mmed) return;
+        var parts = splitBlob(q);
+        if (!parts) return;
+        var big = parts.filter(function (r) { return r.a >= 0.35 * amed; });
+        if (api._dbgParts) api._dbgParts(q, parts.map(function (r) { return [Math.round(r.cx), Math.round(r.cy), +(r.len / mmed).toFixed(2), +(r.len / Math.max(r.wid, 1)).toFixed(1), +r.fill.toFixed(2), +r.dk.toFixed(1), +(r.a / amed).toFixed(2), wingOk(r)]; }));
+        if (big.length < 2 || !big.every(wingOk)) return;
+        big.forEach(function (r) { r.split = true; r.memb = true; added.push(r); });
+        if (inMo) gone.push(q);
+      });
+      if (added.length) { mo = mo.filter(function (q) { return gone.indexOf(q) < 0; }).concat(added); }
+      if (api._dbgSplit) api._dbgSplit(added.length, gone.length, added);
+    }
+    function splitBlob(q) {
+      var x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1; q.px.forEach(function (p) { var x = p % w, y = (p - x) / w; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; });
+      var bw = x1 - x0 + 3, bh = y1 - y0 + 3, N = bw * bh, M = new Uint8Array(N), D = new Float32Array(N), i, x, y, k;
+      q.px.forEach(function (p) { var x = p % w, y = (p - x) / w; M[(y - y0 + 1) * bw + x - x0 + 1] = 1; });
+      for (i = 0; i < N; i++) D[i] = M[i] ? 1e9 : 0;
+      for (y = 1; y < bh - 1; y++) for (x = 1; x < bw - 1; x++) { i = y * bw + x; if (!M[i]) continue; D[i] = Math.min(D[i], D[i - 1] + 3, D[i - bw] + 3, D[i - bw - 1] + 4, D[i - bw + 1] + 4); }
+      for (y = bh - 2; y >= 1; y--) for (x = bw - 2; x >= 1; x--) { i = y * bw + x; if (!M[i]) continue; D[i] = Math.min(D[i], D[i + 1] + 3, D[i + bw] + 3, D[i + bw + 1] + 4, D[i + bw - 1] + 4); }
+      var dmax = 0; for (i = 0; i < N; i++) if (D[i] > dmax) dmax = D[i];
+      var lab = new Int32Array(N), best = null, bestN = 1, minA = Math.max(3, 0.02 * q.px.length), st = [];
+      for (var t = 3; t < dmax; t += 1.5) {
+        lab.fill(0); var nl = 0, seeds = [];
+        for (i = 0; i < N; i++) { if (D[i] <= t || lab[i]) continue; nl++; lab[i] = nl; st.length = 0; st.push(i); var pix = [];
+          while (st.length) { var c = st.pop(); pix.push(c); for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) { var j = c + dy * bw + dx; if (D[j] > t && !lab[j]) { lab[j] = nl; st.push(j); } } }
+          if (pix.length >= minA) seeds.push(pix); }
+        if (seeds.length > bestN) { bestN = seeds.length; best = seeds; }
+      }
+      if (!best) return null;
+      // ядра ростуть назад по плямі (одночасно, найближче ядро забирає піксель)
+      var own = new Int32Array(N), qu = [], h0 = 0;
+      best.forEach(function (pix, s) { pix.forEach(function (c) { own[c] = s + 1; qu.push(c); }); });
+      while (h0 < qu.length) { var c = qu[h0++]; for (k = 0; k < 4; k++) { var j = c + [1, -1, bw, -bw][k]; if (M[j] && !own[j]) { own[j] = own[c]; qu.push(j); } } }
+      // дрібні шматки (кінчик, корінь, клапоть пластинки) приєднуємо до сусіда, з яким виходить крило типової довжини
+      var S = best.length, nb = [];
+      for (var s0 = 0; s0 <= S; s0++) nb.push({});
+      for (i = 0; i < N; i++) { if (!own[i]) continue; var o1 = own[i], o2 = own[i + 1], o3 = own[i + bw]; if (o2 && o2 !== o1) { nb[o1][o2] = 1; nb[o2][o1] = 1; } if (o3 && o3 !== o1) { nb[o1][o3] = 1; nb[o3][o1] = 1; } }
+      var pixOf = function (lbl) { var r = []; for (var ii = 0; ii < N; ii++) if (own[ii] === lbl) r.push(ii); return r; };
+      var shape = function (pix) { var a = pix.length, sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0; pix.forEach(function (c) { var xx = c % bw, yy = (c - xx) / bw; sx += xx; sy += yy; sxx += xx * xx; syy += yy * yy; sxy += xx * yy; });
+        var cx = sx / a, cy = sy / a, th = 0.5 * Math.atan2(2 * (sxy / a - cx * cy), (sxx / a - cx * cx) - (syy / a - cy * cy)), co = Math.cos(th), sn = Math.sin(th), lo = 1e9, hi = -1e9, lo2 = 1e9, hi2 = -1e9;
+        pix.forEach(function (c) { var xx = c % bw - cx, yy = (c - c % bw) / bw - cy, u = xx * co + yy * sn, v = -xx * sn + yy * co; if (u < lo) lo = u; if (u > hi) hi = u; if (v < lo2) lo2 = v; if (v > hi2) hi2 = v; });
+        return { a: a, len: (hi - lo) / f, wid: (hi2 - lo2) / f }; };
+      var alive = {}; for (s0 = 1; s0 <= S; s0++) alive[s0] = pixOf(s0).length;
+      for (var it = 0; it < 4 * S; it++) {
+        var sm = 0, smA = 1e9; for (var key in alive) if (alive[key] < 0.6 * amed && alive[key] < smA) { smA = alive[key]; sm = +key; }
+        if (!sm) break;
+        var bestNb = 0, bestSc = 1e9, smPix = pixOf(sm);
+        for (var nbk in nb[sm]) { nbk = +nbk; if (!alive[nbk]) continue; var u2 = shape(smPix.concat(pixOf(nbk))); if (u2.len > 1.45 * mmed || u2.len / Math.max(u2.wid, 1) < 1.8) continue; var sc = Math.abs(u2.len / mmed - 1); if (sc < bestSc) { bestSc = sc; bestNb = nbk; } }
+        if (bestNb) { smPix.forEach(function (c) { own[c] = bestNb; }); alive[bestNb] += alive[sm]; for (var z in nb[sm]) { z = +z; if (z !== bestNb) { nb[bestNb][z] = 1; nb[z][bestNb] = 1; } } }
+        else smPix.forEach(function (c) { own[c] = 0; });
+        delete alive[sm];
+      }
+      var res = [];
+      for (var s = 1; s <= best.length; s++) {
+        var a = 0, sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, px = [], dk = 0, vn = 0, ct = 0;
+        for (i = 0; i < N; i++) { if (own[i] !== s) continue; x = i % bw + x0 - 1; y = ((i - i % bw) / bw) + y0 - 1; var p = y * w + x; px.push(p); a++; sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y; dk += MB.d[p]; if (m0[p]) vn++; var j4 = [i + 1, i - 1, i + bw, i - bw]; for (k = 0; k < 4; k++) if (own[j4[k]] && own[j4[k]] !== s) { ct++; break; } }
+        if (a < 10) continue;
+        var cx = sx / a, cy = sy / a, vxx = sxx / a - cx * cx, vyy = syy / a - cy * cy, vxy = sxy / a - cx * cy, th = 0.5 * Math.atan2(2 * vxy, vxx - vyy), co = Math.cos(th), sn = Math.sin(th), lo = 1e9, hi = -1e9, lo2 = 1e9, hi2 = -1e9;
+        px.forEach(function (p) { var xx = p % w - cx, yy = (p - p % w) / w - cy, u = xx * co + yy * sn, v = -xx * sn + yy * co; if (u < lo) lo = u; if (u > hi) hi = u; if (v < lo2) lo2 = v; if (v > hi2) hi2 = v; });
+        var len = hi - lo, wid = hi2 - lo2, mu = (lo + hi) / 2, mv = (lo2 + hi2) / 2;
+        res.push({ cx: (cx + mu * co - mv * sn) / f, cy: (cy + mu * sn + mv * co) / f, ang: th, len: len / f, wid: wid / f, a: a, px: px, dk: dk / a, vein: vn / a, fill: a / (len * Math.max(wid, 1)), touch: +(ct / Math.max(wid, 1)).toFixed(2) });
+      }
+      return res;
+    }
     var cons = mo.filter(function (q) { return q.len >= 0.55 * mmed && q.len <= 1.6 * mmed; });
     if (cons.length >= 8) cons.forEach(function (q) { q.shapeWing = true; });
     // коли крил за пластинкою знайдено кілька, великі плями жилок (усе скельце, злиплі купи, край скла) лише забирають час
@@ -1844,7 +1925,7 @@
         info.rotated = { angleDeg: +(((cd.ang * 180 / Math.PI) % 360 + 360) % 360).toFixed(1), upscale: 1 };
         lowRes(info);
         var rp = smallCi(grayOf(imageData), q.pts, info);
-        unclearMark(info, q);
+        unclearMark(info, q, cd);
         return { landmarks: rp, landmarksMeasure: rp, raceOk: false, reliable: false, info: info, box: null };
       }, function () { return null; }).then(function (r) { return r || noPts(); });
       return b ? withPts(b) : noPts();
@@ -1884,7 +1965,7 @@
         raceNote: 'Точки поставила мала мережа для дрібних крил: лише швидка перевірка.' };
       info.rotated = { angleDeg: +(((cd.ang * 180 / Math.PI) % 360 + 360) % 360).toFixed(1), upscale: 1 };
       lowRes(info);
-      var xs = smallCi(grayOf(imageData), q.pts, info); unclearMark(info, q); return { landmarks: xs, landmarksMeasure: xs, raceOk: false, reliable: false, info: info,
+      var xs = smallCi(grayOf(imageData), q.pts, info); unclearMark(info, q, cd); return { landmarks: xs, landmarksMeasure: xs, raceOk: false, reliable: false, info: info,
         box: [Math.min.apply(null, xs.map(function (p) { return p[0]; })), Math.min.apply(null, xs.map(function (p) { return p[1]; })), Math.max.apply(null, xs.map(function (p) { return p[0]; })), Math.max.apply(null, xs.map(function (p) { return p[1]; }))].map(Math.round) };
     }, function () { return null; });
   }
@@ -1918,7 +1999,7 @@
   //   var plan = BMAuto.manyPlan(imageData)            // [{cx, cy, ang, len, wid, a}] — ділянки-кандидати
   //   BMAuto.manyOne(imageData, plan[i]) -> Promise(r)  // у кожному воркері; r = результат крила або null; plan[i].wingLike оновлюється
   //   BMAuto.manyFinish(plan, results)                 // results[i] = { r, wingLike } у тому самому порядку → те саме, що detectMany
-  function manyPlan(imageData, opts) { opts = opts || {}; return wingCands(toGray(imageData), opts.maxWings || 60).map(function (c) { return { cx: c.cx, cy: c.cy, ang: c.ang, len: c.len, wid: c.wid, a: c.a, memb: !!c.memb, shapeWing: !!c.shapeWing, onSlide: !!c.onSlide, slideMed: c.slideMed || 0, primary: !!c.primary }; }); }
+  function manyPlan(imageData, opts) { opts = opts || {}; return wingCands(toGray(imageData), opts.maxWings || 60).map(function (c) { return { cx: c.cx, cy: c.cy, ang: c.ang, len: c.len, wid: c.wid, a: c.a, memb: !!c.memb, shapeWing: !!c.shapeWing, onSlide: !!c.onSlide, slideMed: c.slideMed || 0, primary: !!c.primary, touch: c.touch || 0 }; }); }
   function manyOne(imageData, cd, opts) {
     opts = opts || {}; var sub = {}; for (var k in opts) if (k !== 'onProgress' && k !== 'maxWings') sub[k] = opts[k];
     return ready().then(function () {
@@ -2139,7 +2220,7 @@
   api._diag = function (imageData) { return ready().then(nnReady).then(function () { var g0 = toGray(imageData); return diagMetrics(g0, nnDetect(g0)); }); };
   api._cirRefine = function (id, P) { return ready().then(smallReady).then(function () { return cirRefine(toGray(id), P); }); }; api._uncl = UNCL; api._smacc = SMACC; api._smallDetect = function (id, cd) { return ready().then(smallReady).then(function () { return smallDetect(toGray(id), cd); }); }; api.manyPlan = manyPlan; api.manyOne = manyOne; api.manyFinish = manyFinishApi; api.refReady = refReady; api._sub = function (keep) { return subsetModel(keep); };
   api._smallReady = function () { return smallReady(); }; api._smallForward = function (i) { return smallForward(i); };
-  api._wingCands = function (id) { return ready().then(function () { return wingCands(toGray(id), 30); }); }; api._rotDetect = function (id, cd, o) { return ready().then(function () { return rotDetect(id, cd, o || {}); }); };
+  api._wingCands = function (id) { return ready().then(function () { return wingCands(toGray(id), 60); }); }; api._rotDetect = function (id, cd, o) { return ready().then(function () { return rotDetect(id, cd, o || {}); }); };
   api._rotCrop = function (id, cd, a) { return rotCrop(id, cd, a); };
   api.ready = ready; api.detect = detect; api.indices = indices; api.classify = classify; api.analyze = analyze; api.colony = colony; api.detectMany = detectMany;
   // для діаграми канонічних змінних на сайті
