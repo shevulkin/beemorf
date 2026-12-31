@@ -391,7 +391,9 @@
     cam: '<path d="M4 8h3l2-2.5h6L17 8h3v11H4z"/><circle cx="12" cy="13.5" r="3.5"/>',
     pts: '<path d="M3 16C8 8 15 6 21 7"/><path d="M7 12l3 5m3-8 1 7m3-8-1 6"/><circle cx="7" cy="12" r="1.3"/><circle cx="10" cy="17" r="1.3"/><circle cx="13" cy="9" r="1.3"/><circle cx="14" cy="16" r="1.3"/><circle cx="17" cy="8" r="1.3"/><circle cx="16" cy="14" r="1.3"/>',
     res: '<path d="M4 20V4m0 16h16"/><path d="M8 16v-4m4 4V8m4 8v-6"/>',
-    box: '<path d="M3 7h7l2 2h9v10H3z"/><path d="M3 7V5h6l2 2"/>'
+    box: '<path d="M3 7h7l2 2h9v10H3z"/><path d="M3 7V5h6l2 2"/>',
+    img: '<rect x="3" y="5" width="18" height="14" rx="1.5"/><circle cx="9" cy="10" r="1.6"/><path d="M4 18l5-5 3 3 3-3 5 5"/>',
+    eye: '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/>'
   };
   function ico(k) { return '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">' + ICO[k] + '</svg>'; }
   function icoFlow() {
@@ -735,10 +737,10 @@
       (autoAvailable() ? '' : '<div class="callout">' + L('Модуль розпізнавання крила не завантажився. Оновіть сторінку.', 'The wing recognition module did not load. Reload the page.') + '</div>') +
       '<div class="drop" id="q-drop">' + ico('cam') + '<p><b>' + L('Перетягніть фото сюди', 'Drop photos here') + '</b><br><span class="small muted">' + (single() ? 'JPG або PNG, одне фото' : L('JPG або PNG, можна багато фото або цілу папку', 'JPG or PNG, many photos or a whole folder')) + '</span> <button type="button" class="hd-i" id="q-tips" title="Як фотографувати" aria-label="Як фотографувати">i</button></p>' +
       '<div class="btns" style="justify-content:center">' +
-      '<label class="btn primary">' + (single() ? 'Обрати фото крила' : L('Обрати фото', 'Choose photos')) + '<input type="file" accept="image/*"' + (single() ? '' : ' multiple') + ' id="q-file" hidden></label>' +
-      '<label class="btn"' + (single() ? ' style="display:none"' : '') + '>' + L('Вибрати папку', 'Choose folder') + '<input type="file" webkitdirectory directory multiple id="q-dir" hidden></label>' +
-      '<label class="btn">' + L('Зняти камерою', 'Use camera') + '<input type="file" accept="image/*" capture="environment" id="q-cam" hidden></label>' +
-      '<button class="btn" id="q-demo">' + L('Приклад', 'Example') + '</button>' +
+      '<label class="btn primary">' + ico('img') + (single() ? 'Обрати фото крила' : L('Обрати фото', 'Choose photos')) + '<input type="file" accept="image/*"' + (single() ? '' : ' multiple') + ' id="q-file" hidden></label>' +
+      '<label class="btn"' + (single() ? ' style="display:none"' : '') + '>' + ico('box') + L('Вибрати папку', 'Choose folder') + '<input type="file" webkitdirectory directory multiple id="q-dir" hidden></label>' +
+      '<label class="btn">' + ico('cam') + L('Зняти камерою', 'Use camera') + '<input type="file" accept="image/*" capture="environment" id="q-cam" hidden></label>' +
+      '<button class="btn" id="q-demo">' + ico('eye') + L('Приклад', 'Example') + '</button>' +
       '</div></div>' +
       '<details class="small q-tips"><summary><b>' + L('Як сфотографувати крило чи скельце телефоном', 'How to photograph a wing with a phone') + '</b></summary><ul>' +
       (single() ? '' : '<li>Можна ціле скельце: праві передні крила рядами в один бік, номер вулика внизу по центру. <button type="button" class="linkbtn" data-lay="1">Як розкласти</button></li>') +
