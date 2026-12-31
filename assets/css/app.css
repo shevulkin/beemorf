@@ -1517,3 +1517,4 @@ h1 .hd-i, h2 .hd-i { font-size: .55em; vertical-align: .2em; }
 .btn[disabled], .btn.disabled { background: var(--line); color: var(--muted); border-color: transparent; opacity: .7; }
 .btn .ico { width: 18px; height: 18px; stroke: currentColor; flex: none; }
 .btn.primary .ico { stroke: var(--accent); }
+.q-ex { text-align: center; margin: .4rem 0 0; }
