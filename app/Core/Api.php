@@ -1290,7 +1290,7 @@ class Api
                     (SELECT COUNT(*) FROM apiaries a WHERE a.user_id = u.id) AS n_apiaries
              FROM users u WHERE u.is_test = 0 AND (u.email LIKE ? OR u.name LIKE ?)
              ORDER BY (u.access = \'pending\' AND u.access_requested_at IS NOT NULL OR u.ext_requested_at IS NOT NULL AND u.role = \'amateur\') DESC, u.id DESC LIMIT 500', [$q, $q]),
-            'closed' => Auth::closed()]);
+            'closed' => Auth::closed(), 'auto_basic' => Auth::autoBasic()]);
     }
 
     /** Додати людину заздалегідь за поштою (наприклад, керівника чи науковця): роль діє з першого входу через Google. */

@@ -1569,3 +1569,16 @@ body.pg-center > main#view { display: flex; flex-direction: column; justify-cont
 /* 1.50.3: ряд кроків ближче до ширини речення над ним; речення без самотнього слова в кінці. */
 .hm-train { text-wrap: balance; }
 @media (min-width: 761px) { body.pg-center .ico-flow { width: 100%; max-width: 46rem; box-sizing: border-box; } }
+
+/* 1.50.4: результат одного крила - картка з числами, окремо «Порівняння з расами» */
+.q-cmp h4 { margin: 0 0 .25rem; font-size: 1rem; font-weight: 500; }
+.q-cmp > p.small { margin: 0 0 .5rem; }
+.q-cmp-t { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.q-cmp-t th, .q-cmp-t td { padding: .35rem .3rem; border-bottom: 1px solid var(--line); text-align: left; font-weight: 400; }
+.q-cmp-t thead th { font-size: .8rem; color: var(--muted, #6b6b6b); }
+.q-cmp-t tbody th { font-weight: 500; }
+.q-cmp-t td:nth-child(2), .q-cmp-t th:nth-child(2) { white-space: nowrap; }
+.q-cmp-t td:last-child, .q-cmp-t th:last-child { text-align: right; white-space: nowrap; }
+.q-cmp-more { margin-top: .5rem; }
+.q1 .q-coords-d { margin-top: .5rem; }
+.q1 .q-coords-d summary { font-size: .88rem; color: var(--accent-d, #8a5a00); }
