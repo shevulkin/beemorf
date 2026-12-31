@@ -130,6 +130,7 @@ class Api
                 array_shift($mm);
                 // Закритий тест: без схвалення відкриті лише вхід/вихід, свій профіль і запит на доступ.
                 if (!in_array($fn, self::OPEN, true)) Auth::requireAccess();
+                if (isset(Tier::ROUTES[$fn])) Tier::require(Tier::ROUTES[$fn]);   // 1.50.0: базова / розширена версія
                 if ($fn === 'resultOpen') { self::resultOpen($mm[0]); return; }   // код посилання - рядок, не число
                 if (isset(Trail::WATCH[$fn]) && $method === 'POST') Trail::begin($fn, array_map('intval', $mm));   // «було / стало» для журналу
                 self::$fn(...array_map('intval', $mm));
@@ -157,8 +158,8 @@ class Api
         $canTest = $real && $real['role'] === 'admin';
         json_response(['ok' => true, 'user' => $u, 'csrf' => Security::token(),
             'expired' => Auth::$expiredNow,
-            'closed' => Auth::closed(), 'access' => Auth::hasAccess(), 'guest_single' => Auth::guestSingle(),
-            'access_pending' => Auth::isAdmin() ? (int)DB::val("SELECT COUNT(*) FROM users WHERE access = 'pending' AND access_requested_at IS NOT NULL AND blocked = 0") : 0,
+            'closed' => Auth::closed(), 'access' => Auth::hasAccess(), 'guest_single' => Auth::guestSingle(), 'tier' => $u ? Tier::info() : null,
+            'access_pending' => Auth::isAdmin() ? (int)DB::val("SELECT COUNT(*) FROM users WHERE (access = 'pending' AND access_requested_at IS NOT NULL OR role = 'amateur' AND ext_requested_at IS NOT NULL AND access <> 'rejected') AND blocked = 0 AND is_test = 0") : 0,
             'google' => GoogleAuth::configured(),
             'test' => $test, 'can_test' => $canTest,
             'notice' => Settings::get('notice'), 'orders_on' => Orders::enabled(),
@@ -188,12 +189,21 @@ class Api
         json_response(['ok' => true]);
     }
 
-    /** Запит на доступ у закритому тесті: коротко хто ви і навіщо. */
+    /** Запит на доступ у закритому тесті: коротко хто ви і навіщо. 1.50.0: з доступом - запит на розширену версію. */
     private static function accessRequest(): void
     {
         $u = Auth::require();
-        if ($u['access'] === 'approved') json_response(['ok' => true, 'access' => 'approved']);
         $note = str_in(input(), 'note', 500);
+        if (Auth::hasAccess()) {
+            if (Tier::isExt($u)) json_response(['ok' => true, 'access' => 'approved', 'ext' => true]);
+            $first = empty($u['ext_requested_at']);
+            if (!$first) json_response(['ok' => true, 'access' => 'approved', 'ext_requested' => true]);   // поки чекає попередня - повторно не подаємо
+            DB::update('users', ['ext_requested_at' => now(), 'ext_note' => $note, 'ext_rejected_at' => null], 'id = ?', [$u['id']]);
+            self::audit('access.ext', 'user:' . $u['id'], $u['email']);
+            $recent = (int)DB::val("SELECT COUNT(*) FROM audit_log WHERE action = 'mail.sent' AND target = ? AND created_at >= NOW() - INTERVAL 10 MINUTE", ['user:' . $u['id']]);
+            if (!$recent && $first) Mailer::accessRequest(['id' => $u['id'], 'name' => $u['name'], 'email' => $u['email'], 'access_note' => 'Заявка на Pro. ' . (string)$note, 'access_rejected_at' => null], false);
+            json_response(['ok' => true, 'access' => 'approved', 'ext_requested' => true]);
+        }
         $again = $u['access'] === 'rejected'; // відхилений може попросити ще раз: запит знову «чекає», адмін бачить дату відмови
         DB::update('users', ['access' => 'pending', 'access_note' => $note,
                              'access_requested_at' => $again ? now() : ($u['access_requested_at'] ?: now())], 'id = ?', [$u['id']]);
@@ -389,8 +399,8 @@ class Api
         $u = Auth::require();
         $in = input();
         $purpose = ($in['purpose'] ?? 'O') === 'P' ? 'P' : 'O';
-        if ($purpose === 'P' && !Auth::isFull()) {
-            throw new InvalidArgumentException('Племінне дослідження (P) доступне селекціонерам. Оберіть ознайомче (O).');
+        if ($purpose === 'P' && !Tier::can('submit')) {
+            api_error('Племінне дослідження (P) доступне в Pro. Оберіть ознайомче (O) або подайте заявку на Pro.', 403, ['code' => 'tier', 'feature' => 'submit']);
         }
         $date = str_in($in, 'date', 10);
         if ($date !== null && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) throw new InvalidArgumentException('Дата у форматі РРРР-ММ-ДД.');
@@ -493,7 +503,7 @@ class Api
     {
         $u = Auth::require();
         $s = self::own('samples', $id, $u);
-        if (!Auth::isFull()) throw new InvalidArgumentException('Подавати проби в базу можуть селекціонери.');
+        Tier::require('submit');
         $n = (int)DB::val('SELECT COUNT(*) FROM wings WHERE sample_id = ?', [$id]);
         $unmarked = (int)DB::val('SELECT COUNT(*) FROM wings WHERE sample_id = ? AND landmarks IS NULL AND excluded = 0', [$id]);
         if ($n === 0) throw new InvalidArgumentException('У пробі немає жодного крила.');
@@ -1272,13 +1282,13 @@ class Api
     {
         self::admin();
         $q = '%' . trim((string)($_GET['q'] ?? '')) . '%';
-        json_response(['ok' => true, 'roles' => array_diff_key(Auth::ROLE_NAMES, array_flip(Auth::HIDDEN)), 'roles_all' => Auth::ROLE_NAMES, 'role_help' => Auth::ROLE_HELP, 'me' => (int)Auth::user()['id'], 'items' => DB::all(
-            'SELECT u.id, u.email, u.name, u.role, u.access, u.access_note, u.access_requested_at, u.access_rejected_at, u.blocked, u.created_at, u.last_login_at, u.google_sub IS NOT NULL AS has_google,
+        json_response(['ok' => true, 'roles' => Auth::ROLE_NAMES, 'roles_all' => Auth::ROLE_NAMES, 'role_help' => Auth::ROLE_HELP, 'me' => (int)Auth::user()['id'], 'items' => DB::all(
+            'SELECT u.id, u.email, u.name, u.role, u.access, u.access_note, u.access_requested_at, u.ext_requested_at, u.ext_note, u.access_rejected_at, u.blocked, u.created_at, u.last_login_at, u.google_sub IS NOT NULL AS has_google,
                     (SELECT COUNT(*) FROM samples s WHERE s.user_id = u.id) AS n_samples,
                     (SELECT COUNT(*) FROM wings w WHERE w.user_id = u.id) AS n_wings,
                     (SELECT COUNT(*) FROM apiaries a WHERE a.user_id = u.id) AS n_apiaries
              FROM users u WHERE u.is_test = 0 AND (u.email LIKE ? OR u.name LIKE ?)
-             ORDER BY u.access = \'pending\' AND u.access_requested_at IS NOT NULL DESC, u.id DESC LIMIT 500', [$q, $q]),
+             ORDER BY (u.access = \'pending\' AND u.access_requested_at IS NOT NULL OR u.ext_requested_at IS NOT NULL AND u.role = \'amateur\') DESC, u.id DESC LIMIT 500', [$q, $q]),
             'closed' => Auth::closed()]);
     }
 
@@ -1307,9 +1317,9 @@ class Api
         if (isset($in['role'])) {
             if (!in_array($in['role'], Auth::ROLES, true)) throw new InvalidArgumentException('Невідома роль.');
             if ($id === (int)$me['id'] && $in['role'] !== 'admin') throw new InvalidArgumentException('Не можна зняти роль адміністратора із себе.');
-            // 1.45.2: прихованої ролі («Селекціонер») нікому нової не даємо; у кого вона вже є - лишається.
-            if (in_array($in['role'], Auth::HIDDEN, true) && $u['role'] !== $in['role']) throw new InvalidArgumentException('Цю роль приховано. Оберіть «Користувач».');
+            // 1.50.0: «Селекціонер» знову доступний - це розширена версія. Дали її - запит на розширену знято.
             $data['role'] = $in['role'];
+            if ($in['role'] !== 'amateur') $data['ext_requested_at'] = null;
         }
         if (isset($in['access'])) {
             if (!in_array($in['access'], ['pending', 'approved', 'rejected'], true)) throw new InvalidArgumentException('Невідомий стан доступу.');
@@ -1317,6 +1327,7 @@ class Api
             $data['access'] = $in['access'];
             if ($in['access'] === 'rejected') $data['access_rejected_at'] = now();
         }
+        if (($in['ext'] ?? '') === 'reject') { $data['ext_requested_at'] = null; $data['ext_rejected_at'] = now(); }   // 1.50.0: заявку на Pro відхилено
         if (isset($in['blocked'])) {
             if ($id === (int)$me['id']) throw new InvalidArgumentException('Не можна заблокувати себе.');
             $data['blocked'] = $in['blocked'] ? 1 : 0;

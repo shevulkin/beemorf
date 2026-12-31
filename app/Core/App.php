@@ -36,7 +36,7 @@ class App
     {
         if (Schema::ready() && !Auth::hasAccess() && !Auth::guestSingle()) {
             http_response_code(403); header('Content-Type: text/plain; charset=utf-8'); header('Cache-Control: no-store');
-            exit('Сайт у закритому тестуванні.');
+            exit('Потрібен вхід.');
         }
         $p = BEEMORF_ROOT . '/assets/data/' . $file;
         if (!is_file($p)) { http_response_code(404); exit; }

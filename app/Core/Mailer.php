@@ -49,6 +49,9 @@ class Mailer
 
     private static function absUrl(string $path): string
     {
+        // 1.50.0 (перевірка безпеки): у листах адреса сайту з налаштувань (public_url), а не із заголовка Host, який підставляє клієнт.
+        $pub = (string)cfg('public_url');
+        if ($pub !== '' && cfg('env') !== 'dev') return rtrim($pub, '/') . '/' . ltrim(preg_replace('#^' . preg_quote(rtrim(base_url(''), '/'), '#') . '#', '', base_url($path)), '/');
         $host = $_SERVER['HTTP_HOST'] ?? '';
         $https = ($_SERVER['HTTPS'] ?? '') === 'on' || ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https';
         $b = base_url($path);
@@ -60,6 +63,7 @@ class Mailer
         if (Auth::testMode()) return false;   // тестовий режим листів не надсилає
         $host = preg_replace('/[^a-z0-9.\-]/i', '', (string)($_SERVER['HTTP_HOST'] ?? 'localhost')) ?: 'localhost';
         $host = preg_replace('/:\d+$/', '', $host);
+        if (($ph = parse_url((string)cfg('public_url'), PHP_URL_HOST)) && cfg('env') !== 'dev') $host = $ph;   // 1.50.0: не з заголовка Host
         $from = (string)cfg('mail_from', 'noreply@' . $host);
         $headers = "From: BeeMorf <$from>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n";
         $ok = false;

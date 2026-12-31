@@ -16,13 +16,13 @@ class Auth
 {
     public const ROLES = ['amateur', 'pro', 'scientist', 'expert', 'admin'];
     // Видимі назви ролей: лише тут (сайт бере їх з /me і /admin/users). Внутрішні коди не змінюються.
-    public const ROLE_NAMES = ['amateur' => 'Користувач', 'pro' => 'Селекціонер', 'scientist' => 'Науковець', 'expert' => 'Керівник', 'admin' => 'Адміністратор'];
+    public const ROLE_NAMES = ['amateur' => 'Користувач', 'pro' => 'Pro', 'scientist' => 'Науковець', 'expert' => 'Керівник', 'admin' => 'Адміністратор'];
     public const ROLE_NAMES_EN = ['amateur' => 'User', 'pro' => 'Breeder', 'scientist' => 'Researcher', 'expert' => 'Supervisor', 'admin' => 'Administrator'];
     /** Одне речення: що ця роль може (адмінка, біля вибору ролі). */
     public const ROLE_HELP = [
-        'amateur'   => 'Фото крил, результат і свій кабінет: пасіки, сімʼї, проби. Простий екран без зайвих полів.',
-        'pro'       => 'Усе, що Користувач, плюс усі ознаки методики, вимірювання тіла, висновок і подання проб у базу.',
-        'scientist' => 'Як Селекціонер для своїх даних, плюс робота лабораторії: бачить замовлення, приймає зразки, бере й виконує дослідження. Що саме - у «Права ролей».',
+        'amateur'   => 'Базова версія: фото крил, результат і свій кабінет (пасіки, сімʼї, проби).',
+        'pro'       => 'Усе, що Користувач, плюс те, що в Налаштуваннях позначено «Лише в Pro» (ознаки тіла, хоботок, висновок, бланки, вивантаження).',
+        'scientist' => 'Як Pro для своїх даних, плюс робота лабораторії: бачить замовлення, приймає зразки, бере й виконує дослідження. Що саме - у «Права ролей».',
         'expert'    => 'Бачить подані проби всіх, підтверджує або повертає з поясненням, приймає проби до еталонної бази, видає результати. Може й сам виконувати дослідження; тоді підтверджує інший.',
         'admin'     => 'Усе на сайті: люди, доступи, налаштування, норми рас. Може й сам виконувати дослідження; тоді підтверджує інший.',
     ];
@@ -31,7 +31,7 @@ class Auth
     /** Повний протокол для своїх даних: проби P, подання в базу. */
     public const FULL = ['pro', 'scientist', 'expert', 'admin'];
     /** 1.45.2 (Євген, 30.12): ролі, яких не пропонуємо при виборі. З коду й бази не видаляємо, щоб можна було повернути. */
-    public const HIDDEN = ['pro'];
+    public const HIDDEN = [];   // 1.50.0: «Селекціонер» = розширена версія, знову доступний
     public static function roleName(string $role, string $lang = 'uk'): string
     {
         return ($lang === 'en' ? self::ROLE_NAMES_EN : self::ROLE_NAMES)[$role] ?? $role;
@@ -92,7 +92,7 @@ class Auth
         return self::$user;
     }
 
-    private const COLS = 'id, email, name, position, picture, role, access, access_note, access_requested_at, access_rejected_at, ui_mode, created_at, is_test';
+    private const COLS = 'id, email, name, position, picture, role, access, access_note, access_requested_at, access_rejected_at, ext_requested_at, ext_rejected_at, ui_mode, created_at, is_test';
 
     /** Хто справді увійшов (у тестовому режимі - адміністратор, не тестова особа). */
     public static function real(): ?array { self::user(); return self::$real; }
@@ -126,6 +126,8 @@ class Auth
     /** Закритий тест (налаштування closed_test): інструменти лише для схвалених. */
     public static function closed(): bool { return Settings::get('closed_test') === '1'; }
     /** Під час закритого тесту гість може перевірити одне крило (налаштування guest_single). */
+    /** 1.50.0: кожен, хто увійшов через Google, одразу має базову версію (налаштування auto_basic). */
+    public static function autoBasic(): bool { return Settings::get('auto_basic') !== '0'; }
     public static function guestSingle(): bool { return self::closed() && Settings::get('guest_single') === '1'; }
 
     /** Чи можна користуватися інструментами. Науковець, керівник і адмін мають доступ завжди. */
@@ -133,6 +135,7 @@ class Auth
     {
         if (!self::closed()) return true;
         $u = self::user();
+        if ($u !== null && self::autoBasic() && $u['access'] !== 'rejected') return true;   // 1.50.0: базова версія всім, хто увійшов
         return $u !== null && ($u['access'] === 'approved' || in_array($u['role'], self::STAFF, true));
     }
 
@@ -140,8 +143,8 @@ class Auth
     {
         if (self::hasAccess()) return;
         $u = self::user();
-        api_error(!$u ? 'Сайт у закритому тестуванні. Увійдіть через Google і надішліть запит на доступ.'
-            : ($u['access'] === 'rejected' ? 'Запит на доступ відхилено.' : 'Сайт у закритому тестуванні. Доступ відкриється, щойно адміністратор схвалить ваш запит.'), 403);
+        api_error(!$u ? (self::autoBasic() ? 'Увійдіть через Google.' : 'Увійдіть через Google і надішліть запит на доступ.')
+            : ($u['access'] === 'rejected' ? 'Запит на доступ відхилено.' : 'Доступ відкриється, щойно адміністратор схвалить ваш запит.'), 403);
     }
 
     /** Керівник (код expert) або адмін: рецензії, підтвердження, еталонна база. */
@@ -184,12 +187,12 @@ class Auth
             $role = 'amateur';   // 1.45.2: нові люди - завжди «Користувач» («Селекціонер» прихований)
             $id = DB::insert('users', [
                 'email' => $p['email'], 'google_sub' => $p['sub'], 'name' => $p['name'], 'picture' => $p['picture'],
-                'role' => $role, 'access' => self::closed() ? 'pending' : 'approved',
+                'role' => $role, 'access' => self::closed() && !self::autoBasic() ? 'pending' : 'approved',
                 // Вхід у закритому тесті - це вже запит: адмін бачить його одразу, навіть якщо людина не натисне «Попросити доступ».
-                'access_requested_at' => self::closed() ? now() : null, 'ui_mode' => $role === 'pro' ? 'full' : 'simple', 'created_at' => now(),
+                'access_requested_at' => self::closed() && !self::autoBasic() ? now() : null, 'ui_mode' => $role === 'pro' ? 'full' : 'simple', 'created_at' => now(),
             ]);
         }
-        if (!$u && self::closed() && !in_array($p['email'], array_map('mb_strtolower', (array)cfg('admin_emails', [])), true)) {
+        if (!$u && self::closed() && !self::autoBasic() && !in_array($p['email'], array_map('mb_strtolower', (array)cfg('admin_emails', [])), true)) {
             Mailer::accessRequest(['id' => $id, 'name' => $p['name'], 'email' => $p['email']]);
         }
         // Перший адміністратор: пошти з config.local.php → admin_emails.

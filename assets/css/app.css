@@ -1530,3 +1530,26 @@ h1 .hd-i, h2 .hd-i { font-size: .55em; vertical-align: .2em; }
 @media (max-width: 700px) { .hero-act { flex-direction: row; align-items: center; } .hero-act .btn.big { width: auto; } }
 .inst { max-width: 30rem; margin-left: auto; margin-right: auto; }
 .ico-flow { max-width: 30rem; margin-left: auto; margin-right: auto; }
+/* 1.50.0: на сторінці з великою кнопкою входу вхід у шапці не дублюємо. */
+body.pg-login #nav a:has(.nav-login) { display: none; }
+.btn-login { gap: .5rem; }
+.btn-login svg { width: 18px; height: 18px; }
+/* 1.50.0: позначка Pro біля закритого в базовій версії. */
+.pro-tag { display: inline-block; font-size: .62rem; font-weight: 700; letter-spacing: .03em; line-height: 1; padding: .18rem .34rem; border-radius: 4px;
+  background: var(--accent); color: #fff; vertical-align: .12em; margin-left: .25rem; }
+.pro-list { margin: .3rem 0 .7rem 1.1rem; padding: 0; }
+.pro-list li { margin: .15rem 0; }
+/* 1.50.0 (Євген: «занадто жирним… болять очі», «навіть менше, не так навʼязливо»): заголовки лише підписують, де людина. */
+h1, .hero h1, .hero-top h1, .gate-hero h1 { font-size: clamp(1.25rem, 1.05rem + .55vw, 1.5rem); font-weight: 500; letter-spacing: -.005em; color: #3b3b3b; line-height: 1.2; margin: .3rem 0 .7rem; }
+h2 { font-size: clamp(1.05rem, 1rem + .2vw, 1.15rem); font-weight: 500; letter-spacing: 0; color: #3b3b3b; }
+h3 { font-weight: 600; color: #3b3b3b; }
+h1.smp-h { font-size: 1.1rem; font-weight: 500; }
+.btn { font-weight: 500; }
+.hero-note b, .callout b { font-weight: 600; }
+/* 1.50.0: рядок © завжди внизу вікна (коротка сторінка - внизу екрана, довга - після вмісту); версії праворуч, не накладаються. */
+body { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; }
+body > main#view { flex: 1 0 auto; width: 100%; box-sizing: border-box; }
+footer.foot { padding: .9rem 9.5rem calc(.9rem + var(--safe-b)); }
+@media (max-width: 760px) { footer.foot { padding: .7rem 1rem calc(6rem + var(--safe-b)); } }
+body > main#view { padding-bottom: 1.5rem; }
+.btn.primary, .btn.g-btn, .btn.btn-google { font-weight: 500; }

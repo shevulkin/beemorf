@@ -10,7 +10,7 @@ declare(strict_types=1);
  */
 class Schema
 {
-    public const VERSION = 22;
+    public const VERSION = 23;
 
     public static function createAll(): void
     {
@@ -350,6 +350,19 @@ class Schema
         self::addColumn('audit_log', 'new_val', "MEDIUMTEXT NULL AFTER old_val");
         self::addColumn('audit_log', 'app_ver', "VARCHAR(80) NULL AFTER new_val");
         self::addIndex('audit_log', 'k_audit_sample', '(sample_id)');
+        // v23 (1.50.0): заявка на розширену версію. Лише нові колонки. Хто мав доступ до 1.50.0 (схвалений «Користувач»),
+        // отримує «Селекціонер» (розширену), щоб права не зменшились; один раз, позначка в meta, запис у журналі.
+        self::addColumn('users', 'ext_requested_at', "DATETIME NULL AFTER access_rejected_at");
+        self::addColumn('users', 'ext_note', "VARCHAR(500) NULL AFTER ext_requested_at");
+        self::addColumn('users', 'ext_rejected_at', "DATETIME NULL AFTER ext_note");
+        if (!DB::val("SELECT v FROM meta WHERE k = 'tier_grandfathered'")) {
+            $ids = DB::all("SELECT id, email FROM users WHERE role = 'amateur' AND access = 'approved' AND is_test = 0");
+            foreach ($ids as $r) {
+                DB::query("UPDATE users SET role = 'pro' WHERE id = ?", [$r['id']]);
+                DB::query("INSERT INTO audit_log (user_id, action, target, details, created_at) VALUES (NULL, 'user.tier.keep', ?, ?, ?)", ['user:' . $r['id'], $r['email'] . ' Користувач → Pro (права до 1.50.0 збережено)', now()]);
+            }
+            DB::query("REPLACE INTO meta (k, v) VALUES ('tier_grandfathered', ?)", [now() . ' ' . count($ids)]);
+        }
         DB::query("REPLACE INTO meta (k, v) VALUES ('schema_version', ?)", [(string)self::VERSION]);
     }
 

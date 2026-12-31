@@ -353,7 +353,7 @@ class Orders
     {
         $u = Auth::require();
         if (!self::enabled()) api_error('Замовлення висновку поки вимкнено.', 403);
-        if (!self::canOrder()) api_error('Замовити висновок може Користувач або Селекціонер.', 403);
+        if (!self::canOrder()) api_error('Замовити висновок може Користувач або Pro.', 403);
         $in = input();
         // Кілька сімей: кожна сімʼя - своя проба. Перша - основна (orders.sample_id, як було до 1.21).
         $sids = array_values(array_unique(array_filter(array_map('intval', array_merge([(int)($in['sample_id'] ?? 0)], (array)($in['sample_ids'] ?? []))))));

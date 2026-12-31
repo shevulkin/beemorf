@@ -39,10 +39,11 @@
     clearTimeout(toast._t); toast._t = setTimeout(function () { t.className = ''; }, err ? 5000 : 2500);
   }
   function fail(e) {
+    if (e && e.status === 403 && e.code === 'tier') { if (S.tier) S.tier.requested = !!(e.data && e.data.requested); proPop(e.data && e.data.feature); return; }
     if (e && e.status === 401) { S.me = null; nav(); location.hash = '#/login'; if (e.message) toast(e.message, true); return; }
     toast(e && e.message ? e.message : 'Помилка', true);
   }
-  function set(html) { $view.innerHTML = html; helpI($view); window.scrollTo(0, 0); }
+  function set(html) { $view.innerHTML = html; helpI($view); document.body.classList.toggle('pg-login', !!$view.querySelector('.btn-login')); window.scrollTo(0, 0); }
   /* 1.49.0 (Євген: «текст заховати, поки не натиснув почитати»): підказки під полями форм і підзаголовок під h1
      згортаються в «i» біля підпису; натискання показує той самий текст. Підказки з посиланнями чи кнопками лишаються як є. */
   function helpI(root) {
@@ -92,6 +93,27 @@
   var FAKE_UI = /[?&]bmtest\b/.test(location.search) && (location.search.match(/[?&]bmui=(\w+)/) || [])[1];
   var FAKE_ROLE = /[?&]bmtest\b/.test(location.search) && (location.search.match(/[?&]bmrole=(\w+)/) || [])[1];
   var role = function () { return S.me ? (FAKE_ROLE || S.me.role) : null; };
+  /* 1.50.0 (Євген: «Pro напишемо просто»; заявку подають, підтверджує адміністратор): закрите в базовій версії видно з позначкою Pro,
+     натискання відкриває вікно з тим, що дає Pro, і заявкою (телефон і навіщо - необовʼязково). Перевіряє сервер (Tier.php). */
+  function locked(f) { return !!(S.me && S.tier && S.tier.locked.indexOf(f) >= 0); }
+  function proTag() { return ' <span class="pro-tag">Pro</span>'; }
+  function proBtn(label, f) { return '<button type="button" class="btn" data-pro="' + (f || '') + '">' + label + proTag() + '</button>'; }
+  function proPop(f) {
+    var t = S.tier || { names: {}, locked: [] }, names = t.locked.map(function (k) { return t.names[k]; }).filter(Boolean);
+    var h = '<p>' + (f && t.names[f] ? '<b>' + esc(t.names[f]) + '</b> - у версії Pro.' : 'У версії Pro є більше.') + ' Pro відкриває адміністратор після заявки.</p>' +
+      (names.length ? '<ul class="pro-list">' + names.map(function (n) { return '<li>' + esc(n) + '</li>'; }).join('') + '</ul>' : '');
+    if (!t.requested && t.rejected) h += '<div class="callout">Попередню заявку відхилено ' + esc(String(t.rejected).slice(0, 10)) + '. Можна подати ще раз.</div>';
+    if (t.requested) h += '<div class="callout info"><b>Заявку надіслано.</b> Адміністратор відповість, щойно розгляне. Повторно подавати не треба.</div>';
+    else h += '<form id="pro-f"><div class="field"><label>Телефон (необовʼязково)</label><input name="phone" maxlength="40" inputmode="tel" autocomplete="tel"></div>' +
+      '<div class="field"><label>Навіщо Pro (необовʼязково)</label><textarea name="why" maxlength="400" rows="2"></textarea></div>' +
+      '<div class="btns"><button class="btn primary" type="submit">Подати заявку</button></div></form>';
+    alertBox('Pro', h);
+    var fm = qs('#pro-f'); if (!fm) return;
+    fm.addEventListener('submit', function (e) { e.preventDefault(); var v = formData(fm), b = fm.querySelector('button'); b.disabled = true;
+      var note = [v.phone ? 'Телефон: ' + v.phone : '', v.why || ''].filter(Boolean).join('. ');
+      BMApi.post('/access/request', { note: note }).then(function () { if (S.tier) S.tier.requested = true; fm.outerHTML = '<div class="callout info"><b>Заявку надіслано.</b> Адміністратор відповість, щойно розгляне.</div>'; })
+        .catch(function (er) { b.disabled = false; fail(er); }); });
+  }
   var isPro = function () { return ['pro', 'scientist', 'expert', 'admin'].indexOf(role()) >= 0; };
   var isExpert = function () { return ['expert', 'admin'].indexOf(role()) >= 0; };
   var isStaff = function () { return ['scientist', 'expert', 'admin'].indexOf(role()) >= 0; };
@@ -146,11 +168,12 @@
     return '<img class="hero-logo lg-l" src="' + b + 'logo' + sx + '.svg" alt="' + (en ? 'BeeMorf: honey bee morphometrics' : 'BeeMorf: морфометрія бджоли') + '" width="400" height="207">' +
       '<img class="hero-logo lg-d" src="' + b + 'logo-dark' + sx + '.svg" alt="" width="400" height="207">';
   }
-  var GATE_NOTE = 'Закрите тестування: щоб завантажувати фото, <b>увійдіть</b> через Google і попросіть доступ.';
+  // 1.50.0 (Євген: «зробимо вже як бойовий… написи «закрите тестування» не подобаються»): гостеві замість бежевого рядка - одна кнопка входу.
+  function loginBtn() { return '<a class="btn primary big btn-login" href="' + loginHref() + '">' + (S.google ? googleIcon() + ' ' : '') + 'Увійти через Google</a>'; }
   function gatePitch() {
     // 1.25.1: логотип уже в шапці, вхід один («Увійти» в меню), тому тут лише заголовок, одне речення й рядок про тест.
     return '<section class="hero hero-top gate-hero"><h1>Морфометрія бджоли за фото крила</h1>' +
-      '<p class="hero-note">' + GATE_NOTE + '</p>' + verTag() + '</section>' +
+      '<div class="btns hero-act">' + loginBtn() + '</div></section>' +
       // 1.49.5 (Євген): гостеві - заголовок, рядок про вхід і чотири піктограми; ні крила, ні «Почитати».
       icoFlow();
   }
@@ -165,8 +188,8 @@
   function accessGate() {
     var u = S.me;
     if (!u) { set(gatePitch()); gateDemo(); return; }
-    var h = '<h1>Сайт у закритому тестуванні</h1><div class="card">' +
-      '<p>Ми перевіряємо точність розпізнавання крил, тому зараз BeeMorf доступний лише учасникам тестування.</p>';
+    var h = '<h1>Доступ до BeeMorf</h1><div class="card">' +
+      '<p>Доступ відкриває адміністратор. Напишіть коротко про себе, і ми відповімо.</p>';
     if (u.access === 'rejected') h += '<div class="callout">Попередній запит на доступ відхилено' + (u.access_rejected_at ? ' ' + esc(u.access_rejected_at.slice(0, 16)) : '') +
       '. Якщо щось змінилось, напишіть коротко про себе й попросіть ще раз.</div>' + accForm('Попросити доступ ще раз');
     else if (u.access_requested_at && u.access_note == null) h += '<div class="callout info"><b>Запит отримано</b> ' + esc(u.access_requested_at.slice(0, 16)) +
@@ -260,6 +283,7 @@
       more.push(['#/settings', 'Налаштування']);
       if (isStaff() || OUTN || OUTREJ || OUTWAIT) more.push(['#/outbox', 'Чекає надсилання']);   // пасічникові - лише коли щось справді чекає
       more.push([PUB('help'), 'Довідка']);
+      if (!standalone()) more.push(['#install', 'Встановити застосунок']);   // 1.50.0 (Євген): не карткою посеред головної, а пунктом меню
       more.push(['#/logout', 'Вийти']);
     } else {
       items.push([PUB('help'), L('Довідка', 'Help')]);
@@ -296,10 +320,9 @@
     var gate = S.closed && !S.access, one = gate && S.guestSingle, act = '', sub = '', note = '', UAc = country() === 'UA';
     if (!gate) act = '<a class="btn primary big" href="' + PUB('quick') + '">Завантажити фото крил</a>';
     else if (one) { act = '<a class="btn primary big" href="' + PUB('quick') + '">Перевірити одне крило</a>';
-      note = 'Закрите тестування: без входу можна перевірити одне крило.'; }
-    else if (!S.me) note = GATE_NOTE;
-    else { act = '<a class="btn primary big" href="#/quick">Попросити доступ</a>';
-      note = 'Закрите тестування: фото завантажують учасники тесту.'; }
+      sub = S.me ? '' : loginBtn(); }
+    else if (!S.me) act = loginBtn();
+    else act = '<a class="btn primary big" href="#/quick">Попросити доступ</a>';
     if (S.me && !gate) sub = '<a class="btn big" href="#/cabinet">Мій кабінет</a>';
     // 1.49.5 (Євген: «Почитати взагалі не про що… не має цього бути»): опис прибрано з головної; 19 точок, фото, результат і методика - у «Довідці» та «Параметрах і джерелах».
     // 1.49.0 (Євген, 31.12: «на сайті мають бути тільки дії… текст заховати, поки не натиснув почитати»; «краще по картинках»):
@@ -310,7 +333,6 @@
       (act || sub ? '<div class="btns hero-act">' + act + sub + '</div>' : '') + '</section>' +
       '<p class="small hm-train" id="hm-train" hidden></p>' +
       icoFlow() +
-      installBlock() +
       ''
     );
     bindInstall(); trainLine();
@@ -381,9 +403,14 @@
     var t = [['cam', 'Фото крила'], ['pts', '19 точок'], ['res', 'Результат'], ['box', 'Кабінет']];
     return '<ol class="ico-flow">' + t.map(function (x) { return '<li>' + ico(x[0]) + '<span>' + x[1] + '</span></li>'; }).join('') + '</ol>';
   }
+  function standalone() { return !!(window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone); }
+  function installNow() {
+    if (S.installEvt) { S.installEvt.prompt(); S.installEvt.userChoice.then(function () { S.installEvt = null; nav(); }); return; }
+    var ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    alertBox('Встановити застосунок', ios ? '<p>У Safari натисніть «Поділитися» ⬆, потім «На початковий екран».</p>' : '<p>Відкрийте меню браузера (⋮) і оберіть «Встановити застосунок» або «Додати на головний екран».</p>');
+  }
   function installBlock() {
-    var standalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone;
-    if (standalone) return '';
+    if (standalone()) return '';
     var ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
     // Компактний рядок, другорядна кнопка: не сперечається з головною дією сторінки.
     var ic = '<span class="inst-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v7m-3-3 3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 18.5h4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>';
@@ -409,7 +436,7 @@
       (S.google
         ? '<a class="btn btn-google big" href="' + BMApi.base + 'auth/google">' + googleIcon() + 'Увійти через Google</a>' + termsLine()
         : '<div class="callout">Вхід через Google ще не налаштовано адміністратором.</div>') +
-      '</div><p class="muted small">' + (S.closed && !S.guestSingle ? 'Сайт у закритому тестуванні: після входу попросіть доступ, і адміністратор його відкриє.' :
+      '</div><p class="muted small">' + (S.closed && !S.guestSingle ? 'Після входу попросіть доступ, і адміністратор його відкриє.' :
         S.closed ? 'Без входу можна перевірити <a href="' + PUB('quick') + '">одне крило</a>. Після входу попросіть доступ до всіх можливостей.' :
         'Без входу доступний <a href="' + PUB('quick') + '">швидкий розрахунок</a>: дані залишаються лише на вашому пристрої.') + '</p>');
   }
@@ -709,7 +736,7 @@
      без сімʼї, вивантаження, кількох крил і збереження. Моделі розпізнавання сервер віддає лише при цьому налаштуванні. */
   function single() { return !!(S.closed && !S.access && S.guestSingle); }
   var SINGLE_NOTE = 'Перевірка одного крила: результат орієнтовний, за одним крилом расу надійно не визначити. ' +
-    'Висновок по сімʼї з 10–20 крил, кілька фото, збереження й вивантаження доступні учасникам закритого тестування.';
+    'Висновок по сімʼї з 10–20 крил, кілька фото, збереження й вивантаження - після підтвердження доступу.';
   function quick() {
     if (single() && Q.items.length > 1) Q.items = Q.items.slice(-1);
     set('<h1>' + L('Морфометрія крила', 'Wing morphometry') + '</h1>' + (single() ? '<div class="callout info">' + esc(SINGLE_NOTE) + ' <a href="' + loginHref() + '">Увійти й попросити доступ</a></div>' : '') + '<div id="q-start">' +
@@ -1907,6 +1934,8 @@
     '<p><b>Що поки ні.</b> Близькі раси однієї лінії форма розрізняє слабко. Еталонних крил української, карпатської й поліської рас з підтвердженим походженням у відкритих базах немає, тому української від карпатської за формою поки не відрізнити. Расу визначаємо за нормами (кубітальний індекс, дискоїдальне зміщення та інші ознаки), а форма її підтверджує чи ні.</p>' +
     '<p class="small muted">Щоб розрізняти й наші раси, потрібен власний еталон: 30-50 сімей на расу з підтвердженим походженням, по 10 крил.</p>';
   document.addEventListener('click', function (e) {
+    var ib = e.target.closest && e.target.closest('a[href="#install"]'); if (ib) { e.preventDefault(); return installNow(); }
+    var pb = e.target.closest && e.target.closest('[data-pro]'); if (pb) { e.preventDefault(); e.stopPropagation(); return proPop(pb.getAttribute('data-pro')); }
     var ly = e.target.closest && e.target.closest('[data-lay]'); if (ly) { e.preventDefault(); e.stopPropagation(); return layHelp(); }
     var b = e.target.closest && e.target.closest('[data-hdi]'); if (!b) return;
     if (b.getAttribute('data-hdi') === 'form') return alertBox('Що таке форма крила', FORM_INFO);
@@ -4258,7 +4287,7 @@
     BMApi.get('/samples/' + id).then(function (d) {
       var s = d.sample, sum = d.summary, edit = d.can_edit;
       var tabs = [['wings', 'Крила'], ['result', 'Результат']];
-      if (isPro()) tabs.push(['body', 'Ознаки тіла']);   // 1.45.2: Користувачу вкладку не показуємо, внесені дані лишаються
+      if (isPro()) tabs.push(['body', 'Ознаки тіла']); else if (locked('traits')) tabs.push(['pro:traits', 'Ознаки тіла' + proTag()]);   // 1.45.2: Користувачу вкладку не показуємо, внесені дані лишаються
       tabs.push(['passport', 'Паспорт']);
       if (full()) { tabs.push(['conclusion', 'Висновок']); tabs.push(['dna', 'ДНК']); }
       tabs.push(['export', 'Друк і вивантаження']);
@@ -4271,7 +4300,7 @@
         : '<div class="crumbs"><a href="#/cabinet">Пасіки</a> › <a href="#/apiary/' + d.apiary.id + '">' + esc(d.apiary.name) + '</a> › ' +
         '<a href="#/colony/' + d.colony.id + '">сімʼя № ' + esc(d.colony.code) + '</a></div>') +
         '<h1 class="smp-h">Проба ' + esc(s.code) + ' <span class="badge ' + (s.purpose === 'P' ? 'p' : '') + '">' + (s.purpose === 'P' ? 'P племінне' : 'O ознайомче') + '</span> ' + badge(STATUS, s.status) + '</h1>' + sampleDates(d) +
-        '<nav class="tabs">' + tabs.map(function (t) { return '<a href="#/sample/' + id + '/' + t[0] + '"' + (t[0] === tab ? ' class="on"' : '') + '>' + t[1] + '</a>'; }).join('') + '</nav>' +
+        '<nav class="tabs">' + tabs.map(function (t) { return t[0].indexOf('pro:') === 0 ? '<a href="#" data-pro="' + t[0].slice(4) + '">' + t[1] + '</a>' : '<a href="#/sample/' + id + '/' + t[0] + '"' + (t[0] === tab ? ' class="on"' : '') + '>' + t[1] + '</a>'; }).join('') + '</nav>' +
         '<div id="tab"></div>');
       var host = qs('#tab');
       if (+id < 0) host.insertAdjacentHTML('beforebegin', pendNote('Пробу'));
@@ -4799,6 +4828,8 @@
   };
   function tabExport(host, d, id) {
     var sheets = S.forms.sheets;
+    if (locked('sheets')) { host.innerHTML = '<h2>Друк і вивантаження</h2><p class="small muted">Звіт для друку, таблиця Excel і файли для міжнародних програм.</p><div class="btns">' +
+      proBtn('Друк звіту', 'sheets') + proBtn('Завантажити Excel', 'sheets') + (locked('export') ? proBtn('TPS і CSV координат', 'export') : '') + '</div>'; return; }
     // 1.45.1 (Євген, 30.12): пасічникові в простому режимі - лише друк звіту й одна таблиця Excel; бланки 234, TPS і шаблон методики - для лабораторії.
     var simple = !specialist() && !full();
     host.innerHTML =
@@ -5448,7 +5479,7 @@
     };
     var draw = function () {
       var o = PB.obj;
-      var h = '<h1>Хоботок <span class="badge warn">пробна версія</span></h1>' +
+      var h = '<h1>Хоботок</h1>' +
         '<div class="card meas"><p class="small">Хоботок + лінійка в одному кадрі. <button type="button" class="linkbtn" data-lay="1">Як розкласти</button></p>' +
         '<div class="btns"><label class="btn primary"><input type="file" id="pb-file" accept="image/*" hidden>' + (PB.last ? 'Інше фото' : 'Додати фото') + '</label></div>' +
         '<details class="small"><summary><b>Як підготувати й зняти</b></summary><ol>' +
@@ -5624,7 +5655,7 @@
     st.om = st.om || 'labium';
     var objBox = function () {
       var o = st.obj, lab = st.om === 'labium';
-      var h = '<div class="meas-obj"><h4>Хоботки з фото <span class="badge warn">пробна версія</span></h4>' +
+      var h = '<div class="meas-obj"><h4>Хоботки з фото <span class="badge warn">попередньо</span></h4>' +
         '<p class="small">Одне фото: хоботок і шкала поруч (лінійка, обʼєкт-мікрометр або шкала окуляра). Довжина: від основи підборіддя до кінця ложечки (наказ № 234/2015, п. 2.10).</p>' +
         '<label class="btn sm primary"><input type="file" id="m-objf" accept="image/*" hidden>Додати фото</label>' +
         '<details class="small"><summary>Інші способи</summary><p>Окремий знімок шкали при тому самому збільшенні й розмірі кадру, якщо на фото препарату її не видно.</p>' +
@@ -6962,6 +6993,15 @@
     }).catch(fail);
   }
   /* Запити на доступ (закритий тест): одна картка на «Огляді» й у «Користувачах», видна завжди. */
+  function proCard(d) {   // 1.50.0: заявки на Pro
+    var req = d.items.filter(function (u) { return u.role === 'amateur' && u.ext_requested_at && u.access !== 'rejected' && !+u.blocked; });
+    if (!req.length) return '';
+    return '<div class="card acc-req" id="pro-card"><h3>Заявки на Pro (' + req.length + ')</h3>' + req.map(function (u) {
+      return '<div class="acc-row" data-id="' + u.id + '"><div><b>' + esc(u.name || u.email) + '</b> <span class="muted small">' + esc(u.email) + ' · ' + esc(u.ext_requested_at) + '</span>' +
+        '<div class="small">' + (u.ext_note ? '«' + esc(u.ext_note) + '»' : '<span class="muted">без коментаря</span>') + '</div></div><div class="btns">' +
+        '<button class="btn sm primary" data-pro-ok>✓ Дати Pro</button><button class="btn sm danger" data-pro-no>Відхилити</button></div></div>';
+    }).join('') + '</div>';
+  }
   function accCard(d) {
     var req = d.items.filter(function (u) { return u.access === 'pending' && u.access_requested_at && !+u.blocked; });
     return '<div class="card' + (req.length ? ' acc-req' : '') + '" id="acc-card"><h3>Запити на доступ' + (req.length ? ' (' + req.length + ')' : '') + '</h3>' +
@@ -6976,6 +7016,11 @@
       }).join('') : '<p class="muted">Нових запитів немає.</p>') + '</div>';
   }
   function accBind(host, again) {
+    on('[data-pro-ok],[data-pro-no]', 'click', function () {
+      var row = this.closest('.acc-row'), ok = this.hasAttribute('data-pro-ok');
+      BMApi.post('/admin/users/' + row.getAttribute('data-id'), ok ? { role: 'pro' } : { ext: 'reject' }).then(function () {
+        toast(ok ? 'Pro надано' : 'Заявку відхилено'); row.remove(); S.accPending = Math.max(0, (S.accPending || 1) - 1); }).catch(fail);
+    }, host);
     on('[data-acc]', 'click', function () {
       var row = this.closest('.acc-row'), id = row.getAttribute('data-id'), a = this.getAttribute('data-acc');
       var body = a === 'approved' ? { access: a, role: qs('[data-arole]', row).value } : { access: a };
@@ -7038,7 +7083,7 @@
             (u.access === 'rejected' && !+u.blocked ? (hasData || u.role === 'admin' ? '' : '<button class="btn sm danger" data-pdel>Видалити зі списку</button>') : '') + '</div>' +
             (u.access === 'rejected' && hasData ? '<p class="small muted">Видалити не можна: у людини є пасіки, проби чи крила. Можна заблокувати.</p>' : '')) + '</div></div>';
       };
-      host.innerHTML = accCard(d) +
+      host.innerHTML = proCard(d) + accCard(d) +
         '<div class="btns"><button class="btn" id="p-add">+ Додати людину</button></div><div id="p-form"></div>' +
         '<details class="card perm-box" id="perm-box"><summary><b>Права ролей</b> <span class="small muted">хто що може в лабораторії</span></summary><div class="perm-host"><p class="muted">Завантаження…</p></div></details>' +
         '<div class="people-f"><input type="search" id="p-q" placeholder="Пошук: імʼя або пошта" value="' + esc(PF.q) + '" aria-label="Пошук людей">' +
@@ -7351,6 +7396,7 @@
       '<li>На компʼютері: стрілки зсувають вибрану точку на 1 піксель, Shift+стрілка на 10, Ctrl+Z скасовує.</li></ul>' + '</details>' +
       '<details class="hlp"><summary>Вивантаження</summary><p>TPS і CSV координат відкриваються в IdentiFly, MorphoJ, tpsRelw, R (geomorph) і сумісні з відкритою базою крил Oleksa et al. 2023 (Zenodo, DOI 10.5281/zenodo.7244070). ' +
       (country() === 'UA' ? 'Таблиці XLSX/CSV мають колонки шаблону методичних рекомендацій.' : '') + '</p></details></div>' +
+      (standalone() ? '' : '<p class="small"><a href="#install">Встановити застосунок</a> на телефон чи компʼютер.</p>') +
       (verFull() ? '<p class="small muted">' + esc(verFull()) + ' Унизу праворуч на кожному екрані: website - версія сайту, scan - версія розпізнавання крила.</p>' : ''));
     if (window.BMPoints && qs('#pts')) try { BMPoints.mount(qs('#pts')); } catch (e) {}
   }
@@ -7446,7 +7492,7 @@
       else if (!S.offline) BMApi.dropOthers(-1);   // строк входу минув: копії сторінок стираємо, черга лишається
       if (!S.offline && d.user && d.access !== false) warmOffline();
       if (d.expired) toast('Сесію закрито через перерву в роботі або закінчення строку входу. Увійдіть ще раз.', true);
-      S.me = d.user; S.google = d.google; S.limits = d.limits || {}; S.notice = d.notice; S.ordersOn = !!d.orders_on; S.norms = d.ua_norms || null; S.statsOn = d.stats_on !== false; S.rawOn = d.raw_on !== false; S.algoVer = d.algo_ver || ''; S.closed = !!d.closed; S.access = d.access !== false; S.guestSingle = !!d.guest_single; S.accPending = d.access_pending || 0; S.normsVer = d.norms_ver || ''; S.versions = d.versions || {}; verFix();
+      S.me = d.user; S.google = d.google; S.limits = d.limits || {}; S.notice = d.notice; S.ordersOn = !!d.orders_on; S.norms = d.ua_norms || null; S.statsOn = d.stats_on !== false; S.rawOn = d.raw_on !== false; S.algoVer = d.algo_ver || ''; S.closed = !!d.closed; S.tier = d.tier || null; S.access = d.access !== false; S.guestSingle = !!d.guest_single; S.accPending = d.access_pending || 0; S.normsVer = d.norms_ver || ''; S.versions = d.versions || {}; verFix();
       S.test = d.test || null; S.canTest = !!d.can_test;
       testBar();
       var n = document.getElementById('notice');
