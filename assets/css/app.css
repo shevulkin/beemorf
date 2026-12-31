@@ -1518,3 +1518,15 @@ h1 .hd-i, h2 .hd-i { font-size: .55em; vertical-align: .2em; }
 .btn .ico { width: 18px; height: 18px; stroke: currentColor; flex: none; }
 .btn.primary .ico { stroke: var(--accent); }
 .q-ex { text-align: center; margin: .4rem 0 0; }
+/* 1.49.5: без бежевої рамки навколо вмісту (фокус на main після переходу), гостьова сторінка - одна колонка по центру. */
+#view:focus, main:focus { outline: none; }
+.gate-grid1 { max-width: 44rem; margin: 0 auto; }
+.gate-grid1 .gate-fig { margin: .6rem 0; }
+.gate-grid1 .gate-fig canvas { width: 100%; height: auto; }
+.rd-fig { display: block; max-width: 340px; margin: .5rem 0 .8rem; padding: 0; border: 0; background: none; box-shadow: none; }
+.rd-fig canvas, .rd-fig svg { width: 100% !important; max-width: 340px; height: auto; }
+.rd-fig figcaption { margin-top: .3rem; }
+.hero-act .btn.big { min-width: 0; }
+@media (max-width: 700px) { .hero-act { flex-direction: row; align-items: center; } .hero-act .btn.big { width: auto; } }
+.inst { max-width: 30rem; margin-left: auto; margin-right: auto; }
+.ico-flow { max-width: 30rem; margin-left: auto; margin-right: auto; }
