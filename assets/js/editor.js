@@ -12,7 +12,7 @@
   /* Спільний вигляд точки (1.29.0) для редакторів крила й хоботка: тонке кільце з порожньою серединою,
      темний обідок і світле кільце, тож місце під точкою видно і на світлому склі, і на темному хоботку.
      kind: '' звичайна, 'sel' вибрана (більша, блакитна, з хрестиком із проміжком), 'bad' сумнівна (червона). */
-  /* 1.50.4 (Євген: «головні точки виділити жовтим»): точки, з яких рахуються індекси - жовті, решта білі, розмір той самий.
+  /* 1.50.4 (Євген: «головні точки виділити жовтим»): точки, з яких рахуються індекси - яскраво-фіолетові (1.50.6: жовтий зливався з білим), решта білі, розмір той самий.
      Кубітальний 1, 2, 4; гантельний 1, 4, 3, 6; дискоїдальне зміщення 3, 5, 7, 19 (wing.js). Індекси з нуля. */
   root.BM_KEY = [0, 1, 2, 3, 4, 5, 6, 18];
   root.BMMark = function (c, x, y, kind, sz, idx) {
@@ -24,7 +24,7 @@
   root.BMPin = function (c, x, y, bad, k, idx) {
     k = k || 1; c.save(); c.beginPath(); c.arc(x, y, 1.3 * k, 0, Math.PI * 2);
     c.lineWidth = 0.7 * k; c.strokeStyle = 'rgba(0,0,0,.55)'; c.stroke();
-    c.fillStyle = bad ? '#ff453a' : idx != null && root.BM_KEY.indexOf(idx) >= 0 ? '#ffd60a' : '#ffffff'; c.fill(); c.restore();
+    c.fillStyle = bad ? '#ff453a' : idx != null && root.BM_KEY.indexOf(idx) >= 0 ? '#e15aff' : '#ffffff'; c.fill(); c.restore();
   };
   /* Чорно-біла копія фото лише для показу; виміри й точки рахуються з оригіналу. Кешується на самому зображенні. */
   root.BMGray = function (img) {
@@ -352,7 +352,7 @@
     c.font = '600 11px system-ui, sans-serif'; c.textBaseline = 'middle'; c.textAlign = 'left';
     for (var k = 0; k < this.points.length; k++) { var q = this.points[k]; if (!q || k === this.sel) continue; var t = T(q);
       if (t[0] < -20 || t[1] < -20 || t[0] > size + 20 || t[1] > size + 20) continue;
-      c.fillStyle = root.BM_KEY.indexOf(k) >= 0 ? '#ffd60a' : '#fff'; c.beginPath(); c.arc(t[0], t[1], 2, 0, 7); c.fill();
+      c.fillStyle = root.BM_KEY.indexOf(k) >= 0 ? '#e15aff' : '#fff'; c.beginPath(); c.arc(t[0], t[1], 2, 0, 7); c.fill();
       c.fillStyle = 'rgba(0,0,0,.6)'; c.fillRect(t[0] + 4, t[1] - 7, k >= 9 ? 16 : 10, 14); c.fillStyle = '#fff'; c.fillText(String(k + 1), t[0] + 5, t[1]); }
     // Де точка була до зсуву.
     if (this.drag && this.drag.orig) { var o = T(this.drag.orig); c.strokeStyle = 'rgba(255,214,10,.95)'; c.lineWidth = 1.5; c.beginPath(); c.arc(o[0], o[1], 5, 0, 7); c.stroke();
@@ -384,7 +384,7 @@
     c.drawImage(this._pinImg || this.img, 0, 0, mw, mh);
     c.fillStyle = 'rgba(0,0,0,.25)'; c.fillRect(0, 0, mw, mh);
     for (var i = 0; i < this.points.length; i++) { var q = this.points[i]; if (!q) continue;
-      c.fillStyle = i === this.sel ? '#4fc3ff' : root.BM_KEY.indexOf(i) >= 0 ? '#ffd60a' : '#fff';
+      c.fillStyle = i === this.sel ? '#4fc3ff' : root.BM_KEY.indexOf(i) >= 0 ? '#e15aff' : '#fff';
       c.beginPath(); c.arc(q[0] * k, q[1] * k, i === this.sel ? 2.4 : 1.2, 0, 7); c.fill(); }
     // рамка видимої частини
     var a = this.toImg(0, 0), b = this.toImg(this.w, this.h);
@@ -409,7 +409,7 @@
       if (this.hidePts) return;
       // Точки - як укол голкою: біла цятка ~2 пікс., без ліній і номерів. Вибрана - з тонким кільцем навколо (центр лишається відкритим).
       for (var k = 0; k < this.points.length; k++) { var q = this.points[k]; if (!q) continue; var sq = this.toScr(q), bd = this.bad.indexOf(k) >= 0;
-        c.fillStyle = bd ? '#ff453a' : root.BM_KEY.indexOf(k) >= 0 ? '#ffd60a' : '#fff'; c.beginPath(); c.arc(sq[0], sq[1], 1.3, 0, 7); c.lineWidth = 0.8; c.strokeStyle = 'rgba(0,0,0,.75)'; c.stroke(); c.fill();
+        c.fillStyle = bd ? '#ff453a' : root.BM_KEY.indexOf(k) >= 0 ? '#e15aff' : '#fff'; c.beginPath(); c.arc(sq[0], sq[1], 1.3, 0, 7); c.lineWidth = 0.8; c.strokeStyle = 'rgba(0,0,0,.75)'; c.stroke(); c.fill();
         if (this.flash && this.flash.indexOf(k) >= 0) { c.strokeStyle = '#ffd60a'; c.lineWidth = 2; c.beginPath(); c.arc(sq[0], sq[1], 11, 0, 7); c.stroke(); }
         if (k === this.sel) { c.strokeStyle = '#4fc3ff'; c.lineWidth = 1.2; c.beginPath(); c.arc(sq[0], sq[1], 7, 0, 7); c.stroke();
           if (this.editable) { c.font = '600 12px system-ui, sans-serif'; c.textBaseline = 'middle'; c.textAlign = 'left'; var lt = String(k + 1), lw = c.measureText(lt).width + 8;
