@@ -1589,7 +1589,7 @@
   /* 1.46.0 (Євген, 30.12): тексти екрана результату окремо від коду - щоб потім перекласти. */
   var RT = {
     measured: 'Виміряно', wings: function (n, t) { return n + ' ' + plural(n, 'надійне крило', 'надійні крила', 'надійних крил') + (t > n ? ' з ' + t : ''); },
-    ci: 'кубітальний індекс', hi: 'гантельний', ds: 'ДЗ додатне',
+    ci: 'кубітальний індекс', hi: 'гантельний', ds: 'зміщення',
     sure: 'впевнено', rec: 'рекомендація', pre: 'попередньо', mixB: 'можлива помісь',
     nearT: 'Найближче: ', noRace: 'Расу не визначаємо',
     mixShape: 'Можлива помісь: кубітальний індекс і форма крила вказують на різні раси.',
@@ -2656,7 +2656,7 @@
     if (!S.me || single() || !Q.items.some(function (x) { return !x.demo && x.landmarks; })) return '';
     var un = qUnsaved(), t = Q.savedAt ? new Date(Q.savedAt) : null;
     return '<div class="card q-savebar"><span class="small">' + (un ? '<b class="bad-t">Не збережено</b>' + (Q.savedAt ? ' <span class="muted">(є зміни після ' + String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0') + ')</span>' : '') :
-      '✓ Збережено о ' + String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0')) + '</span><button type="button" class="btn ' + (un ? 'primary' : 'sm') + '" id="q-save">Зберегти</button></div>';
+      '✓ Збережено о ' + String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0')) + '</span><button type="button" class="btn ' + (un ? 'primary' : 'sm') + '" id="q-save">Зберегти в кабінет</button></div>';
   }
   /* Вікно «Зберегти»: вулик (для одного фото - тут же), куди (своя пасіка / лабораторне дослідження), підтвердження. Останній вибір памʼятаємо. */
   function openSave() {
@@ -2676,8 +2676,8 @@
         (labUser() ? '<div class="field"><label class="check"><input type="radio" name="sv-to" value="own"' + (Q.saveTo !== 'lab' ? ' checked' : '') + '> Моя пасіка</label> <label class="check"><input type="radio" name="sv-to" value="lab"' + (Q.saveTo === 'lab' ? ' checked' : '') + '> Лабораторне дослідження</label></div>' : '') +
         (Q.saveTo === 'lab' ? '<div class="field"><label for="sv-for">Для кого</label><input id="sv-for" maxlength="190" value="' + esc(Q.labFor || '') + '" placeholder="Кафедра бджільництва"><div class="help small muted">У дослідження йдуть лише крила з підтвердженими точками.</div></div>' :
           '<div class="field"><label for="sv-ap">Пасіка</label>' + (Q.aps ? (aps.length ? '<select id="sv-ap">' + (aps.length !== 1 ? '<option value="">Оберіть пасіку</option>' : '') + aps.map(function (a) { return '<option value="' + a.id + '"' + (String(a.id) === String(ap) ? ' selected' : '') + '>' + esc(a.name) + '</option>'; }).join('') + '</select>' :
-            '<p class="small">Пасіки ще немає. <button type="button" class="linkbtn" id="sv-hv2">Створити пасіку</button></p>') : '<p class="small muted">Завантаження…</p>') + '</div>') +
-        '<p class="sv-act"><button type="button" class="btn primary" id="sv-go">Зберегти</button> <button type="button" class="btn" id="sv-no">Не зберігати</button></p><p class="small muted" id="sv-st"></p>';
+            '<input id="sv-apn" maxlength="100" value="Моя пасіка"><div class="help small muted">Пасіки ще немає: створимо з цією назвою.</div>') : '<p class="small muted">Завантаження…</p>') + '</div>') +
+        '<p class="sv-act"><button type="button" class="btn primary" id="sv-go">Зберегти в кабінет</button> <button type="button" class="btn" id="sv-no">Не зберігати</button></p><p class="small muted" id="sv-st"></p>';
       var toHv = function () { if (OP_DLG) OP_DLG.close(); Q.hvOpen = true; render(); var h = qs('#hv'); if (h) { h.open = true; h.scrollIntoView({ block: 'start' }); } };
       [qs('#sv-hv', d), qs('#sv-hv2', d)].forEach(function (b) { if (b) b.addEventListener('click', toHv); });
       qsa('input[name="sv-to"]', d).forEach(function (r) { r.addEventListener('change', function () { Q.saveTo = r.value; try { localStorage.setItem(key, r.value); } catch (e) {} draw(); }); });
@@ -2691,11 +2691,15 @@
         btn.disabled = true;
         var pr;
         if (Q.saveTo === 'lab') { Q.labFor = String((qs('#sv-for', d) || {}).value || '').trim(); if (Q.labFor.length < 2) { btn.disabled = false; return say('Впишіть, для кого дослідження.'); } pr = labSave(st); }
-        else { var sel = qs('#sv-ap', d); Q.ap = sel ? sel.value : Q.ap; if (!Q.ap) { btn.disabled = false; return say('Оберіть пасіку.'); } pr = hiveCols().then(function () { return hiveSave(st); }); }
-        pr.then(function () { btn.disabled = false; if (/Збережено/.test(st.textContent)) { qMarkSaved(); } }, function (e) { btn.disabled = false; fail(e); });
+        else { var sel = qs('#sv-ap', d), apn = qs('#sv-apn', d); Q.ap = sel ? sel.value : Q.ap;
+          // 1.50.8: пасіки ще немає - створюємо тут же, без переходу (раніше «Створити пасіку» закривало вікно й перекидало вниз сторінки).
+          if (!Q.ap && apn) { var nm = String(apn.value || '').trim() || 'Моя пасіка'; say('Створюю пасіку…');
+            pr = BMApi.post('/apiaries', { name: nm }).then(function (r) { Q.aps = (Q.aps || []).concat([r.item]); Q.ap = String(r.item.id); Q.apCols = []; return hiveCols(); }).then(function () { return hiveSave(st); }); }
+          else { if (!Q.ap) { btn.disabled = false; return say('Оберіть пасіку.'); } pr = hiveCols().then(function () { return hiveSave(st); }); } }
+        pr.then(function () { btn.disabled = false; if (/Збережено/.test(st.textContent)) { var msg = st.textContent; if (OP_DLG) OP_DLG.close(); qMarkSaved(); toast(msg); } }, function (e) { btn.disabled = false; fail(e); });   // 1.50.8: одне натискання - вікно закривається, людина лишається на результаті
       });
     };
-    draw(); document.body.appendChild(d); d.hidden = true; opPop('Зберегти результати', d);
+    draw(); document.body.appendChild(d); d.hidden = true; opPop('Зберегти в кабінет', d);
     if (!Q.aps && !Q.apsLoading) { Q.apsLoading = true; BMApi.get('/apiaries').then(function (r) { Q.aps = r.items || []; Q.apsLoading = false; if (!Q.ap && Q.aps.length === 1) Q.ap = Q.aps[0].id; draw(); }).catch(function () { Q.apsLoading = false; Q.aps = []; draw(); }); }
   }
   function qSave() {
@@ -3549,10 +3553,11 @@
       '<div class="ck-f" id="ck-fw" hidden><span class="ck-why">Чому не враховувати?</span><button type="button" class="btn" data-why="blur">Нечітко</button><button type="button" class="btn" data-why="wrong">Не розпізнано</button>' +
       '<button type="button" class="btn" data-why="damaged">Пошкоджене</button><span class="ck-sec"><button type="button" class="linkbtn" id="ck-whyx">Назад</button></span></div>' +
       // 1.45.1 (Євген, 30.12): чотири явні дії редагування - як розпізнало, крок назад, крок вперед, зберегти.
-      '<div class="ck-f ck-fe" id="ck-fe" hidden><button type="button" class="btn" id="ck-reset" title="Повернути точки, як їх поставило автоматичне розпізнавання">↺ Як розпізнало</button>' +
-      '<button type="button" class="btn" id="ck-undo" aria-label="Крок назад">↶ Назад</button><button type="button" class="btn" id="ck-redo" aria-label="Крок вперед">↷ Вперед</button>' +
-      '<button type="button" class="btn primary ck-ok" id="ck-done">✓ Зберегти</button>' +
-      '<span class="ck-sec"><button type="button" class="linkbtn" id="ck-cancel">Вийти без змін</button></span></div>';
+      '<div class="ck-f ck-fe" id="ck-fe" hidden><button type="button" class="btn sm" id="ck-reset" title="Повернути туди, куди поставила програма: вибрану точку або всі">⟲ Скинути</button>' +
+      '<button type="button" class="btn sm" id="ck-undo" aria-label="Крок назад">↶ Назад</button><button type="button" class="btn sm" id="ck-redo" aria-label="Крок вперед">↷ Вперед</button>' +
+      '<button type="button" class="btn sm" id="ck-pin" hidden>✓ Закріпити</button>' +
+      '<button type="button" class="btn primary ck-ok" id="ck-done">Зберегти й вийти</button>' +
+      '<span class="ck-sec"><button type="button" class="linkbtn" id="ck-cancel">Скасувати зміни</button></span></div>';
     document.body.appendChild(ov); document.body.classList.add('ck-open');
     var $ = function (id) { return qs('#' + id, ov); }, zEl = qs('.ck-z', ov);
     var done = function () { return L.filter(function (x) { return x.conf; }).length; };
@@ -3560,7 +3565,7 @@
     var close = function (user) { if (ed) ed.destroy(); document.removeEventListener('keydown', key); window.removeEventListener('hashchange', close); ov.remove(); document.body.classList.remove('ck-open'); if (user === true) Q.ckShut = true; qSave(); render(); };
     var hint = function (t) { $('ck-hint').innerHTML = t; };
     var mode = function (on) { edit = on; $('ck-fv').hidden = on; $('ck-fe').hidden = !on; $('ck-fw').hidden = true; if (ed) ed.setEditable(on);
-      hint(on ? 'Торкніться точки, потім перетягніть її або торкніться потрібного місця.' + (cur && cur.iss && cur.iss.pts && cur.iss.pts.length ? ' Червоні - сумнівні.' : '') : bulk ? bulk : 'Проколи на місці перетинів жилок? «Прийняти». Збільшуйте двома пальцями або коліщатком.');
+      hint(on ? 'Перетягніть точку на її місце й відпустіть - вона закріпиться. Щоб зрушити її знову, спершу торкніться.' + (cur && cur.iss && cur.iss.pts && cur.iss.pts.length ? ' Червоні - сумнівні.' : '') : bulk ? bulk : 'Проколи на місці перетинів жилок? «Прийняти». Збільшуйте двома пальцями або коліщатком.');
       if (on && ed && cur.iss && cur.iss.pts && cur.iss.pts.length && cur.st !== 'fixed') ed.select(cur.iss.pts[0]); };
     var show = function () {
       if (ed && ed.ready && ed.fitScale) Q.ckZoom = ed.scale / ed.fitScale;
@@ -3582,13 +3587,14 @@
       $('ck-ok').textContent = unc && !cur.conf ? 'Точки видно, врахувати' : '✓ Прийняти';
       $('ck-ok').classList.toggle('primary', !(unc && !cur.conf)); $('ck-skip').classList.toggle('primary', !!(unc && !cur.conf));
       $('ck-all').hidden = !cur.manyOf; $('ck-prev').disabled = i === 0;
-      bulk = null; mode(false);
+      bulk = null; mode(false); $('ck-done').textContent = i < todo.length - 1 ? 'Зберегти й далі' : 'Зберегти й вийти';
       if (unc && !cur.conf && cur.info.unclearNote) hint(esc(cur.info.unclearNote) + ' <b>Як перезняти:</b> ближче, щоб крило займало більшу частину кадру, рівне світло без відблисків, фокус на жилках. Якщо точки все ж на перетинах - «Точки видно, врахувати».');
       ckCrop(cur).then(function (cr) {
         var toC = function (P) { return cr ? P.map(function (p) { return p ? [p[0] - cr.x, p[1] - cr.y] : null; }) : P.map(function (p) { return p ? p.slice() : null; }); };
         if (ed) ed.destroy();
         var host = $('ck-ed'); ed = new window.BMEditor(host, { src: cr ? cr.src : cur.src, points: toC(cur.landmarks), pin: true, fitPts: true, showNums: false, editable: false,
           bad: (cur.iss && cur.st !== 'fixed') ? cur.iss.pts || [] : [],
+          onSelChange: function (k) { var b = $('ck-pin'); if (b) b.hidden = !(edit && k >= 0); var r = $('ck-reset'); if (r) r.textContent = edit && k >= 0 ? '⟲ Скинути точку' : '⟲ Скинути'; },
           onChange: function (pts) { if (!ed || !ed.ready || !edit) return; ckBtns(); var P = cr ? pts.map(function (p) { return p ? [p[0] + cr.x, p[1] + cr.y] : null; }) : pts;
             var dif = P.length === BMWing.N && P.some(function (p, k) { var q = cur.landmarks[k]; return !p !== !q || (p && (Math.abs(p[0] - q[0]) > 0.05 || Math.abs(p[1] - q[1]) > 0.05)); });
             if (dif) { moved = true; cur.landmarks = P; } } });
@@ -3608,7 +3614,15 @@
     var key = function (e) { if (e.key === 'Escape') return edit ? cancelEd() : close(true); if (e.key === 'Enter' && !/INPUT|BUTTON/.test((e.target || {}).tagName)) { e.preventDefault(); if (edit) { mode(false); accept(); } else accept(); } };
     var cancelEd = function () { cur.landmarks = orig.slice(); moved = false; mode(false); if (ed) ed.setPoints(ckCropPts(cur)); };
     document.addEventListener('keydown', key); window.addEventListener('hashchange', close);
-    $('ck-x').addEventListener('click', function () { close(true); });
+    // 1.50.8: хрестик - вийти, нічого не змінивши: невідпрацьовані зсуви точок відкидаємо (раніше вони тихо лишались у крилі).
+    $('ck-x').addEventListener('click', function () {
+      if (!(edit && moved && cur)) return close(true);
+      // 1.50.8: точки рухали - коротко питаємо, щоб робота не зникла випадково.
+      var d = document.createElement('div'); d.className = 'ck-ask'; d.innerHTML = '<p>Зберегти зміни точок?</p><div class="btns"><button type="button" class="btn primary" data-a="y">Зберегти</button><button type="button" class="btn" data-a="n">Не зберігати</button><button type="button" class="linkbtn" data-a="c">Назад до точок</button></div>';
+      ov.appendChild(d);
+      d.addEventListener('click', function (e) { var a = e.target.getAttribute && e.target.getAttribute('data-a'); if (!a) return; d.remove();
+        if (a === 'y') { mode(false); accept(); if (ov.isConnected) close(true); } else if (a === 'n') { cur.landmarks = orig.slice(); moved = false; close(true); } });
+    });
     $('ck-ok').addEventListener('click', accept);
     $('ck-edit').addEventListener('click', function () { mode(true); setTimeout(ckBtns, 0); });
     $('ck-done').addEventListener('click', function () { mode(false); accept(); });
@@ -3618,7 +3632,9 @@
     $('ck-undo').addEventListener('click', function () { if (ed) { ed.undo(); ckBtns(); } });
     $('ck-redo').addEventListener('click', function () { if (ed) { ed.redo(); ckBtns(); } });
     // «Скинути все» - до автоматичних точок (або до тих, що були на початку), одним кроком, який теж можна скасувати.
-    $('ck-reset').addEventListener('click', function () { if (!ed) return; var base = cur.lmAuto || orig, cr = cur._crop && cur.manyOf ? cur._crop : null; ed.resetTo(cr ? base.map(function (p) { return p ? [p[0] - cr.x, p[1] - cr.y] : null; }) : base); });
+    $('ck-reset').addEventListener('click', function () { if (!ed) return; var base = cur.lmAuto || orig, cr = cur._crop && cur.manyOf ? cur._crop : null, B = cr ? base.map(function (p) { return p ? [p[0] - cr.x, p[1] - cr.y] : null; }) : base;
+      if (ed.sel >= 0) ed.resetOne(ed.sel, B[ed.sel]); else ed.resetTo(B); ckBtns(); });
+    $('ck-pin').addEventListener('click', function () { if (ed) ed.pinSel(); });
     $('ck-zi').addEventListener('click', function () { if (ed) ed.zoom(1.4); });
     $('ck-zo').addEventListener('click', function () { if (ed) ed.zoom(1 / 1.4); });
     $('ck-zf').addEventListener('click', function () { if (ed) ed.fit(); });

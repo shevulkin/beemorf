@@ -17,9 +17,10 @@
   root.BM_KEY = [0, 1, 2, 3, 4, 5, 6, 18];
   /* 1.50.7 (Євген: «більш кислотний колір», фіолетовий губився): головні точки салатові (#aaff00) і трохи більші за білі,
      темний обідок - зовні, колір він не зменшує. Вибрана точка - блакитна, без кільця (кільце затуляло місце навколо точки). */
-  root.BM_LIME = '#aaff00';
+  root.BM_LIME = '#5aff00';   // 1.50.8: колір головних точок - лише тут (запасний варіант Євгена: '#e6ff00')
   root.BMDot = function (c, x, y, r, idx, bad, sel) {
-    var key = idx != null && root.BM_KEY.indexOf(idx) >= 0, rr = key ? r * 1.6 : r, rim = Math.max(0.6, r * 0.55);
+    var key = idx != null && root.BM_KEY.indexOf(idx) >= 0, rr = r,   // 1.50.8: той самий розмір, що й білі проколи
+      rim = Math.max(0.6, r * 0.55);
     c.save(); c.fillStyle = 'rgba(0,0,0,.8)'; c.beginPath(); c.arc(x, y, rr + rim, 0, Math.PI * 2); c.fill();
     c.fillStyle = sel ? '#4fc3ff' : bad ? '#ff453a' : key ? root.BM_LIME : '#ffffff'; c.beginPath(); c.arc(x, y, rr, 0, Math.PI * 2); c.fill(); c.restore();
   };
@@ -105,12 +106,12 @@
 
   Editor.prototype.fit = function () {
     if (!this.ready) return;
-    var s = Math.min(this.w / this.img.naturalWidth, this.h / this.img.naturalHeight) * 0.96;
+    var vd = this.vdim(), s = Math.min(this.w / vd[0], this.h / vd[1]) * 0.96, self0 = this;
     this.scale = s;
-    this.ox = (this.w - this.img.naturalWidth * s) / 2;
-    this.oy = (this.h - this.img.naturalHeight * s) / 2;
+    this.ox = (this.w - vd[0] * s) / 2;
+    this.oy = (this.h - vd[1] * s) / 2;
     // fitPts (сайт 1.41.0, вікно перевірки): вписуємо саме крило - рамку точок із полями, а не все фото.
-    var P = this.points.filter(Boolean);
+    var P = this.points.filter(Boolean).map(function (p) { return self0.fwd(p[0], p[1]); });
     if (this.opts.fitPts && P.length >= 3) {
       var xs = P.map(function (p) { return p[0]; }), ys = P.map(function (p) { return p[1]; }), x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs), y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys);
       var pd = Math.max(x1 - x0, y1 - y0) * 0.22, bw = x1 - x0 + 2 * pd, bh = y1 - y0 + 2 * pd;
@@ -120,12 +121,29 @@
     this.draw();
   };
 
-  Editor.prototype.toImg = function (x, y) { return [(x - this.ox) / this.scale, (y - this.oy) / this.scale]; };
+  /* 1.50.8 (Євген: «перевернути крило»): поворот на 90° і дзеркало - лише вигляд. Точки зберігаються в координатах фото,
+     тож індекси й збережені координати від повороту не змінюються. fwd: фото → вигляд (без масштабу), inv - назад. */
+  Editor.prototype.vdim = function () { var W = this.img.naturalWidth, H = this.img.naturalHeight; return (this.rot || 0) % 2 ? [H, W] : [W, H]; };
+  Editor.prototype.fwd = function (x, y) { var W = this.img.naturalWidth, H = this.img.naturalHeight, r = this.rot || 0;
+    if (this.flip) x = W - x;
+    for (var i = 0; i < r; i++) { var t = x; x = H - y; y = t; t = W; W = H; H = t; }
+    return [x, y]; };
+  Editor.prototype.inv = function (x, y) { var d = this.vdim(), W = d[0], H = d[1], r = this.rot || 0;
+    for (var i = 0; i < r; i++) { var t = y; y = W - x; x = t; t = W; W = H; H = t; }
+    if (this.flip) x = W - x;
+    return [x, y]; };
+  Editor.prototype.affine = function () { var o = this.fwd(0, 0), a = this.fwd(1, 0), b = this.fwd(0, 1); return [a[0] - o[0], a[1] - o[1], b[0] - o[0], b[1] - o[1], o[0], o[1]]; };
+  Editor.prototype.turn = function (flip) {
+    if (!this.ready) return; var c = this.toImg(this.w / 2, this.h / 2);
+    if (flip) this.flip = !this.flip; else this.rot = ((this.rot || 0) + 1) % 4;
+    var v = this.fwd(c[0], c[1]); this.ox = this.w / 2 - v[0] * this.scale; this.oy = this.h / 2 - v[1] * this.scale; this.draw();
+  };
+  Editor.prototype.toImg = function (x, y) { return this.inv((x - this.ox) / this.scale, (y - this.oy) / this.scale); };
   /* 1.44.0 (Євген, 29.12: «точки не точно»): координата точки - центр пікселя (так рахує auto.js: піксель i - це i,
      див. (p + 0.5) * f - 0.5), а полотно малює піксель i від i до i + 1. Раніше точки малювались на пів пікселя вліво-вгору,
      і на сильно збільшеному крилі це було помітно. toScr / ptImg - для точок, toImg - для полотна (масштаб, лупа). */
   var HP = 0.5;
-  Editor.prototype.toScr = function (p) { return [(p[0] + HP) * this.scale + this.ox, (p[1] + HP) * this.scale + this.oy]; };
+  Editor.prototype.toScr = function (p) { var v = this.fwd(p[0] + HP, p[1] + HP); return [v[0] * this.scale + this.ox, v[1] * this.scale + this.oy]; };
   Editor.prototype.ptImg = function (x, y) { var q = this.toImg(x, y); return [q[0] - HP, q[1] - HP]; };
 
   Editor.prototype.local = function (e) {
@@ -186,6 +204,8 @@
       }
       if (ids.length > 2) return;
       var h = (self.editable && !self.calib) ? self.hit(p[0], p[1]) : -1;
+      // 1.50.8 (Євген: «закріпити точку»): точку, яку людина вже поставила, випадковий дотик не зрушить - спершу торкнутися (стане блакитною), потім вести.
+      if (h >= 0 && self.opts.pin && self.fixed && self.fixed[h] && self.sel !== h) { self.sel = h; self.draw(); if (self.opts.onSel) self.opts.onSel(h); self.pan = { ox: self.ox, oy: self.oy }; return; }
       if (h >= 0) {
         self.snapshot();
         var sp = self.toScr(self.points[h]);
@@ -228,8 +248,9 @@
       var wasPinch = !!self.pinch;
       if (Object.keys(self.ptrs).length < 2) self.pinch = null;
       if (self.drag) {
-        if (!t.moved) self.history.pop();
-        self.drag = null; self.hideLoupe(); self.emit(); return;
+        if (!t.moved) self.history.pop(); else { (self.fixed = self.fixed || {})[self.drag.i] = 1; }
+        // 1.50.8: відпустили - точка лишається вибраною (блакитна), щоб довести; «Закріпити», вибір іншої точки чи дотик у порожнє закріплюють її.
+        self.drag = null; self.hideLoupe(); self.draw(); self.emit(); return;
       }
       self.pan = null;
       if (wasPinch || t.moved || e.type === 'pointercancel') return;
@@ -247,6 +268,7 @@
     cv.addEventListener('keydown', function (e) {
       if ((e.ctrlKey || e.metaKey) && (e.key === 'y' || (e.key === 'Z' && e.shiftKey))) { e.preventDefault(); self.redo(); return; }
       if ((e.ctrlKey || e.metaKey) && e.key === 'z') { e.preventDefault(); self.undo(); return; }
+      if (e.key === 'Escape' && self.sel >= 0) { e.preventDefault(); e.stopPropagation(); self.sel = -1; self.draw(); return; }   // 1.50.8: Esc лише знімає вибір
       if (self.sel < 0 || !self.editable) return;
       var k = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
       if (!k) return;
@@ -278,9 +300,9 @@
     if (!this.editable) return;
     var h = this.hit(x, y);
     if (h >= 0) { this.sel = h; this.draw(); if (this.opts.onSel) this.opts.onSel(h); return; }
-    // 1.44.0: точку вибрано - дотик у потрібне місце переносить її туди.
     var pp = [ip[0] - HP, ip[1] - HP];
-    if (this.opts.pin && this.sel >= 0 && this.points.length === BMWing.N && inside) { this.snapshot(); this.points[this.sel] = pp; this.draw(); this.emit(); return; }
+    // 1.50.8: дотик у порожнє місце лише знімає вибір (раніше переносив туди вибрану точку - вона «стрибала» від випадкового дотику).
+    if (this.opts.pin && this.points.length === BMWing.N) { if (this.sel >= 0) { this.sel = -1; this.draw(); } return; }
     if (this.points.length < BMWing.N && inside) {
       this.snapshot();
       this.points.push(pp);
@@ -303,7 +325,9 @@
     this.points = JSON.parse(this.redoStack.pop());
     this.flashDiff(was); this.draw(); this.emit();
   };
-  Editor.prototype.resetTo = function (pts) { this.snapshot(); var was = this.points; this.points = (pts || []).map(function (p) { return p ? [p[0], p[1]] : null; }); this.flashDiff(was); this.draw(); this.emit(); };
+  Editor.prototype.resetTo = function (pts) { this.snapshot(); this.fixed = {}; this.sel = -1; var was = this.points; this.points = (pts || []).map(function (p) { return p ? [p[0], p[1]] : null; }); this.flashDiff(was); this.draw(); this.emit(); };
+  Editor.prototype.resetOne = function (i, p) { if (i < 0 || !p) return; this.snapshot(); var was = this.points.map(function (q) { return q && q.slice(); }); this.points[i] = [p[0], p[1]]; if (this.fixed) delete this.fixed[i]; this.flashDiff(was); this.draw(); this.emit(); };
+  Editor.prototype.pinSel = function () { if (this.sel >= 0) { (this.fixed = this.fixed || {})[this.sel] = 1; this.sel = -1; this.draw(); } };
   Editor.prototype.canUndo = function () { return this.history.length > 0; };
   Editor.prototype.canRedo = function () { return !!(this.redoStack && this.redoStack.length); };
   Editor.prototype.flashDiff = function (was) {
@@ -322,7 +346,7 @@
   };
   Editor.prototype.setPoints = function (pts) {
     this.points = (pts || []).map(function (p) { return p ? [p[0], p[1]] : null; });
-    this.history = []; this.sel = -1; this.draw(); this.emit();
+    this.history = []; this.sel = -1; this.fixed = {}; this.draw(); this.emit();
   };
   Editor.prototype.zoom = function (k) { this.zoomAt(this.w / 2, this.h / 2, this.scale * k); };
   Editor.prototype.startCalibration = function (done) { this.calib = { pts: [], done: done }; this.draw(); };
@@ -350,9 +374,9 @@
     c.beginPath(); c.arc(m, m, m - 2, 0, Math.PI * 2); c.clip();
     c.fillStyle = '#000'; c.fillRect(0, 0, size, size);
     var ip = this.toImg(sx, sy), src = this._pinImg || this.img;
-    var T = function (q) { return [m + (q[0] + 0.5 - ip[0]) * z, m + (q[1] + 0.5 - ip[1]) * z]; };   // точки - центри пікселів
+    var fip = this.fwd(ip[0], ip[1]), me = this, T = function (q) { var v = me.fwd(q[0] + 0.5, q[1] + 0.5); return [m + (v[0] - fip[0]) * z, m + (v[1] - fip[1]) * z]; };   // точки - центри пікселів
     c.imageSmoothingEnabled = z < 4;
-    c.drawImage(src, m - ip[0] * z, m - ip[1] * z, this.img.naturalWidth * z, this.img.naturalHeight * z);
+    var A2 = this.affine(); c.save(); c.translate(m, m); c.scale(z, z); c.translate(-fip[0], -fip[1]); c.transform(A2[0], A2[1], A2[2], A2[3], A2[4], A2[5]); c.drawImage(src, 0, 0); c.restore();
     // Сусідні точки з номерами - орієнтир.
     c.font = '600 11px system-ui, sans-serif'; c.textBaseline = 'middle'; c.textAlign = 'left';
     for (var k = 0; k < this.points.length; k++) { var q = this.points[k]; if (!q || k === this.sel) continue; var t = T(q);
@@ -393,13 +417,15 @@
       c.fillStyle = i === this.sel ? '#4fc3ff' : root.BM_KEY.indexOf(i) >= 0 ? root.BM_LIME : '#fff';
       c.beginPath(); c.arc(q[0] * k, q[1] * k, i === this.sel ? 2.4 : 1.2, 0, 7); c.fill(); }
     // рамка видимої частини
-    var a = this.toImg(0, 0), b = this.toImg(this.w, this.h);
-    c.strokeStyle = '#ffd60a'; c.lineWidth = 1.5; c.strokeRect(Math.max(0, a[0] * k), Math.max(0, a[1] * k), Math.min(mw, (b[0] - a[0]) * k), Math.min(mh, (b[1] - a[1]) * k));
+    var cs = [this.toImg(0, 0), this.toImg(this.w, 0), this.toImg(0, this.h), this.toImg(this.w, this.h)], xs = cs.map(function (q) { return q[0]; }), ys = cs.map(function (q) { return q[1]; });
+    var ax = Math.max(0, Math.min.apply(null, xs) * k), ay = Math.max(0, Math.min.apply(null, ys) * k), bx = Math.min(mw, Math.max.apply(null, xs) * k), by = Math.min(mh, Math.max.apply(null, ys) * k);
+    c.strokeStyle = '#ffd60a'; c.lineWidth = 1.5; c.strokeRect(ax, ay, bx - ax, by - ay);
     if (this.sel >= 0 && this.points[this.sel]) { var s0 = this.points[this.sel]; c.strokeStyle = '#4fc3ff'; c.lineWidth = 1; c.beginPath(); c.arc(s0[0] * k, s0[1] * k, 5, 0, 7); c.stroke(); }
   };
 
   Editor.prototype.draw = function () {
     if (!this.ready) return;
+    if (this.sel !== this._lastSel) { this._lastSel = this.sel; if (this.opts.onSelChange) this.opts.onSelChange(this.sel); }   // 1.50.8: кнопка «Закріпити»
     if (this.mini) { var selfD = this; if (!this._miniRaf) this._miniRaf = requestAnimationFrame(function () { selfD._miniRaf = 0; selfD.drawMini(); }); }
     var c = this.ctx, self = this;
     c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -410,7 +436,7 @@
     // 1.44.0: сіре притемнене крило готуємо один раз, а не на кожен рух пальця (на телефоні фільтр на кожен кадр гальмував).
     var src = this.gray ? root.BMGray(this.img) : this.img;
     if (pin) { if (!this._pinImg) { var pc = document.createElement('canvas'); pc.width = this.img.naturalWidth; pc.height = this.img.naturalHeight; var px = pc.getContext('2d'); px.filter = 'grayscale(1) brightness(0.62) contrast(1.2)'; px.drawImage(this.img, 0, 0); this._pinImg = pc; } src = this._pinImg; }
-    c.drawImage(src, this.ox, this.oy, this.img.naturalWidth * this.scale, this.img.naturalHeight * this.scale);
+    var A = this.affine(); c.save(); c.translate(this.ox, this.oy); c.scale(this.scale, this.scale); c.transform(A[0], A[1], A[2], A[3], A[4], A[5]); c.drawImage(src, 0, 0); c.restore();
     if (pin) {
       if (this.hidePts) return;
       // Точки - як укол голкою: біла цятка ~2 пікс., без ліній і номерів. Вибрана - з тонким кільцем навколо (центр лишається відкритим).
