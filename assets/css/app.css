@@ -1566,3 +1566,6 @@ body.pg-center > main#view { display: flex; flex-direction: column; justify-cont
 }
 @media (min-width: 1800px) { body.pg-center > main#view > * { zoom: 1.18; } }
 @media (min-width: 2300px) { body.pg-center > main#view > * { zoom: 1.32; } }
+/* 1.50.3: ряд кроків ближче до ширини речення над ним; речення без самотнього слова в кінці. */
+.hm-train { text-wrap: balance; }
+@media (min-width: 761px) { body.pg-center .ico-flow { width: 100%; max-width: 46rem; box-sizing: border-box; } }
