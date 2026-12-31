@@ -752,7 +752,11 @@
       '<label class="btn">' + ico('cam') + L('Зняти камерою', 'Use camera') + '<input type="file" accept="image/*" capture="environment" id="q-cam" hidden></label>' +
       '</div><p class="small q-ex"><button type="button" class="linkbtn" id="q-demo">' + L('Показати приклад', 'Show an example') + '</button></p>' +
       '</div>' +
-      '<details class="small q-tips"><summary><b>' + L('Як сфотографувати крило чи скельце телефоном', 'How to photograph a wing with a phone') + '</b></summary><ul>' +
+      // 1.50.11 (Євген): підказка не розгортається на сторінці, а відкривається спливаючим вікном.
+      '<p class="small q-tips-l"><button type="button" class="linkbtn" id="q-tips-b">ⓘ ' + L('Як сфотографувати крило', 'How to photograph a wing') + '</button></p>' +
+      '<div class="small q-tips" id="q-howto" hidden><ul>' +
+      '<li>Світло крізь матову плівку, кальку або LED-панель, не голий екран телефона чи монітора. Телефон на опорі, 10–15 см, без зуму; торкніться крила на екрані, щоб навести фокус.</li>' +
+      '<li>Передавайте фото файлом (пошта, диск), не через месенджер: він стискає фото.</li>' +
       (single() ? '' : '<li>Можна ціле скельце: праві передні крила рядами в один бік, номер вулика внизу по центру. <button type="button" class="linkbtn" data-lay="1">Як розкласти</button></li>') +
       '<li>' + L('Відокремте праве переднє крило і покладіть окремо на світле рівне тло (білий папір, предметне скло на білому).', 'Detach the right forewing and lay it alone on a light, flat background (white paper, a slide on white).') + '</li>' +
       '<li>' + L('Крила не мають накладатися одне на одне, без складок; тіло бджоли в кадр не потрібне.', 'Wings must not overlap or fold; the bee body is not needed in the frame.') + '</li>' +
@@ -760,8 +764,9 @@
       '<li>' + L('Крило має бути різким і великим: заповнює кадр або хоча б третину його ширини. Не використовуйте цифровий зум, краще підійдіть ближче або візьміть макролінзу.', 'The wing must be sharp and large: filling the frame or at least a third of its width. Avoid digital zoom; move closer or use a macro lens.') + '</li>' +
       '<li>' + L('Найточніше - сканер 1200–2400 dpi або камера мікроскопа. Фото крила на тілі бджоли розпізнається гірше і частіше потребує перевірки.', 'Most accurate: a 1200–2400 dpi scanner or a microscope camera. Photos of a wing still on the bee are recognised worse and more often need checking.') + '</li>' +
       '<li>' + L('Під мікроскопом: усе крило, від основи до верхівки, має бути в кадрі. Якщо не вміщається - зменште збільшення (зазвичай вистачає 2–4×), а не знімайте частинами.', 'Under a microscope: the whole wing, from base to tip, must be in the frame. If it does not fit, lower the magnification (2–4× is usually enough) rather than shooting it in parts.') + '</li>' +
-      '</ul><figure class="q-good"><img src="' + BMApi.base + 'assets/demo/good_wing.webp" width="900" height="378" loading="lazy" alt="Приклад правильного фото крила"><figcaption>Крило цілком у кадрі, від основи до верхівки.</figcaption></figure></details></div>' +
-      '<details class="small q-opts" id="q-opts"><summary>' + L('Масштаб і код проби (необовʼязково)', 'Scale and sample code (optional)') + '</summary><div class="form cols" style="margin-top:.5rem">' +
+      '</ul><figure class="q-good"><img src="' + BMApi.base + 'assets/demo/good_wing.webp" width="900" height="378" loading="lazy" alt="Приклад правильного фото крила"><figcaption>Крило цілком у кадрі, від основи до верхівки.</figcaption></figure></div></div>' +
+      // 1.50.11 (Євген): масштаб і код проби зі сторінки прибрано - вулик вибирають при збереженні, масштаб потрібен лише для мм (спитаємо в експорті).
+      '<details class="small q-opts" id="q-opts" hidden><summary>' + L('Масштаб і код проби (необовʼязково)', 'Scale and sample code (optional)') + '</summary><div class="form cols" style="margin-top:.5rem">' +
       '<div class="field"><label for="q-ppm">' + L('Масштаб, пікселів на мм', 'Scale, pixels per mm') + '</label><input type="number" step="any" min="0" id="q-ppm" value="' + esc(Q.ppm) + '">' +
       '<div class="help">' + L('1200 dpi = 47,244; 2400 dpi = 94,488. Дає довжини в мм і SCALE у TPS; індекси від масштабу не залежать.', '1200 dpi = 47.244; 2400 dpi = 94.488. Gives lengths in mm and SCALE in TPS; indices do not depend on scale.') + '</div></div>' +
       '<div class="field"><label for="q-sample">' + L('Код проби', 'Sample code') + '</label><input id="q-sample" value="' + esc(Q.sample || '') + '" placeholder="UA-ZK-0001"><div class="help">' + L('Піде в колонку sample вивантаження.', 'Goes to the sample column of the export.') + '</div></div></div></details>' +
@@ -793,12 +798,9 @@
     }
     qs('#q-file').addEventListener('change', function () { add(this.files); this.value = ''; });
     var hl = qs('#q-howlay'); if (hl) hl.addEventListener('click', function (e) { e.preventDefault(); layHelp(); });
-    qs('#q-tips').addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation();
-      alertBox('Як фотографувати крила', '<ul class="small">' +
-        '<li>Світло крізь матову плівку, кальку або LED-панель. Не голий екран телефона чи монітора.</li>' +
-        '<li>Телефон на опорі, 10–15 см до скельця, без зуму.</li>' +
-        '<li>Торкніться крил на екрані, щоб навести фокус.</li>' +
-        '<li>Передавайте фото файлом (пошта, диск), не через месенджер: він стискає фото.</li></ul>'); });
+    // 1.50.11: ⓘ у полі фото і посилання під ним відкривають одне спливаюче вікно з усіма порадами.
+    var howto = function (e) { if (e) { e.preventDefault(); e.stopPropagation(); } opPop(L('Як сфотографувати крило', 'How to photograph a wing'), qs('#q-howto')); };
+    qs('#q-tips').addEventListener('click', howto);
     qs('#q-dir').addEventListener('change', function () {
       var fs = Array.prototype.slice.call(this.files || []).sort(function (a, b) { return (a.webkitRelativePath || a.name).localeCompare(b.webkitRelativePath || b.name); });
       add(fs); this.value = '';
@@ -833,6 +835,7 @@
         add(out.sort(function (a, b) { return a.name.localeCompare(b.name); }));
       });
     }
+    qs('#q-tips-b').addEventListener('click', howto);
     qs('#q-demo').addEventListener('click', function () {
       var D = BMWing.DEMO;
       if (single()) Q.items = [];
@@ -1368,7 +1371,7 @@
      Наказ і монографія дають КІ за Алпатовим (%), чинна методика за Гетце (a/b). Хоботок, тергіти й дзеркальце
      з фото крила не виміряти, тому це підказка, а не висновок. */
   // Норми приходять з сервера (/me → ua_norms), адміністратор редагує їх у «Адміністрування → Норми рас».
-  /* 1.37.0: на екранах сайту - «українська» (не «українська степова»): так просив Євген. Повна назва з наказу 234 лишається
+  /* 1.37.0: на екранах сайту - «українська»: так просив Євген. Повна назва з наказу 234 лишається
      в нормах (адмінка, збереження) і в офіційних бланках, які формує сервер; тут - лише копія для показу. */
   var NV = { src: null, out: null };
   function normsOf() {
@@ -1573,7 +1576,7 @@
   }
   /* Підсумок зразка (1.35.0), згори вниз: раса (проходить чи ні, частка крил у нормі КІ) → підвид латиною й еволюційна лінія →
      ознаки помісі → головні індекси на шкалі → точки всіх крил на темному тлі. Перевірки по расах - згорнуті нижче.
-     Раса - одна з тих, що цікавлять пасічника в Україні: українська степова, карпатська, поліська, карніка (норми з адмінки). */
+     Раса - одна з тих, що цікавлять пасічника в Україні: українська, карпатська, поліська, карніка (норми з адмінки). */
   // 1.39.0: висновок - лише за українськими расами суворо за наказом 234 (таблиці В. Андріюка, слайд 8); міжнародні - «найближчий підвид».
   var HD_FOCUS = ['steppe', 'carp', 'polis'];
   var HD_LIN = { polis: 'M', carp: 'C', carnica: 'C', mellifera: 'M', ligustica: 'C', macedonica: 'C', caucasica: 'O' };
@@ -1633,7 +1636,7 @@
     var hits = foc.filter(function (o) { return o.ok; });
     var best = hits.length ? hits[0] : foc.slice().sort(function (a, b) { return dist(a) - dist(b); })[0];
     if (!best) return null;
-    // Українська степова: норма наказу (КІ 55–60 %) розходиться з опублікованими вимірами (Galatyuk 2023, 2,16–2,47 за Гетце; звіт 13).
+    // Українська: норма наказу (КІ 55–60 %) розходиться з опублікованими вимірами (Galatyuk 2023, 2,16–2,47 за Гетце; звіт 13).
     var gal = best.rc.id === 'steppe' ? best.rows.filter(function (r) { return /Galatyuk/.test(r.src.name || '') && r.hasCi; })[0] : null;
     var steppeLike = false; // 1.39.0: без помʼякшення - сучасні виміри (Galatyuk 2023) лише довідка
     void gal;
@@ -1652,7 +1655,7 @@
       var cnt = {}, m = 0;
       w.forEach(function (x) { var k = x.cls || classifyLm([mL(x)], true); if (!k) return; var l = k.lineage[0].name; cnt[l] = (cnt[l] || 0) + 1; m++; });
       var ord = Object.keys(cnt).sort(function (a, b) { return cnt[b] - cnt[a]; });
-      // Очікувана лінія раси; для степової еталона немає, тож для неї рахуємо лише домішку темної лісової (лінія M).
+      // Очікувана лінія раси; для української еталона немає, тож для неї рахуємо лише домішку темної лісової (лінія M).
       var exp = best.rc.id === 'steppe' ? null : HD_LIN[best.rc.id] || ord[0];
       var own = exp ? (cnt[exp] || 0) / (m || 1) : 1 - (cnt.M || 0) / (m || 1);
       var oth = ord.filter(function (l) { return exp ? l !== exp : l === 'M'; })[0];
@@ -2776,16 +2779,16 @@
     return Object.keys(s).sort(function (a, b) { return (parseFloat(a) || 0) - (parseFloat(b) || 0) || (a < b ? -1 : 1); }); }
   /* 1.40.0: скельця різних вуликів в одну расу не зводимо. Кілька вуликів - висновок окремо за кожним (таблиця вище, вкладки);
      кілька скелець без номерів - просимо вписати номери. */
-  /* 1.41.0: хмельницький тип української степової (звіт 17, п. 3-5): чи не суперечать числа крила (КІ 2,18-2,62, ДЗ додатне 70-96 %).
+  /* 1.41.0: хмельницький тип української (звіт 17, п. 3-5): чи не суперечать числа крила (КІ 2,18-2,62, ДЗ додатне 70-96 %).
      95 % інтервал КІ сімʼї має перетинатися з діапазоном типу. Не пишемо «хмельницька» і без відсотків: крило цей тип від інших не відрізняє. */
   function khmRow(E, pos) {
     var g = E && E.goe; if (!g || g.mean == null) return '';
     var h = g.n >= 2 && g.sd != null ? 1.96 * g.sd / Math.sqrt(g.n) : 0, lo = g.mean - h, hi = g.mean + h;
     var pr = pos == null ? null : Math.round(pos), ok = hi >= 2.18 && lo <= 2.62 && (pr == null || (pr >= 70 && pr <= 96));
-    var why = 'Хмельницький тип української степової бджоли (наказ № 804/144 від 15.11.2007, за методичкою): КІ 2,18–2,62, дискоїдальне зміщення додатне у 70–96 % крил. ' +
+    var why = 'Хмельницький тип української бджоли (наказ № 804/144 від 15.11.2007, за методичкою): КІ 2,18–2,62, дискоїдальне зміщення додатне у 70–96 % крил. ' +
       'У цієї проби КІ ' + fmt(g.mean, 2) + (h ? ' (95 % інтервал ' + fmt(lo, 2) + '–' + fmt(hi, 2) + ')' : '') + (pos != null ? ', ДЗ додатне у ' + Math.round(pos) + ' % крил' : '') + '. ' +
-      'Крило не відрізняє цей тип від інших бджіл української степової: межі типу збігаються з нормою раси. Припущення лише для довідки; походження матки важить більше.';
-    return '<div class="hd-r hd-ty"><span class="hd-ic">◇</span><span class="hd-k">Хмельницький тип <small class="muted">укр. степова, КІ 2,18–2,62</small></span><span class="hd-sp"></span><b class="hd-rv">' +
+      'Крило не відрізняє цей тип від інших бджіл української: межі типу збігаються з нормою раси. Припущення лише для довідки; походження матки важить більше.';
+    return '<div class="hd-r hd-ty"><span class="hd-ic">◇</span><span class="hd-k">Хмельницький тип <small class="muted">українська, КІ 2,18–2,62</small></span><span class="hd-sp"></span><b class="hd-rv">' +
       (ok ? 'числа не суперечать' : 'числа не схожі') + '</b><button type="button" class="hd-i" data-hdi="why" data-t="' + esc(why) + '" aria-label="Пояснення">i</button></div>';
   }
   function mixedHives() {
@@ -3069,7 +3072,6 @@
     if (!host) return;
     qSave();
     var st = qs('#q-start'); if (st) st.hidden = !!Q.items.length; // після першого фото велика зона ховається
-    var op = qs('#q-opts'); if (op) op.hidden = !!Q.items.length && !Q.optsShown;
     if (!Q.items.length) { host.innerHTML = ''; return; }
     colonySync();
     var done = qUsed(), gate = ckGate();
@@ -3077,7 +3079,7 @@
       '<div class="q-head"><h2>' + L('Результат', 'Results') + '</h2><div class="q-add">' +
       (single() ? '<label for="q-file" class="btn sm primary">Інше фото</label>' :
       '<label for="q-file" class="btn sm primary">' + L('+ Додати фото', '+ Add photos') + '</label><label for="q-dir" class="btn sm">' + L('+ Папка', '+ Folder') + '</label>') +
-      '<button class="btn sm" id="q-opts-t">' + L('Масштаб і код', 'Scale and code') + '</button><button class="btn sm danger" id="q-clear">' + L('Очистити', 'Clear') + '</button></div></div>' +
+      '<button class="btn sm danger" id="q-clear">' + L('Очистити', 'Clear') + '</button></div></div>' +
       (gate ? progress() + gateCard(gate) + hivePanel() + mapsBlock() :
       progress() + mixNote() + (single() && oneMode() ? (ckList().some(function (x) { return !x.conf; }) ? checkBar() : '') + oneCard() + unitsBlock(done) : unitsBlock(done) + saveBar() + checkBar() + hivePanel() + (oneMode() ? oneCard() : resTable(done))) + mapsBlock() + qWhen(done) + statsBox()) +
       // 1.46.0: примітка для гостя вже є вгорі сторінки - тут не повторюємо.
@@ -3136,7 +3138,6 @@
     b('q-recomp', function () { qRecompute(); });
     b('q-nostat', function () { lsSet('bm-nostats', statOff() ? null : '1'); Q.statSig = null; render(); });
     statsKick();
-    b('q-opts-t', function () { Q.optsShown = !Q.optsShown; var o = qs('#q-opts'); if (o) { o.hidden = !Q.optsShown; o.open = Q.optsShown; } });
     var base = function () { return (Q.sample || 'beemorf').replace(/[^\w.-]+/g, '_'); };
     b('q-xlsx', function () { download(base() + '.xlsx', '', BMXlsx.build(methodSheets())); });
     b('q-tps', function () {
@@ -3876,7 +3877,7 @@
   /*
    * Орієнтовне пояснення для користувача. Значення з методичних рекомендацій (розд. 2.3, 8.2):
    * темна лісова КІ(Г) ≤ 1,9 і ДЗ ≤ 0 (Thunman); карніка КІ(Г) > 2,5 (DIB 2021);
-   * українська степова й карпатська близько 2,2–2,6 (монографія 2021). Норми наказу
+   * українська й карпатська близько 2,2–2,6 (монографія 2021). Норми наказу
    * № 234/2015 і монографії розходяться (ПИТАННЯ 6), тому це не висновок.
    */
   function explain(ciG, dsPos) {

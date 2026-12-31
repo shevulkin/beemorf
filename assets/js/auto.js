@@ -16,7 +16,7 @@
   var MODEL = null, loading = null;
   // Версія модуля (MAJOR.MINOR.PATCH). MAJOR — змінилися точки чи визначення раси (старі й нові виміри не порівнювати без перерахунку);
   // MINOR — додано можливість без зміни попередніх результатів; PATCH — дрібне виправлення. Історія — CHANGELOG.md.
-  var VERSION = '6.2.0';
+  var VERSION = '7.0.0';
   function versions() { return { auto: VERSION, model: MODEL && MODEL.semver || null, nn: NN && NN.semver || null, ref: REF && REF.semver || null }; }
   var CANW = 900, FIXWEAK = !(global.BMAuto && global.BMAuto.noFixWeak);
 
@@ -1168,6 +1168,8 @@
         }
         prog('nn', 1);
         if (!acc) return reject(r);
+        return (api._noNnSmall ? Promise.resolve(null) : smallReady().then(function () { return nnToSmall(g0, r); }, function () { return null; })).then(function (sq) {
+        if (sq) { r.pts = smallCi(g0, sq.pts, info); r.sd = sq.sd; r.spanPx = sq.spanPx; r.peaks = sq.peaks; info.nn.small = { peakMean: +sq.peakMean.toFixed(3), shapeDist: +sq.sd.toFixed(2) }; }
         var mir = isMirrored(r.pts);
         info.method = 'нейромережа'; info.uncertain = true; info.wingsFound = 1; info.mirrored = mir; info.side = sideOf(mir);
         info.shapeDist = r.sd; info.wingLengthPx = r.spanPx;
@@ -1180,7 +1182,9 @@
         info.weakPts = []; r.peaks.forEach(function (v, i) { if (v < 0.5) info.weakPts.push(i + 1); }); // для мережі — слабкий пік теплової карти
         info.raceNote = 'Фото надто нечітке, щоб визначити расу й кубітальний індекс. Сфотографуйте крило ближче й різкіше (крило має займати більшу частину кадру).';
         info.warning = 'Крило знайдено на нечіткому фото, точки приблизні. ' + info.raceNote;
+        if (sq) info.method = 'нейромережа + мала мережа';
         return done({ landmarks: r.pts, reliable: false, raceOk: false, info: info });
+        });
       }, function () { return reject(); });
     });
   }
@@ -1407,6 +1411,18 @@
   }
   // g0 — сірий знімок (Img), cd — ділянка {cx, cy, ang, len}. Повертає точки в координатах знімка.
   // Два проходи: перший — за рамкою ділянки, другий — рамка за знайденими точками (центр, вісь 19→17, масштаб як під час навчання).
+  // 7.0.0: точки великої мережі (сітка 48×48) лише грубі; мала мережа (крок 2) на вирізці за ними точніша.
+  function nnToSmall(g0, r) {
+    var P = r.pts, mx = 0, my = 0; P.forEach(function (p) { mx += p[0] / 19; my += p[1] / 19; });
+    var span = Math.hypot(P[16][0] - P[18][0], P[16][1] - P[18][1]); if (!(span > 20)) return null;
+    var best = null;
+    [false, true].forEach(function (m) {
+      var ang = Math.atan2(P[16][1] - P[18][1], P[16][0] - P[18][0]) - (m ? -6.7 : 6.7) * Math.PI / 180;
+      var q = smallDetect(g0, { cx: mx, cy: my, ang: ang, len: 2.25 * span / 1.29, mir: m });
+      if (!best || q.peakMean > best.peakMean) best = q;
+    });
+    return best && best.peakMean >= SMACC.peakMean && best.sd <= SMACC.sd ? best : null;
+  }
   function smallDetect(g0, cd) {
     var a = smallDetect1(g0, cd), P = a.pts, mx = 0, my = 0; P.forEach(function (p) { mx += p[0] / 19; my += p[1] / 19; });
     if (!(a.spanPx > 8)) return a;

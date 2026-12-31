@@ -80,7 +80,7 @@ class Settings
      */
     public const UA_NORMS_DEFAULT = [
         'races' => [
-            ['id' => 'steppe', 'group' => 'ua', 'name' => 'українська степова', 'near' => ['macedonica']],
+            ['id' => 'steppe', 'group' => 'ua', 'name' => 'українська', 'near' => ['macedonica']],
             ['id' => 'carp',   'group' => 'ua', 'name' => 'карпатська',         'near' => ['carnica']],
             ['id' => 'polis',  'group' => 'ua', 'name' => 'поліська',           'near' => ['mellifera']],
             // Міжнародні підвиди: довідкові значення з методики 09, додаток Е (лише те, що там є).
@@ -136,8 +136,8 @@ class Settings
                 'carnica' => ['ci_min' => 2.5]]],
             ['name' => 'Стандарт карніки, Словенія 2005 (09, Е.2)', 'cite' => 'Rejski program za kranjsko čebelo (Apis mellifera carnica). Čebelarska zveza Slovenije, Kmetijski inštitut Slovenije, 2005. https://czs.si/wp-content/uploads/2025/11/REJSKI20PROGRAM.pdf', 'enabled' => true, 'scale' => 'goe', 'ranges' => [
                 'carnica' => ['ci_min' => 2.4, 'ci_max' => 3.0, 'prob_min' => 6.4, 'prob_max' => 6.8, 'hair_min' => 0.25, 'hair_max' => 0.35]]],
-            // Українська степова: сучасні виміри еталонних кластерів (той самий спосіб, що на сайті). Наукові дані, не стандарт.
-            ['name' => 'Galatyuk et al. 2023, наукові дані (не стандарт)', 'cite' => 'Galatyuk O. et al. Морфометрична характеристика бджіл української степової породи. Вісник БНАУ, 2023, 178(1), 74–87. https://doi.org/10.33245/2310-9289-2023-178-1-74-87', 'enabled' => true, 'scale' => 'goe', 'ranges' => [
+            // Українська: сучасні виміри еталонних кластерів (той самий спосіб, що на сайті). Наукові дані, не стандарт.
+            ['name' => 'Galatyuk et al. 2023, наукові дані (не стандарт)', 'cite' => 'Galatyuk O. et al. Морфометрична характеристика бджіл української породи. Вісник БНАУ, 2023, 178(1), 74–87. https://doi.org/10.33245/2310-9289-2023-178-1-74-87', 'enabled' => true, 'scale' => 'goe', 'ranges' => [
                 'steppe' => ['ci_min' => 2.16, 'ci_max' => 2.47]]],
             // Племінний стандарт темної лісової бджоли, Швейцарія: КІ за Гетце в середньому нижче 2, дискоїдальне зміщення відʼємне
             // (у середньому по сімʼї; тут - більшість бджіл з відʼємним ДЗ).
@@ -166,7 +166,15 @@ class Settings
         return Wing::versions()['norms'] . ($same ? '' : '+змін.' . substr(md5(json_encode($cur)), 0, 6));
     }
 
+    /** 1.50.11 (Євген): раса зветься лише «українська» - збережені раніше назви з другим словом показуємо без нього (у базі не переписуємо). */
     public static function uaNorms(): array
+    {
+        $n = self::uaNormsRaw();
+        foreach ($n['races'] as &$r) if (isset($r['name']) && ($r['id'] ?? '') === 'steppe') $r['name'] = 'українська';
+        unset($r);
+        return $n;
+    }
+    private static function uaNormsRaw(): array
     {
         $raw = self::all()['ua_norms'] ?? '';
         $j = $raw !== '' ? json_decode($raw, true) : null;
