@@ -738,8 +738,8 @@
       '<div class="drop" id="q-drop">' + ico('cam') + '<p><b>' + L('Перетягніть фото сюди', 'Drop photos here') + '</b><br><span class="small muted">' + (single() ? 'JPG або PNG, одне фото' : L('JPG або PNG, можна багато фото або цілу папку', 'JPG or PNG, many photos or a whole folder')) + '</span> <button type="button" class="hd-i" id="q-tips" title="Як фотографувати" aria-label="Як фотографувати">i</button></p>' +
       '<div class="btns" style="justify-content:center">' +
       '<label class="btn primary">' + ico('img') + (single() ? 'Обрати фото крила' : L('Обрати фото', 'Choose photos')) + '<input type="file" accept="image/*"' + (single() ? '' : ' multiple') + ' id="q-file" hidden></label>' +
-      '<label class="btn primary"' + (single() ? ' style="display:none"' : '') + '>' + ico('box') + L('Обрати папку', 'Choose folder') + '<input type="file" webkitdirectory directory multiple id="q-dir" hidden></label>' +
-      '<label class="btn primary">' + ico('cam') + L('Зняти камерою', 'Use camera') + '<input type="file" accept="image/*" capture="environment" id="q-cam" hidden></label>' +
+      '<label class="btn"' + (single() ? ' style="display:none"' : '') + '>' + ico('box') + L('Обрати папку', 'Choose folder') + '<input type="file" webkitdirectory directory multiple id="q-dir" hidden></label>' +
+      '<label class="btn">' + ico('cam') + L('Зняти камерою', 'Use camera') + '<input type="file" accept="image/*" capture="environment" id="q-cam" hidden></label>' +
       '</div><p class="small q-ex"><button type="button" class="linkbtn" id="q-demo">' + L('Показати приклад', 'Show an example') + '</button></p>' +
       '</div>' +
       '<details class="small q-tips"><summary><b>' + L('Як сфотографувати крило чи скельце телефоном', 'How to photograph a wing with a phone') + '</b></summary><ul>' +
