@@ -1464,5 +1464,8 @@ button.hd-i, .hd-i { display: inline-flex; align-items: center; justify-content:
   background: none; box-shadow: none; font: italic 700 .8em/1 Georgia, serif; color: var(--muted, #666); vertical-align: .05em; cursor: pointer; flex: none; }
 button.hd-i::after, .hd-i::after { content: ''; position: absolute; inset: -.6rem; }
 button.hd-i:hover, button.hd-i:focus-visible { color: var(--accent, #c77d00); }
-.ft-ver { opacity: .6; font-size: .85em; }
-.ver-st { margin: .3rem 0 0; font-size: .72rem; color: #8a8a8a; text-align: right; }
+/* 1.48.6: версії сайту й розпізнавання завжди в правому нижньому куті (для скріншотів); дотики не перехоплює. */
+.ver-fix { position: fixed; right: .45rem; bottom: calc(.3rem + var(--safe-b)); z-index: 80; pointer-events: none; font-size: .68rem; line-height: 1; color: #8a8a8a; background: rgba(255,255,255,.55); padding: .12rem .3rem; border-radius: 4px; white-space: nowrap; }
+.ck-ov ~ .ver-fix, dialog .ver-fix { background: rgba(0,0,0,.35); color: #bbb; }
+dialog.op-dlg .ver-fix { background: rgba(255,255,255,.55); color: #8a8a8a; }
+@media (max-width: 700px) { body > .ver-fix { bottom: calc(4.45rem + var(--safe-b)); } }

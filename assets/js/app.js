@@ -40,8 +40,7 @@
   }
   function fail(e) {
     if (e && e.status === 401) { S.me = null; nav(); location.hash = '#/login'; if (e.message) toast(e.message, true); return; }
-    var st = typeof verStamp === 'function' && S.versions ? verStamp() : '';
-    toast((e && e.message ? e.message : 'Помилка') + (st ? ' (' + st + ')' : ''), true);
+    toast(e && e.message ? e.message : 'Помилка', true);
   }
   function set(html) { $view.innerHTML = html; window.scrollTo(0, 0); }
   function qs(sel, root) { return (root || $view).querySelector(sel); }
@@ -1259,14 +1258,11 @@
     var v = [S.algoVer && 'розпізнавання ' + verShort(S.algoVer), V.formulas && 'формули ' + V.formulas, S.normsVer && 'норми ' + S.normsVer].filter(Boolean).join(', ');
     return v ? ' · BeeMorf ' + (V.site || '') + ' (' + v + ')' : '';
   }
-  /* Маленька позначка «v1.0.0»; складові версії відкриваються натисканням. */
-  function verTag(extra) {
-    var V = S.versions || {}; if (!V.site) return '';
-    var v = [S.algoVer && 'розпізнавання ' + verShort(S.algoVer), V.formulas && 'формули ' + V.formulas, S.normsVer && 'норми ' + S.normsVer].filter(Boolean).join(', ');
-    // Версія двигуна розпізнавання видна без натискання (Євген: щоб була на скріншотах); решта - за натисканням.
-    var rec = S.algoVer ? verShort(S.algoVer) : V.recognition;
-    return '<details class="ver-tag"><summary>' + esc(verStamp()) + '</summary>' + (extra ? esc(extra) + '. ' : '') + 'Версії: сайт ' + esc(V.site) + ', ' + esc(v) + '. Перша цифра змінюється, коли змінюються результати.</details>';
-  }
+  /* 1.48.6 (Євген: «ніякого І… винесемо в кут»): позначку під блоками прибрано, версії - у закріпленому написі в куті (verFix) і відкритим рядком у «Довідці». */
+  function verTag() { return ''; }
+  function verFull() { var V = S.versions || {}; if (!V.site) return '';
+    return 'Версії: сайт ' + V.site + ', ' + [S.algoVer && 'розпізнавання ' + verShort(S.algoVer), V.formulas && 'формули ' + V.formulas, S.normsVer && 'норми ' + S.normsVer].filter(Boolean).join(', ') + '. Перша цифра змінюється, коли змінюються результати.'; }
+  function verFix() { var st = verStamp(); if (!st) return; document.querySelectorAll('.ver-fix').forEach(function (x) { x.textContent = st; }); }
   function verShort(v) { return String(v || '').split('+')[0]; }
   /* 1.48.5 (Євген: версія розпізнавання потрібна на скріншотах): один дрібний напис «website v1.48.5 · scan v6.2.0». */
   function verStamp() { var V = S.versions || {}, rec = S.algoVer ? verShort(S.algoVer) : V.recognition; return (V.site ? 'website v' + V.site : '') + (V.site && rec ? ' · ' : '') + (rec ? 'scan v' + rec : ''); }
@@ -1826,7 +1822,7 @@
       '<div class="hd-two"><div class="hd-c"><span class="hd-cl2">За нормами</span><b>' + nTxt + '</b><small>' + esc(nSub) + '</small></div>' +
       '<div class="hd-c"><span class="hd-cl2">За формою крила <button type="button" class="hd-i" data-hdi="form" aria-label="Що таке форма крила">i</button></span><b>' + fTxt + '</b><small>' + fSub + '</small></div></div>' + agH +
       '<div class="hd-rows">' + rows + '</div>' + normsD +
-      (n > 1 && hy.k !== 'na' ? '<p class="hd-hy hd-' + hy.k + '"><b>' + esc(hy.t) + '</b></p>' : '') + '</div>' + cloud + '</div><p class="ver-st">' + esc(verStamp()) + '</p></div>';
+      (n > 1 && hy.k !== 'na' ? '<p class="hd-hy hd-' + hy.k + '"><b>' + esc(hy.t) + '</b></p>' : '') + '</div>' + cloud + '</div></div>';
   }
   var HD_DET = '';
   function hdCloud(w) {
@@ -3480,7 +3476,6 @@
       '<p class="ck-hint" id="ck-hint"></p>' +
       '<div class="ck-f" id="ck-fv"><button type="button" class="btn" id="ck-prev" aria-label="Попереднє">←</button><button type="button" class="btn" id="ck-skip">Не враховувати</button>' +
       '<button type="button" class="btn" id="ck-edit">Редагувати</button><button type="button" class="btn primary ck-ok" id="ck-ok">✓ Прийняти</button></div>' +
-      '<p class="ver-st">' + esc(verStamp()) + '</p>' +
       '<div class="ck-f" id="ck-fw" hidden><span class="ck-why">Чому не враховувати?</span><button type="button" class="btn" data-why="blur">Нечітко</button><button type="button" class="btn" data-why="wrong">Не розпізнано</button>' +
       '<button type="button" class="btn" data-why="damaged">Пошкоджене</button><span class="ck-sec"><button type="button" class="linkbtn" id="ck-whyx">Назад</button></span></div>' +
       // 1.45.1 (Євген, 30.12): чотири явні дії редагування - як розпізнало, крок назад, крок вперед, зберегти.
@@ -6362,8 +6357,9 @@
     var home = node.parentNode, mark = document.createComment('op');
     home.insertBefore(mark, node);
     var dl = document.createElement('dialog'); dl.className = 'op-dlg';
+    var vf = document.getElementById('ver-fix');
     dl.innerHTML = '<div class="op-dlg-h"><b>' + esc(title) + '</b><button type="button" class="btn sm" data-dlgx aria-label="Закрити">✕</button></div><div class="op-dlg-b"></div>';
-    qs('.op-dlg-b', dl).appendChild(node); node.hidden = false; if (node.tagName === 'DETAILS') node.open = true;
+    qs('.op-dlg-b', dl).appendChild(node); node.hidden = false; if (vf) dl.appendChild(vf.cloneNode(true)).removeAttribute('id'); if (node.tagName === 'DETAILS') node.open = true;
     qsa(':scope > details, :scope > .card > details', node).forEach(function (x) { x.open = true; });
     $view.appendChild(dl); OP_DLG = dl; dl.showModal();
     history.pushState({ dlg: 1 }, '');
@@ -7346,7 +7342,8 @@
       '<details class="hlp"><summary>Керування</summary><ul><li>Дотик - наступна точка; потягнути точку - перемістити (зʼявиться лупа).</li><li>Два пальці або коліщатко миші - масштаб; потягнути фото - зсув.</li>' +
       '<li>На компʼютері: стрілки зсувають вибрану точку на 1 піксель, Shift+стрілка на 10, Ctrl+Z скасовує.</li></ul>' + '</details>' +
       '<details class="hlp"><summary>Вивантаження</summary><p>TPS і CSV координат відкриваються в IdentiFly, MorphoJ, tpsRelw, R (geomorph) і сумісні з відкритою базою крил Oleksa et al. 2023 (Zenodo, DOI 10.5281/zenodo.7244070). ' +
-      (country() === 'UA' ? 'Таблиці XLSX/CSV мають колонки шаблону методичних рекомендацій.' : '') + '</p></details></div>');
+      (country() === 'UA' ? 'Таблиці XLSX/CSV мають колонки шаблону методичних рекомендацій.' : '') + '</p></details></div>' +
+      (verFull() ? '<p class="small muted">' + esc(verFull()) + ' Унизу праворуч на кожному екрані: website - версія сайту, scan - версія розпізнавання крила.</p>' : ''));
     if (window.BMPoints && qs('#pts')) try { BMPoints.mount(qs('#pts')); } catch (e) {}
   }
 
@@ -7441,7 +7438,7 @@
       else if (!S.offline) BMApi.dropOthers(-1);   // строк входу минув: копії сторінок стираємо, черга лишається
       if (!S.offline && d.user && d.access !== false) warmOffline();
       if (d.expired) toast('Сесію закрито через перерву в роботі або закінчення строку входу. Увійдіть ще раз.', true);
-      S.me = d.user; S.google = d.google; S.limits = d.limits || {}; S.notice = d.notice; S.ordersOn = !!d.orders_on; S.norms = d.ua_norms || null; S.statsOn = d.stats_on !== false; S.rawOn = d.raw_on !== false; S.algoVer = d.algo_ver || ''; S.closed = !!d.closed; S.access = d.access !== false; S.guestSingle = !!d.guest_single; S.accPending = d.access_pending || 0; S.normsVer = d.norms_ver || ''; S.versions = d.versions || {};
+      S.me = d.user; S.google = d.google; S.limits = d.limits || {}; S.notice = d.notice; S.ordersOn = !!d.orders_on; S.norms = d.ua_norms || null; S.statsOn = d.stats_on !== false; S.rawOn = d.raw_on !== false; S.algoVer = d.algo_ver || ''; S.closed = !!d.closed; S.access = d.access !== false; S.guestSingle = !!d.guest_single; S.accPending = d.access_pending || 0; S.normsVer = d.norms_ver || ''; S.versions = d.versions || {}; verFix();
       S.test = d.test || null; S.canTest = !!d.can_test;
       testBar();
       var n = document.getElementById('notice');

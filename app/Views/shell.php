@@ -28,7 +28,8 @@
   <nav id="nav"></nav>
 </header>
 <main id="view" tabindex="-1"><?= Seo::body($page) ?></main>
-<footer class="foot">© 2026 BeeMorf. Усі права захищено. · <a href="<?= e(base_url('terms')) ?>">Умови користування</a><?php $bmV = json_decode((string)@file_get_contents(dirname(__DIR__, 2) . '/assets/data/versions.json'), true); if (!empty($bmV['site'])): ?> · <span class="ft-ver">website v<?= e((string)$bmV['site']) ?><?= !empty($bmV['recognition']) ? ' · scan v' . e((string)$bmV['recognition']) : '' ?></span><?php endif; ?></footer>
+<footer class="foot">© 2026 BeeMorf. Усі права захищено. · <a href="<?= e(base_url('terms')) ?>">Умови користування</a></footer>
+<?php $bmV = json_decode((string)@file_get_contents(dirname(__DIR__, 2) . '/assets/data/versions.json'), true); if (!empty($bmV['site'])): ?><div class="ver-fix" id="ver-fix" aria-hidden="true">website v<?= e((string)$bmV['site']) ?><?= !empty($bmV['recognition']) ? ' · scan v' . e((string)$bmV['recognition']) : '' ?></div><?php endif; ?>
 <div id="toast" role="status" aria-live="polite"></div>
 <noscript><p class="pad">Для розрахунку BeeMorf потрібен увімкнений JavaScript.</p></noscript>
 <script src="<?= e(asset_v('js/wing.js')) ?>"></script>
