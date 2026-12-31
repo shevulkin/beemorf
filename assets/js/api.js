@@ -2,6 +2,15 @@
 (function (root) {
   'use strict';
   var BASE = document.body.getAttribute('data-base') || './';
+  /* 1.51.0: вхід із країни закрито - навіть відкрита раніше (офлайн) копія показує відмову й більше не працює з кешу. */
+  function geoClosed() {
+    try { if (navigator.serviceWorker) navigator.serviceWorker.getRegistrations().then(function (r) { r.forEach(function (x) { x.unregister(); }); });
+      if (window.caches) caches.keys().then(function (k) { k.forEach(function (n) { caches.delete(n); }); }); } catch (e) {}
+    document.documentElement.lang = 'en';
+    document.body.innerHTML = '<main style="max-width:560px;margin:15vh auto;padding:24px;font:16px/1.5 system-ui,sans-serif;color:#1a1a1a">' +
+      '<h1 style="font-size:26px;margin:0 0 6px">Access from your country is closed.</h1><p>Reason: its government\'s support for the aggression against Ukraine.</p>' +
+      '<p lang="uk" style="font-size:15px;color:#4a4540"><b style="font-size:17px;color:#1a1a1a">Вхід із вашої країни закрито.</b><br>Причина: сприяння її влади агресії проти України.</p></main>';
+  }
   var csrf = null;
 
   function request(method, path, body, key) {
@@ -21,6 +30,7 @@
       return res.json().catch(function () { return { ok: false, error: 'Сервер повернув не JSON (' + res.status + ').' }; })
         .then(function (data) {
           if (data && data.csrf) csrf = data.csrf;
+          if (res.status === 403 && data && data.geo) geoClosed();
           if (!res.ok || data.ok === false) {
             var err = new Error((data && data.error) || ('Помилка ' + res.status));
             err.status = res.status; err.code = data && data.code; err.data = data;

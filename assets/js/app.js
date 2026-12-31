@@ -847,6 +847,12 @@
       if (autoAvailable() && window.BMAuto.ready) window.BMAuto.ready().then(function () { calc(it); render(); }).catch(function () {});
     });
     render(); run();
+    /* 1.50.15 (Євген, Android: «натиснув вставити фото - і опинився тут без фото», кілька разів): поки відкрита галерея чи камера,
+       телефон може закрити вкладку, щоб звільнити памʼять; вибране фото тоді до сторінки не доходить. Не мовчимо - кажемо, що сталося. */
+    try { var pk = +sessionStorage.getItem('bm-pick') || 0; sessionStorage.removeItem('bm-pick');
+      if (pk && Date.now() - pk < 15 * 60000 && !Q.items.length) { var pn = document.createElement('div'); pn.className = 'card callout warn'; pn.id = 'q-lost'; pn.setAttribute('role', 'status');
+        pn.innerHTML = '<p><b>Фото не дійшло.</b> Поки була відкрита галерея, телефон перезавантажив сторінку. Оберіть фото ще раз.</p>';
+        var o2 = qs('#q-start') || qs('#q-out'); if (o2) o2.parentNode.insertBefore(pn, o2); } } catch (e) {}
     // Незавершена робота з попереднього відкриття сторінки.
     if (!Q.items.length && !single()) BMApi.workGet('quick').then(function (w) {
       if (!w || !w.items || !w.items.length || Q.items.length) return;
@@ -1317,7 +1323,7 @@
   function expFoot() { var v = expVers(), site = location.origin + BMApi.base;
     return ['Дата аналізу: ' + fmtWhen(Q.at || new Date()), 'Джерело: BeeMorf, ' + site, 'Версії: сайт ' + v.site + ', розпізнавання ' + v.scan + ', норми ' + v.norms]; }
   function expRows(items) {
-    var mm = EXP.u === 'mm' && parseFloat(Q.ppm) > 0, k = mm ? 1 / parseFloat(Q.ppm) : 1, u = mm ? 'мм' : 'px', seen = {};
+    var mm = false, k = mm ? 1 / parseFloat(Q.ppm) : 1, u = mm ? 'мм' : 'px', seen = {};
     var head = ['Фото', 'Крило №', EXP.ci === 'p' ? 'Кубітальний індекс, %' : 'Кубітальний індекс (a/b)', 'Гантельний індекс', 'Дискоїдальне зміщення, °', 'Зміщення, напрям', 'Ширина фото, px', 'Висота фото, px'];
     for (var i = 1; i <= BMWing.N; i++) head.push('x' + i + ', ' + u, 'y' + i + ', ' + u);
     var safe = function (t) { t = String(t == null ? '' : t); return /^[=+\-@\t\r]/.test(t) ? "'" + t : t; };
@@ -1341,6 +1347,7 @@
   function expRun() {
     var items = qUsed().filter(function (x) { return x.r && x.landmarks; }); if (!items.length) return toast('Немає виміряних крил для експорту.');
     if (EXP.u === 'mm' && !(parseFloat(Q.ppm) > 0)) { EXP.u = 'px'; expSave(); }
+    if (!expMenuOK() && EXP.f !== 'xlsx') { EXP.f = 'xlsx'; expSave(); }
     if (EXP.f === 'png') { if (items.length > 1) return toast('Картинка - для одного крила. Виберіть Excel або CSV.'); return expImage(items[0]).then(function (b) { download(expName(items, 'png'), 'image/png', b); }, function (e) { toast(e.message); }); }
     if (EXP.f === 'tps') { if (!proOK('export')) return proAsk('export'); return download(expName(items, 'tps', true), 'text/plain', BMWing.toTps(items.map(function (x) { return { landmarks: mL(x), height: mH(x), file: x.file, pxPerMm: parseFloat(Q.ppm) || null }; }))); }
     var rows = expRows(items);
@@ -1357,8 +1364,11 @@
     if (!S.google) { location.hash = '#/login'; return; }
     window.open(BMApi.base + 'auth/google?back=tab', '_blank', 'noopener');
     b.disabled = true; b.textContent = 'Чекаю на вхід…'; var t0 = Date.now();
-    var tick = function () { if (!b.isConnected || Date.now() - t0 > 900000) return;
-      BMApi.get('/me').then(function (d) { if (d && d.user) { loadMe().then(function () { nav(); render(); toast('Вхід виконано. Тепер можна зберегти в кабінет.'); setTimeout(function () { var q = qs('#q-save'); if (q) q.click(); }, 300); }); } else setTimeout(tick, 3000); }, function () { setTimeout(tick, 3000); }); };
+    // 1.50.15: вікно входу закрили або не увійшли - через 15 с кнопка знову активна («Зберегти»), перевірка входу триває.
+    setTimeout(function () { if (b.isConnected) { b.disabled = false; b.textContent = 'Зберегти'; } }, 15000);
+    if (window.__gsPoll) return; window.__gsPoll = 1;
+    var tick = function () { if (Date.now() - t0 > 900000) { window.__gsPoll = 0; return; }
+      BMApi.get('/me').then(function (d) { if (d && d.user) { window.__gsPoll = 0; loadMe().then(function () { nav(); render(); toast('Вхід виконано. Тепер можна зберегти в кабінет.'); setTimeout(function () { var q = qs('#q-save'); if (q) q.click(); }, 300); }); } else setTimeout(tick, 3000); }, function () { setTimeout(tick, 3000); }); };
     setTimeout(tick, 3000);
   });
   if (/[?&]bmtest\b/.test(location.search)) window.__exp = { run: function () { return expRun(); }, rows: function () { return expRows(qUsed()); }, name: function (e, v) { return expName(qUsed(), e, v); }, foot: function () { return expFoot(); }, E: EXP };
@@ -1368,8 +1378,6 @@
     var seg = function (key, opts) { return '<div class="exp-seg">' + opts.map(function (o) { return '<button type="button" data-ek="' + key + '" data-ev="' + o[0] + '"' + (EXP[key] === o[0] ? ' class="on" aria-pressed="true"' : ' aria-pressed="false"') + (o[2] ? ' disabled title="' + esc(o[2]) + '"' : '') + '>' + o[1] + '</button>'; }).join('') + '</div>'; };
     var m = document.createElement('div'); m.id = 'exp-menu'; m.className = 'exp-menu';
     m.innerHTML = '<h5>Файл</h5>' + seg('f', [['xlsx', 'Excel'], ['csv', 'CSV'], ['png', 'Картинка з точками', one ? '' : 'Лише для одного крила'], ['tps', 'TPS' + (proOK('export') ? '' : proTag())]]) +
-      '<h5>Координати</h5>' + seg('u', [['px', 'пікселі'], ['mm', 'мм', mmOk ? '' : 'Вкажіть масштаб нижче']]) +
-      (mmOk ? '' : '<label class="exp-ppm">Масштаб, пікс. на мм <input type="number" step="any" min="0" id="exp-ppm" placeholder="напр. 94,488"></label>') +
       '<h5>Кубітальний індекс</h5>' + seg('ci', [['n', 'число a/b'], ['p', 'у відсотках']]) +
       '<details class="exp-more"><summary>Додатково</summary><h5>Роздільник CSV</h5>' + seg('sep', [['auto', 'за мовою'], ['semi', '; і кома'], ['comma', ', і крапка']]) + '</details>' +
       '<button type="button" class="btn sm exp-go" data-exp="1">⤓ Завантажити</button>';
@@ -1694,8 +1702,7 @@
   };
   /* Країна - приблизно за часовим поясом браузера, без запиту геолокації; людина може змінити в «Налаштуваннях». */
   /* 1.48.2: конкретна країна (для норм своєї країни, коли їх перевіримо). Поки норми лише України; решта - як «інша країна». */
-  var COUNTRIES = [['UA', 'Україна'], ['PL', 'Польща'], ['DE', 'Німеччина'], ['AT', 'Австрія'], ['SI', 'Словенія'], ['CZ', 'Чехія'], ['SK', 'Словаччина'], ['HR', 'Хорватія'], ['RO', 'Румунія'], ['MD', 'Молдова'],
-    ['LT', 'Литва'], ['LV', 'Латвія'], ['EE', 'Естонія'], ['KZ', 'Казахстан'], ['GE', 'Грузія'], ['TR', 'Туреччина'], ['CN', 'Китай'], ['US', 'США'], ['CA', 'Канада'], ['GB', 'Велика Британія'], ['FR', 'Франція'], ['IT', 'Італія'], ['ES', 'Іспанія'], ['XX', 'Інша країна']];
+  var COUNTRIES = [['UA', 'Україна'], ['AU', 'Австралія'], ['AT', 'Австрія'], ['AZ', 'Азербайджан'], ['AX', 'Аландські острови'], ['AL', 'Албанія'], ['DZ', 'Алжир'], ['AS', 'Американське Самоа'], ['AI', 'Ангілья'], ['AO', 'Ангола'], ['AD', 'Андорра'], ['AQ', 'Антарктида'], ['AG', 'Антигуа і Барбуда'], ['AR', 'Аргентина'], ['AW', 'Аруба'], ['AF', 'Афганістан'], ['BS', 'Багамські острови'], ['BD', 'Бангладеш'], ['BB', 'Барбадос'], ['BH', 'Бахрейн'], ['BZ', 'Беліз'], ['BE', 'Бельгія'], ['BJ', 'Бенін'], ['BM', 'Бермудські острови'], ['BY', 'Білорусь'], ['BG', 'Болгарія'], ['BO', 'Болівія'], ['BQ', 'Бонайре, Сінт-Естатіус і Саба'], ['BA', 'Боснія і Герцеговина'], ['BW', 'Ботсвана'], ['BR', 'Бразилія'], ['IO', 'Британська територія в Індійському океані'], ['VG', 'Британські Віргінські острови'], ['BN', 'Бруней'], ['BF', 'Буркіна-Фасо'], ['BI', 'Бурунді'], ['BT', 'Бутан'], ['VU', 'Вануату'], ['VA', 'Ватикан'], ['GB', 'Велика Британія'], ['VE', 'Венесуела'], ['VI', 'Віргінські острови США'], ['AM', 'Вірменія'], ['WF', 'Волліс і Футуна'], ['VN', 'В’єтнам'], ['GL', 'Ґренландія'], ['GA', 'Габон'], ['HT', 'Гаїті'], ['GM', 'Гамбія'], ['GH', 'Гана'], ['GY', 'Гаяна'], ['GP', 'Гваделупа'], ['GT', 'Гватемала'], ['GN', 'Гвінея'], ['GW', 'Гвінея-Бісау'], ['GI', 'Гібралтар'], ['HN', 'Гондурас'], ['HK', 'Гонконг'], ['GD', 'Гренада'], ['GR', 'Греція'], ['GE', 'Грузія'], ['GU', 'Гуам'], ['DK', 'Данія'], ['JE', 'Джерсі'], ['DJ', 'Джибуті'], ['DM', 'Домініка'], ['DO', 'Домініканська Республіка'], ['CD', 'ДР Конго'], ['EG', 'Єгипет'], ['YE', 'Ємен'], ['EC', 'Еквадор'], ['GQ', 'Екваторіальна Гвінея'], ['ER', 'Еритрея'], ['SZ', 'Есватіні'], ['EE', 'Естонія'], ['ET', 'Ефіопія'], ['ZM', 'Замбія'], ['EH', 'Західна Сахара'], ['ZW', 'Зімбабве'], ['UM', 'Зовнішні малі острови США'], ['IL', 'Ізраїль'], ['IN', 'Індія'], ['ID', 'Індонезія'], ['IQ', 'Ірак'], ['IR', 'Іран'], ['IE', 'Ірландія'], ['IS', 'Ісландія'], ['ES', 'Іспанія'], ['IT', 'Італія'], ['JO', 'Йорданія'], ['CV', 'Кабо-Верде'], ['KZ', 'Казахстан'], ['KY', 'Кайманові острови'], ['KH', 'Камбоджа'], ['CM', 'Камерун'], ['CA', 'Канада'], ['QA', 'Катар'], ['KE', 'Кенія'], ['CY', 'Кіпр'], ['KI', 'Кірибаті'], ['KG', 'Киргизстан'], ['CN', 'Китай'], ['CC', 'Кокосові острови'], ['CO', 'Колумбія'], ['KM', 'Коморські острови'], ['XK', 'Косово'], ['CR', 'Коста-Рика'], ['CI', 'Кот-д’Івуар'], ['CU', 'Куба'], ['KW', 'Кувейт'], ['CW', 'Кюрасао'], ['LA', 'Лаос'], ['LV', 'Латвія'], ['LS', 'Лесото'], ['LR', 'Ліберія'], ['LB', 'Ліван'], ['LY', 'Лівія'], ['LI', 'Ліхтенштейн'], ['LT', 'Литва'], ['LU', 'Люксембург'], ['MU', 'Маврикій'], ['MR', 'Мавританія'], ['MG', 'Мадагаскар'], ['YT', 'Майотта'], ['MO', 'Макао'], ['MW', 'Малаві'], ['MY', 'Малайзія'], ['ML', 'Малі'], ['MV', 'Мальдіви'], ['MT', 'Мальта'], ['MA', 'Марокко'], ['MQ', 'Мартиніка'], ['MH', 'Маршаллові острови'], ['MX', 'Мексика'], ['FM', 'Мікронезія'], ['MZ', 'Мозамбік'], ['MD', 'Молдова'], ['MC', 'Монако'], ['MN', 'Монголія'], ['MS', 'Монтсеррат'], ['MM', 'М’янма'], ['NA', 'Намібія'], ['NR', 'Науру'], ['NP', 'Непал'], ['NE', 'Нігер'], ['NG', 'Нігерія'], ['NL', 'Нідерланди'], ['NI', 'Нікарагуа'], ['DE', 'Німеччина'], ['NU', 'Ніуе'], ['NZ', 'Нова Зеландія'], ['NC', 'Нова Каледонія'], ['NO', 'Норвегія'], ['AE', 'ОАЕ'], ['OM', 'Оман'], ['BV', 'Острів Буве'], ['GG', 'Острів Гернсі'], ['IM', 'Острів Мен'], ['NF', 'Острів Норфолк'], ['CX', 'Острів Різдва'], ['SH', 'Острів Святої Єлени'], ['HM', 'Острови Герд і Макдональд'], ['CK', 'Острови Кука'], ['TC', 'Острови Теркс і Кайкос'], ['PK', 'Пакистан'], ['PW', 'Палау'], ['PS', 'Палестина'], ['PA', 'Панама'], ['PG', 'Папуа Нова Гвінея'], ['PY', 'Парагвай'], ['PE', 'Перу'], ['ZA', 'Південна Африка'], ['GS', 'Південна Джорджія та Південні Сандвічеві острови'], ['KR', 'Південна Корея'], ['SS', 'Південний Судан'], ['KP', 'Північна Корея'], ['MK', 'Північна Македонія'], ['MP', 'Північні Маріанські острови'], ['PN', 'Піткерн'], ['PL', 'Польща'], ['PT', 'Португалія'], ['PR', 'Пуерто-Рико'], ['CG', 'Республіка Конго'], ['RE', 'Реюньйон'], ['RU', 'Росія'], ['RW', 'Руанда'], ['RO', 'Румунія'], ['SV', 'Сальвадор'], ['WS', 'Самоа'], ['SM', 'Сан-Марино'], ['ST', 'Сан-Томе і Принсіпі'], ['SA', 'Саудівська Аравія'], ['SC', 'Сейшели'], ['BL', 'Сен-Бартельмі'], ['MF', 'Сен-Мартен'], ['PM', 'Сен-П’єр і Мікелон'], ['SN', 'Сенегал'], ['VC', 'Сент-Вінсент і Гренадини'], ['KN', 'Сент-Кіттс і Невіс'], ['LC', 'Сент-Люсія'], ['RS', 'Сербія'], ['SG', 'Сінгапур'], ['SX', 'Сінт-Мартен'], ['SY', 'Сирія'], ['SK', 'Словаччина'], ['SI', 'Словенія'], ['SB', 'Соломонові Острови'], ['SO', 'Сомалі'], ['SD', 'Судан'], ['SR', 'Суринам'], ['TL', 'Східний Тимор'], ['US', 'США'], ['SL', 'Сьєрра-Леоне'], ['TJ', 'Таджикистан'], ['TH', 'Таїланд'], ['TW', 'Тайвань'], ['TZ', 'Танзанія'], ['TG', 'Того'], ['TK', 'Токелау'], ['TO', 'Тонга'], ['TT', 'Тринідад і Тобаго'], ['TV', 'Тувалу'], ['TN', 'Туніс'], ['TR', 'Туреччина'], ['TM', 'Туркменістан'], ['UG', 'Уганда'], ['HU', 'Угорщина'], ['UZ', 'Узбекистан'], ['UY', 'Уругвай'], ['FO', 'Фарерські острови'], ['FJ', 'Фіджі'], ['PH', 'Філіппіни'], ['FI', 'Фінляндія'], ['FK', 'Фолклендські острови'], ['FR', 'Франція'], ['GF', 'Французька Гвіана'], ['PF', 'Французька Полінезія'], ['TF', 'Французькі Південні території'], ['HR', 'Хорватія'], ['CF', 'ЦАР'], ['TD', 'Чад'], ['CZ', 'Чехія'], ['CL', 'Чилі'], ['ME', 'Чорногорія'], ['CH', 'Швейцарія'], ['SE', 'Швеція'], ['SJ', 'Шпіцберген і Ян-Маєн'], ['LK', 'Шрі-Ланка'], ['JM', 'Ямайка'], ['JP', 'Японія'], ['XX', 'Інша країна']];
   function country() { var v = ''; try { v = localStorage.getItem('bm-country') || ''; } catch (e) {}
     if (v && COUNTRIES.some(function (c) { return c[0] === v; })) return v; var tz = ''; try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) {}
     if (/^Europe\/(Kyiv|Kiev|Simferopol|Uzhgorod|Zaporozhye)$/.test(tz)) return 'UA';
@@ -2286,7 +2293,11 @@
   function oneMode() { var L0 = Q.items.filter(function (x) { return !x.demo; }); return L0.length === 1 && !L0[0].manyOf && !L0[0].multi && ['run', 'wait', 'manyq'].indexOf(L0[0].st) < 0; }
   /* 1.50.12 (Євген, ескіз 31.12): числа - великі плитки поруч із фото; «Експорт» для всіх; один напис про стан точок. */
   function tile(name, val, sub) { return '<div class="q1-t"><small>' + name + '</small><b>' + val + '</b>' + (sub ? ' <i>' + sub + '</i>' : '') + '</div>'; }
-  function expBtn() { return '<span class="exp-split"><button type="button" class="btn sm exp-go" data-exp="1">⤓ Експорт</button><button type="button" class="btn sm exp-m" data-expm="1" aria-label="Формат експорту" aria-expanded="false">▾</button></span>'; }
+  /* 1.50.15: «Експорт» для всіх - одразу Excel, без меню; вибір формату (CSV, TPS, картинка) - лише в Pro. Повернути меню всім: EXP_MENU_ALL = true. */
+  var EXP_MENU_ALL = false;
+  function expMenuOK() { return EXP_MENU_ALL || proOK('export'); }
+  function expBtn() { if (!expMenuOK()) return '<button type="button" class="btn sm exp-go" data-exp="1">⤓ Експорт</button>';
+    return '<span class="exp-split"><button type="button" class="btn sm exp-go" data-exp="1">⤓ Експорт</button><button type="button" class="btn sm exp-m" data-expm="1" aria-label="Формат експорту" aria-expanded="false">▾</button></span>'; }
   function oneCard() {
     var it = Q.items.filter(function (x) { return !x.demo; })[0], r = it.r, m = stMsgs(it);
     var race = !it.landmarks ? '' : it.atyp ? 'не визначаємо: незвична форма крила' : it.noRace ? 'не визначаємо за цим крилом' : rough(it) ? 'лише припущення: одне крило, точки орієнтовні' : 'див. висновок вище';
@@ -2295,11 +2306,11 @@
     return '<div class="card q1">' +
       (it.landmarks ? '<button type="button" class="q1-cv" data-q="' + it.id + '" title="Виправити точки"><canvas class="slc-cv" data-c="' + it.id + '" data-w="400" data-h="200"></canvas><span>✎ Виправити точки</span></button>' :
         '<img class="q1-cv" src="' + esc(it.src) + '" alt="">') +
-      '<div class="q1-b"><div class="q1-h"><b>' + esc(it.file) + '</b> ' + stat + ' <button type="button" class="hd-i" data-hdi="pts" aria-label="Що означають точки">i</button></div>' +
+      '<div class="q1-b"><div class="q1-h"><b>' + esc(it.file) + '</b> ' + stat + ' <button type="button" class="hd-i" data-hdi="' + (m.length ? 'why' : 'pts') + '"' + (m.length ? ' data-t="' + esc(m.join(' ')) + '"' : '') + ' aria-label="' + (m.length ? 'Що не так із фото' : 'Що означають точки') + '">i</button></div>' +   // 1.50.15: пояснення - лише під ⓘ
       (r && it.landmarks ? '<div class="q1-tiles">' + tile('Кубітальний індекс', r.ci_goetze != null ? fmt(r.ci_goetze, 2) : '–', r.ci_goetze != null && pctOn() ? fmt(r.ci_alpatov != null ? r.ci_alpatov : 100 / r.ci_goetze, 1) + ' %' : '') +
           (hantel(it) != null ? tile('Гантельний індекс', fmt(hantel(it), 2)) : '') + (ds ? tile('Дискоїдальне зміщення', ds[0], ds[1]) : '') + '</div>' +
         (single() ? '' : '<div class="q1-r"><span>Раса</span><b>' + esc(race) + '</b></div>') : '<p class="bad-t">✗ ' + esc(failWhy(it).t || 'Крило не розпізнано') + '</p>') +
-      (m.length ? '<p class="small muted q1-m">' + esc(m[0]) + '</p>' : '') +
+
       '<div class="btns q1-acts">' + (r && it.landmarks ? expBtn() + (!S.me ? '<button type="button" class="btn sm" data-gsave="1">Зберегти</button>' : '') : '') + (it.landmarks && !it.conf ? '<button type="button" class="btn sm primary" data-ck="' + it.id + '">Перевірити точки</button>' : '') +
       (single() ? '' : '<button type="button" class="btn sm q-del" data-del="' + it.id + '">Видалити</button>') + '</div>' +
       (r && it.landmarks ? '<details class="q-coords-d"><summary>Координати 19 точок</summary>' + coordTable([it]) + '</details>' : '') + '</div></div>';
@@ -2458,8 +2469,10 @@
   function summary(done, tf) {
     // Дрібні крила зі скельця без точок (1.35.0): не відмова, а місце для «Швидкої перевірки» по всьому зразку.
     // Оцінку за орієнтовними точками auto.js 4.4.0 покажемо тут, коли перевірять, чи їй можна вірити.
-    if (!done.length) { var qw = qDone().filter(function (x) { return !x.excl && !unclear(x) && (smallQ(x) || (single() && x.landmarks && x.st !== 'fixed' && (x.info || {}).quality === 'quick')) && (!tf || tf(x)); });   // 1.47.1: гість - одне крило, вирізане зі скельця, теж «Швидка перевірка»
+    if (!done.length) { var qw = Q.items.filter(function (x) { return x.r && !x.demo; }).filter(function (x) {   // 1.50.15: і крило з noRace - графік без назви раси
+       return !x.excl && !unclear(x) && (smallQ(x) || (x.landmarks && x.st !== 'fixed' && (x.info || {}).quality === 'quick')) && (!tf || tf(x)); });   // 1.47.1: гість - одне крило, вирізане зі скельця, теж «Швидка перевірка»
       // Швидка перевірка за орієнтовними точками: раса лише «попередньо», певність низька, у висновок не йде.
+      if (qw.length) { var cbq = compareBox(qw.map(function (x) { return Object.assign({}, x, { ciWeak: false }); }), '', '<p class="small muted cg-lin">Орієнтовно: фото нижчої якості.</p>'); if (cbq) return cbq; }   // 1.50.15: графік і для «швидкої перевірки»
       if (false && qw.length) { var qh = hdBox(qw.map(function (x) { return Object.assign({}, x, { ciWeak: false }); }), { quick: true }); /* КІ дрібних крил орієнтовний - саме це й показуємо */ if (qh) return '<div class="card q-sum">' + qh + '</div>'; }
       // 1.44.0: усі крила нечіткі - чесно пишемо, що висновку немає і як перезняти.
       var un = qDone().filter(function (x) { return !x.excl && unclear(x) && (!tf || tf(x)); }).length;
@@ -2519,6 +2532,43 @@
      Раси - ті, що поширені в країні (для України: українська, карпатська, поліська, карніка; македонської немає - це схожість
      української бджоли, а не чужа раса). Числа норм - лише в Pro; базова й гість бачать смуги без чисел. */
   var CTRY_RACES = { UA: ['steppe', 'carp', 'polis', 'carnica'] };
+  /* 1.51.0: раси країни з бази (адмінка «Раси країн»; пріоритет показу, не обмеження) і власний список Pro. Поки в базі порожньо - вбудований список. */
+  var CR_ON = false;   // вмикається з 1.51.0 (таблиці country_races, user_races на сервері)
+  var CR = { by: {}, asked: {}, mine: null };
+  function crLoad(cc) {
+    if (!CR_ON || !cc || CR.asked[cc]) return; CR.asked[cc] = 1;
+    BMApi.get('/races?cc=' + encodeURIComponent(cc)).then(function (d) { var ch = false;
+      if (d && d.races && d.races.length) { CR.by[cc] = d.races; ch = true; }
+      if (d && d.mine && d.mine.length) { CR.mine = d.mine; ch = true; }
+      if (ch && qs('.q-cmp')) render(); }, function () {});
+  }
+  /* Редактор списку рас: Pro - власний (додати, прибрати, порядок кнопками, «Типовий список»); адмін - раси країни. */
+  function raceNm(rc) { return (rc.group || 'ua') !== 'intl' ? rc.name.charAt(0).toUpperCase() + rc.name.slice(1) : ukName((rc.near || [])[0]); }
+  function raceEditor(mode, cc) {
+    var all = (normsOf().races || []).filter(function (r) { return r.id; }), byId = {}; all.forEach(function (r) { byId[r.id] = r; });
+    var cur = (mode === 'mine' ? (CR.mine && CR.mine.length ? CR.mine : (CR.by[cc] || CTRY_RACES[cc] || [])) : (CR.by[cc] || CTRY_RACES[cc] || [])).filter(function (id) { return byId[id]; }).slice();
+    var box = document.createElement('div'); box.className = 're-box'; var hold = document.createElement('div'); hold.hidden = true; hold.appendChild(box); document.body.appendChild(hold);
+    var draw = function () {
+      box.innerHTML = '<ol class="re-l">' + cur.map(function (id, i) { return '<li><span>' + esc(raceNm(byId[id])) + '</span>' +
+        '<button type="button" class="btn sm" data-re="up" data-i="' + i + '" aria-label="Вище: ' + esc(raceNm(byId[id])) + '"' + (i ? '' : ' disabled') + '>↑</button>' +
+        '<button type="button" class="btn sm" data-re="dn" data-i="' + i + '" aria-label="Нижче: ' + esc(raceNm(byId[id])) + '"' + (i < cur.length - 1 ? '' : ' disabled') + '>↓</button>' +
+        '<button type="button" class="btn sm" data-re="rm" data-i="' + i + '" aria-label="Прибрати: ' + esc(raceNm(byId[id])) + '">✕</button></li>'; }).join('') + '</ol>' +
+        '<label class="small" for="re-add">Додати расу</label> <select id="re-add"><option value="">…</option>' + all.filter(function (r) { return cur.indexOf(r.id) < 0; }).map(function (r) { return '<option value="' + esc(r.id) + '">' + esc(raceNm(r)) + '</option>'; }).join('') + '</select>' +
+        '<div class="btns"><button type="button" class="btn primary" data-re="save">Зберегти</button>' + (mode === 'mine' ? '<button type="button" class="btn sm" data-re="def">Типовий список</button>' : '') + '</div>';
+    };
+    draw();
+    box.addEventListener('change', function (e) { if (e.target.id === 're-add' && e.target.value) { cur.push(e.target.value); draw(); } });
+    box.addEventListener('click', function (e) { var b = e.target.closest('[data-re]'); if (!b) return; var a = b.getAttribute('data-re'), i = +b.getAttribute('data-i');
+      if (a === 'up') { cur.splice(i - 1, 0, cur.splice(i, 1)[0]); draw(); }
+      else if (a === 'dn') { cur.splice(i + 1, 0, cur.splice(i, 1)[0]); draw(); }
+      else if (a === 'rm') { cur.splice(i, 1); draw(); }
+      else if (a === 'save' || a === 'def') { var send = a === 'def' ? [] : cur;
+        (mode === 'mine' ? BMApi.post('/me/races', { races: send }) : BMApi.post('/admin/country-races', { cc: cc, races: send })).then(function (d) {
+          if (mode === 'mine') CR.mine = d.mine && d.mine.length ? d.mine : null; else CR.by[cc] = d.races;
+          var dl = qs('dialog.op-dlg[open]'); if (dl) dl.close(); toast('Збережено.'); render(); }, function (er) { toast(er.message); }); } });
+    opPop(mode === 'mine' ? 'Мої раси для порівняння' : 'Раси країни ' + cc, box);
+  }
+  document.addEventListener('click', function (e) { var b = e.target.closest && e.target.closest('[data-raced]'); if (!b) return; e.preventDefault(); raceEditor(b.getAttribute('data-raced'), b.getAttribute('data-cc') || country()); });
   function proOK(f) { return !!(S.me && S.tier && S.tier.locked.indexOf(f) < 0); }
   function ciBand(o) { var r = ciMain(o)[0], g = r.g, lo = g.ci_min, hi = g.ci_max;
     if (r.scale !== 'goe') { var l2 = hi != null ? 100 / hi : null, h2 = lo != null ? 100 / lo : null; lo = l2; hi = h2; }
@@ -2530,7 +2580,8 @@
       o.cd = (b.lo == null || v >= b.lo) && (b.hi == null || v <= b.hi) ? -1 + Math.abs(v - ((b.lo != null ? b.lo : b.hi) + (b.hi != null ? b.hi : b.lo)) / 2) / 10 : Math.min(b.lo != null ? Math.abs(v - b.lo) : 9, b.hi != null ? Math.abs(v - b.hi) : 9);
       return o; }).sort(function (a, b) { return a.cd - b.cd; });
     if (!all.length) return '';
-    var cc = country(), list = CTRY_RACES[cc], loc = function (o) { return list ? list.indexOf(o.rc.id) >= 0 : true; };
+    var cc = country(); crLoad(cc);
+    var mine = CR.mine && CR.mine.length ? CR.mine : null, list = mine || (CR.by[cc] && CR.by[cc].length ? CR.by[cc] : CTRY_RACES[cc]), loc = function (o) { return list ? list.indexOf(o.rc.id) >= 0 : true; };
     /* 1.50.14 (Євген): раси країни згори вниз за збігом - 1) більша частка крил у межах норми; 2) ближче до середини смуги
        (відстань ділимо на пів ширини смуги, щоб широка смуга не вигравала шириною); 3) пріоритет країни. Без відсотка ймовірності. */
     var wv = done.filter(function (x) { return x.r && x.r.ci_goetze != null && !x.atyp && ciOk(x); }).map(function (x) { return x.r.ci_goetze; }); if (!wv.length) wv = [v];
@@ -2573,7 +2624,7 @@
       (wings.length > 1 ? '<div class="cg-r cg-ws"><div class="cg-n"><small>Ваші крила</small></div><div class="cg-t">' + wings.map(function (w) { return '<i style="left:' + X(w) + '%"></i>'; }).join('') + '</div><div></div></div>' : '') +
       '<div class="cg-ax">' + (pro ? ticks : '<span style="left:0">← менший</span><span style="right:0">більший →</span>') + '</div></div>' +
       (far ? '<p class="small">Схожа також на: <b>' + nm(far) + '</b> (не місцева)' + (pro ? ', ' + rangeTxt(far.cb.g, 'ci', far.cb.scale) : '') + '.</p>' : '') +
-      '<div class="cg-f">' + (pro ? '' : '<button type="button" class="btn sm" data-pro="norms" aria-label="Додати расу й числа норм - у Pro">+ раса' + proTag() + '</button>') + '</div>' +
+      '<div class="cg-f">' + (pro ? (CR_ON ? '<button type="button" class="btn sm" data-raced="mine">Мої раси</button>' : '') : '<button type="button" class="btn sm" data-pro="norms" aria-label="Додати расу й числа норм - у Pro">+ раса' + proTag() + '</button>') + '</div>' +
       (tail || '') + (more && pro ? more : '') + '</div>';
   }
   function indicesBox(done) {
@@ -3246,7 +3297,7 @@
         '<span class="small muted">' + L('Excel: аркуші шаблону методики 09 і класифікація. CSV: формат бази крил Європи (Oleksa 2023). TPS: IdentiFly, tpsDig, MorphoJ.',
           'Excel: sheets of the BeeMorf methodology 09 template plus classification. CSV: format of the European wing database (Oleksa et al. 2023). TPS: IdentiFly, tpsDig, MorphoJ.') + '</span></div>' : '');
     qsa('canvas.q-map', host).forEach(drawMap);
-    if (!busyQ && !done.length && !gate && !single()) setTimeout(nextStep, 0);
+    if (!busyQ && !done.length && !gate) setTimeout(nextStep, 0);   // 1.50.15: і для гостя
     // 1.40.0: таблиця скелець - одне відкрите; рамка на фото або вирізка - одразу правка цього крила.
     qsa('[data-sl]', host).forEach(function (t) { t.addEventListener('click', function () { var id = +t.getAttribute('data-sl'); Q.openSl = Q.openSl === id ? null : id; render(); }); });
     qsa('[data-gsort]', host).forEach(function (t) { t.addEventListener('click', function () { Q.gSort = t.getAttribute('data-gsort'); render(); }); });
@@ -3699,7 +3750,7 @@
   /* 1.41.0: перевірка точок людиною (рішення Євгена, 29.12): кожне крило підтверджують або правлять у спливаючому вікні,
      без прокручування: крило на чорному тлі, точки - уколи голкою; «Підтвердити» - і одразу наступне. Стан (it.conf) лежить
      на пристрої разом із роботою, тож після F5 перевірка продовжується. Автоматичні точки до правки зберігаються в it.lmAuto. */
-  function ckList(only) { var L = Q.items.filter(function (x) { return !x.demo && x.landmarks && (!x.excl || AUTO_EX[x.excl]) && (!only || x.manyOf === only || x.id === only); });
+  function ckList(only) { if (only && only.list) return only.list.slice(); var L = Q.items.filter(function (x) { return !x.demo && x.landmarks && (!x.excl || AUTO_EX[x.excl]) && (!only || (typeof only === 'object' ? x.id === only.id : x.manyOf === only || x.id === only)); });
     // 1.44.0: спершу чіткі, нечіткі - окремо в кінці.
     var o = { dbt: 0, no: 1, ok: 2 }, u = function (x) { return x.st !== 'fixed' && x.info && x.info.unclear ? 1 : 0; };
     return L.sort(function (a, b) { return u(a) - u(b) || o[wSt(a)] - o[wSt(b)]; }); }
@@ -3723,6 +3774,7 @@
     var key = Q.items.map(function (x) { return x.id; }).join(','); if (Q.nsKey === key) return; Q.nsKey = key;
     var cand = Q.items.filter(function (x) { return !x.demo && x.landmarks && x.st !== 'fixed' && !(x.conf && !x.conf.skip); });
     if (cand.length) { openCheck(null); return; }
+    if (Q.items.some(function (x) { return !x.demo && x.landmarks; })) return;   // точки є (орієнтовні, підтверджені) - це не «неякісне фото»
     var L0 = Q.items.filter(function (x) { return !x.demo && x.st !== 'stop'; }), why = {}; L0.forEach(function (x) { var w = whyShort(x).replace(/ \(.*/, ''); why[w] = (why[w] || 0) + 1; });
     var top = Object.keys(why).sort(function (a, b) { return why[b] - why[a]; })[0] || 'жилок не видно';
     var msg = { 'задрібне': 'крила задрібні на фото', 'розмите': 'фото розмите', 'відблиск': 'на крилах відблиск', 'жилок не видно': 'жилок не видно' }[top];
@@ -3769,6 +3821,7 @@
     var show = function () {
       if (ed && ed.ready && ed.fitScale) Q.ckZoom = ed.scale / ed.fitScale;
       if (i >= todo.length) { more(); }
+      if (i >= todo.length && only && only.onDone) { close(); only.onDone(L); return; }   // 1.50.15: збережене крило з кабінету
       if (i >= todo.length) {
         var busy = Q.items.some(function (x) { return x.st === 'wait' || x.st === 'run' || x.st === 'manyq'; });
         var inc = L.filter(function (x) { return x.conf && !x.conf.skip; }).length, bl = L.filter(function (x) { return x.excl === 'blur' || unclear(x); }).length;
@@ -3786,7 +3839,7 @@
       $('ck-ok').textContent = unc && !cur.conf ? 'Точки видно, врахувати' : '✓ Прийняти';
       $('ck-ok').classList.toggle('primary', !(unc && !cur.conf)); $('ck-skip').classList.toggle('primary', !!(unc && !cur.conf));
       $('ck-all').hidden = !cur.manyOf; $('ck-prev').disabled = i === 0;
-      bulk = null; mode(false); $('ck-done').textContent = i < todo.length - 1 ? 'Зберегти й далі' : 'Зберегти й вийти';
+      bulk = null; mode(!!(only && only.edit)); $('ck-done').textContent = i < todo.length - 1 ? 'Зберегти й далі' : 'Зберегти й вийти';
       if (unc && !cur.conf && cur.info.unclearNote) hint(esc(cur.info.unclearNote) + ' <b>Як перезняти:</b> ближче, щоб крило займало більшу частину кадру, рівне світло без відблисків, фокус на жилках. Якщо точки все ж на перетинах - «Точки видно, врахувати».');
       ckCrop(cur).then(function (cr) {
         var toC = function (P) { return cr ? P.map(function (p) { return p ? [p[0] - cr.x, p[1] - cr.y] : null; }) : P.map(function (p) { return p ? p.slice() : null; }); };
@@ -3881,6 +3934,10 @@
   }
   function openFix(id) {
     var it = Q.items.filter(function (x) { return x.id === id; })[0];
+    // 1.50.15 (Євген: «Виправити» відкривало старий редактор): скрізь одне нове вікно точок, із збереженими точками.
+    // Без жодної точки - не відкриваємо: ставити точки з нуля не даємо (Євген, 31.12).
+    if (it && it.landmarks && !it.demo) return openCheck({ id: it.id, edit: true });
+    if (it && !it.landmarks) return toast('Фото неякісне: точок немає. Додайте, будь ласка, інше фото.');
     if (!it || (!it.landmarks && !(it.manyOf && it.cand))) return;
     // Крило зі скельця (1.35.0): у редакторі лише його ділянка, збільшена; точки переводимо назад у координати фото.
     if (it.manyOf && !it._crop) {
@@ -5220,6 +5277,15 @@
           if (!r.raceOk && !r.atyp) { toast(r.raceNote || 'Фото нечітке: точки приблизні, виправте їх і збережіть.', true); openEd(r.landmarks, asp); return; }
           return BMApi.post('/wings/' + id, { landmarks: r.landmarks, lm_source: r.reliable ? 'auto' : 'check', aspect_fix: BMWing.aspStr(asp) }).then(function () { wingPage(id); });
         }).catch(fail);
+      } else if (w.landmarks && w.landmarks.length) {
+        // 1.50.15 (Євген): збережене крило - те саме нове вікно точок, що й на «Крило», із збереженими точками.
+        thumbWithPoints && qs('#ed') && (qs('#ed').innerHTML = '<div class="pad"><div id="tp"></div>' + (d.can_edit ? '<div class="btns"><button type="button" class="btn primary" id="w-fix">Виправити точки</button></div>' : '') + '</div>');
+        if (qs('#tp')) thumbWithPoints(qs('#tp'), w);
+        var wf = qs('#w-fix');
+        var go = function () { var it = { id: -w.id, file: w.orig_name || w.file_name, src: src, landmarks: w.landmarks.map(function (p) { return p ? p.slice() : null; }), asp: w.aspect_fix || null, st: 'auto' };
+          openCheck({ list: [it], edit: true, onDone: function () { if (it.st !== 'fixed') return;
+            BMApi.post('/wings/' + w.id, { landmarks: it.landmarks, px_per_mm: w.px_per_mm || null, aspect_fix: BMWing.aspStr(it.asp) }).then(function () { toast('Збережено й перераховано'); wingPage(id); }).catch(fail); } }); };
+        if (wf) wf.addEventListener('click', go);
       } else openEd(w.landmarks || []);
       function openEd(pts, asp) {
       editorUi(qs('#ed'), { src: src, file: w.file_name, points: pts, pxPerMm: w.px_per_mm, asp: asp || w.aspect_fix || null,
@@ -7150,6 +7216,11 @@
   var COLOURS = ['сірий', 'світло-сірий', 'темно-сірий'];
   function adminNorms(host) {
     var PREV = null;
+    // 1.51.0: раси країни - які раси й у якому порядку показувати на графіку («Порівняння»); решта доступна в Pro через «Мої раси». Зміни - у журнал.
+    if (CR_ON) host.innerHTML = '<div class="card" id="cr-adm"><h3>Раси країн</h3><label for="cr-cc" class="small">Країна</label> <select id="cr-cc">' +
+      COUNTRIES.map(function (c) { return '<option value="' + c[0] + '"' + (c[0] === 'UA' ? ' selected' : '') + '>' + esc(c[1]) + '</option>'; }).join('') + '</select> ' +
+      '<button type="button" class="btn sm" id="cr-ed" data-raced="admin" data-cc="UA">Змінити список</button></div><div></div>'; host = host.lastChild;
+    var crs = qs('#cr-cc'); if (crs) crs.addEventListener('change', function () { qs('#cr-ed').setAttribute('data-cc', crs.value); crLoad(crs.value); });
     BMApi.get('/admin/norms').then(function (d) { PREV = d.prev; draw(JSON.parse(JSON.stringify(d.norms))); }).catch(fail);
     function num(v) { return v == null ? '' : String(v); }
     function draw(N) {
@@ -7820,12 +7891,12 @@
        показуємо плашку «Оновити» і оновлюємось при наступному переході між сторінками. */
     var hadCtrl = !!navigator.serviceWorker.controller, reloaded = false;
     document.addEventListener('input', function (e) { if (e.target.closest && e.target.closest('main')) DIRTY = true; }, true);
-    document.addEventListener('change', function (e) { if (e.target.closest && e.target.closest('main')) DIRTY = true; if (e.target.type === 'file') PICKING = Date.now(); }, true);   // 1.50.9: фото вибрали - сторінка зайнята (фото ще читається), не перезавантажувати
+    document.addEventListener('change', function (e) { if (e.target.closest && e.target.closest('main')) DIRTY = true; if (e.target.type === 'file') { PICKING = Date.now(); try { sessionStorage.removeItem('bm-pick'); } catch (e2) {} var ql = document.getElementById('q-lost'); if (ql) ql.remove(); } }, true);   // 1.50.9: фото вибрали - сторінка зайнята (фото ще читається), не перезавантажувати
     /* Поки відкрито вікно вибору фото, сторінка теж «зайнята»: інакше нова версія сайту перезавантажувала її
        саме тоді, і вибране фото губилося (з другого разу додавалось). */
     document.addEventListener('click', function (e) {
       var t = e.target, l = t.closest && t.closest('label');
-      if ((t.tagName === 'INPUT' && t.type === 'file') || (l && l.control && l.control.type === 'file') || (l && l.querySelector && l.querySelector('input[type=file]'))) PICKING = Date.now();
+      if ((t.tagName === 'INPUT' && t.type === 'file') || (l && l.control && l.control.type === 'file') || (l && l.querySelector && l.querySelector('input[type=file]'))) { PICKING = Date.now(); try { sessionStorage.setItem('bm-pick', String(PICKING)); } catch (e2) {} }
     }, true);
     navigator.serviceWorker.addEventListener('controllerchange', function () {
       if (!hadCtrl || reloaded) return;
