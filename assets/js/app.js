@@ -735,7 +735,7 @@
   /* Перевірка одного крила без доступу (налаштування guest_single під час закритого тесту): одне фото,
      без сімʼї, вивантаження, кількох крил і збереження. Моделі розпізнавання сервер віддає лише при цьому налаштуванні. */
   function single() { return !!(S.closed && !S.access && S.guestSingle); }
-  var SINGLE_NOTE = 'Одне крило: виміри точні, раса за одним крилом лише орієнтовна. Сімʼя з 10–20 крил і збереження - після входу.';   // 1.50.4
+  var SINGLE_NOTE = 'Одне крило: результат орієнтовний. Сімʼя з 10–20 крил і збереження - після входу.';   // 1.50.4
   var SINGLE_NOTE_OLD = 'Перевірка одного крила: результат орієнтовний, за одним крилом расу надійно не визначити. ' +
     'Висновок по сімʼї з 10–20 крил, кілька фото, збереження й вивантаження - після підтвердження доступу.';
   function quick() {
@@ -2185,7 +2185,7 @@
       if (it.landmarks) { var T = x.getTransform(); x.setTransform(1, 0, 0, 1, 0, 0);
         var bd = (it.iss && it.st !== 'fixed') ? it.iss.pts || [] : [], r = (W > 200 ? 1.5 : 1.1) * d;
         it.landmarks.forEach(function (p, i) { if (!p) return; var q = T.transformPoint(new DOMPoint(p[0], p[1])), bad = bd.indexOf(i) >= 0;
-          x.fillStyle = bad ? '#ff453a' : (window.BM_KEY || []).indexOf(i) >= 0 ? '#ffd60a' : '#fff'; x.beginPath(); x.arc(q.x, q.y, r, 0, 7); x.fill(); }); }
+          x.fillStyle = bad ? '#ff453a' : (window.BM_KEY || []).indexOf(i) >= 0 ? '#ffd60a' : '#fff'; x.beginPath(); x.arc(q.x, q.y, r, 0, 7); x.lineWidth = 0.8 * d; x.strokeStyle = 'rgba(0,0,0,.7)'; x.stroke(); x.fill(); }); }
     }).catch(function () {});
   }
   /* 1.40.0: одне фото з одним крилом - без таблиці, карти й номерів: вирізане крило з проколами (натиск - правка) і показники поруч. */
@@ -2402,7 +2402,9 @@
   var NEAR_UA = ['carnica', 'macedonica', 'mellifera'];
   function compareBox(done, more) {
     var E = normEval(done); if (!E) return '';
-    var all = E.races.filter(function (o) { return ciMain(o).length; }).sort(function (a, b) { return a.fit - b.fit; });
+    // 1.50.4: лише за кубітальним індексом (норми інших ознак є не для всіх рас): спершу ті, у чию норму входить, далі - за відстанню до норми.
+    var dist = function (o) { var r = ciMain(o)[0], g = r.g, v = r.scale === 'goe' ? E.goe.mean : E.alp.mean; return r.ciOk ? zOf(g.ci_min, g.ci_max, v) - 10 : zOf(g.ci_min, g.ci_max, v); };
+    var all = E.races.filter(function (o) { return ciMain(o).length; }).map(function (o) { o.cd = dist(o); return o; }).sort(function (a, b) { return a.cd - b.cd; });
     if (!all.length) return '';
     var UA = country() === 'UA', loc = function (o) { return (o.rc.group || 'ua') !== 'intl' || NEAR_UA.indexOf((o.rc.near || [])[0]) >= 0; };
     var pick = (UA ? all.filter(loc) : all).slice(0, 3);
@@ -2411,11 +2413,11 @@
       var r = ciMain(o)[0], g = r.g, v = r.scale === 'goe' ? E.goe.mean : E.alp.mean, inn = r.ciOk;
       return '<tr><th>' + nm(o) + '</th><td>' + rangeTxt(g, 'ci', r.scale) + '</td><td class="' + (inn ? 'ok-t' : 'muted') + '">' + (inn ? 'входить' : 'не входить') + '</td></tr>';
     };
-    var far = UA && all[0] && pick.indexOf(all[0]) < 0 && pick[0] && all[0].fit < pick[0].fit * 0.7 ? all[0] : null;
-    return '<div class="card q-cmp"><h4>Порівняння з расами</h4><p class="small muted">' + (E.n === 1 ? 'Найближчі за кубітальним індексом. За одним крилом це не визначення раси: расу називаємо від 10 крил.' : 'Найближчі за вимірами.') +
+    var far = UA && all[0] && pick.indexOf(all[0]) < 0 && pick[0] && all[0].cd < 0 && !(pick[0].cd < 0) ? all[0] : null;   // показуємо, коли в її норму входить, а в місцеві - ні
+    return '<div class="card q-cmp"><h4>Порівняння з расами за кубітальним індексом</h4><p class="small muted">' + (E.n === 1 ? 'Три найближчі. За одним крилом це не визначення раси: расу називаємо від 10 крил.' : 'Три найближчі.') +
       (UA ? ' Раси України й сусідні.' : '') + ' <a href="#/settings">Країна</a></p>' +
       '<table class="q-cmp-t"><thead><tr><th>Раса</th><th>Норма КІ</th><th>Ваш КІ ' + fmt(E.goe.mean, 2) + '</th></tr></thead><tbody>' + pick.map(line).join('') + '</tbody></table>' +
-      (far ? '<p class="small">Ближча за вимірами раса з іншого регіону: <b>' + nm(far) + '</b>, ' + rangeTxt(ciMain(far)[0].g, 'ci', ciMain(far)[0].scale) + '.</p>' : '') + (more || '') + '</div>';
+      (far ? '<p class="small">Входить у норму раси з іншого регіону: <b>' + nm(far) + '</b>, ' + rangeTxt(ciMain(far)[0].g, 'ci', ciMain(far)[0].scale) + '.</p>' : '') + (more || '') + '</div>';
   }
   function indicesBox(done) {
     var all = done.filter(function (x) { return x.r && x.r.ci_goetze != null; });
