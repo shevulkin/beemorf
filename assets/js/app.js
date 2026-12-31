@@ -1302,6 +1302,77 @@
   function verShort(v) { return String(v || '').split('+')[0]; }
   /* 1.48.5 (Євген: версія розпізнавання потрібна на скріншотах): один дрібний напис «website v1.48.5 · scan v6.2.0». */
   function verStamp() { var V = S.versions || {}, rec = S.algoVer ? verShort(S.algoVer) : V.recognition; return (V.site ? 'website v' + V.site : '') + (V.site && rec ? ' · ' : '') + (rec ? 'scan v' + rec : ''); }
+  /* 1.50.12 (Євген): експорт для всіх. «Експорт» одразу завантажує файл за останнім вибором (типово Excel), ▾ - короткий вибір.
+     Назва файла: BeeMorf_<фото>_<дата>; у CSV і TPS до назви ще й версії (у самому файлі лише дані, щоб читали інші програми);
+     в Excel і на картинці дата, джерело й версії - підписом унизу. Норм у файлі немає. Перший стовпець - фото, другий - номер крила на ньому. */
+  var EXP = (function () { var d = { f: 'xlsx', u: 'px', ci: 'n', sep: 'auto' }; try { var j = JSON.parse(localStorage.getItem('bm-exp') || '{}'); for (var k in j) d[k] = j[k]; } catch (e) {} return d; })();
+  function expSave() { try { localStorage.setItem('bm-exp', JSON.stringify(EXP)); } catch (e) {} }
+  function expVers() { var V = S.versions || {}; return { site: V.site || '', scan: verShort(S.algoVer) || V.recognition || '', norms: S.normsVer || V.norms || '' }; }
+  function expDay() { var t = Q.at || new Date(); return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0'); }
+  function expName(items, ext, withVer) {
+    var nm = items.length === 1 ? String(items[0].file || 'krylo').replace(/\.\w+$/, '') : items.length + '_kryl';
+    nm = nm.replace(/[\\\/:*?"<>|\s]+/g, '_').replace(/^[=+\-@]+/, '').slice(0, 60) || 'krylo';
+    var v = expVers(); return 'BeeMorf_' + nm + '_' + expDay() + (withVer ? '_site' + v.site + '_scan' + v.scan + '_norms' + v.norms : '') + '.' + ext;
+  }
+  function expFoot() { var v = expVers(), site = location.origin + BMApi.base;
+    return ['Дата аналізу: ' + fmtWhen(Q.at || new Date()), 'Джерело: BeeMorf, ' + site, 'Версії: сайт ' + v.site + ', розпізнавання ' + v.scan + ', норми ' + v.norms]; }
+  function expRows(items) {
+    var mm = EXP.u === 'mm' && parseFloat(Q.ppm) > 0, k = mm ? 1 / parseFloat(Q.ppm) : 1, u = mm ? 'мм' : 'px', seen = {};
+    var head = ['Фото', 'Крило №', EXP.ci === 'p' ? 'Кубітальний індекс, %' : 'Кубітальний індекс (a/b)', 'Гантельний індекс', 'Дискоїдальне зміщення, °', 'Зміщення, напрям', 'Ширина фото, px', 'Висота фото, px'];
+    for (var i = 1; i <= BMWing.N; i++) head.push('x' + i + ', ' + u, 'y' + i + ', ' + u);
+    var safe = function (t) { t = String(t == null ? '' : t); return /^[=+\-@\t\r]/.test(t) ? "'" + t : t; };
+    var num = function (x, d) { return x == null || !isFinite(x) ? '' : +(+x).toFixed(d); };
+    var rows = items.map(function (it) { var r = it.r || {}; seen[it.file] = (seen[it.file] || 0) + 1;
+      var ci = r.ci_goetze == null ? '' : EXP.ci === 'p' ? num(r.ci_alpatov != null ? r.ci_alpatov : 100 / r.ci_goetze, 1) : num(r.ci_goetze, 3);
+      var row = [safe(it.file), seen[it.file], ci, num(hantel(it), 3), r.ds_angle != null ? num(Math.abs(r.ds_angle), 1) : '', r.ds_sign == null ? '' : r.ds_sign > 0 ? 'вправо' : r.ds_sign < 0 ? 'вліво' : 'немає', it.w || '', it.h || ''];
+      var L0 = mL(it), H = mH(it); for (var j = 0; j < BMWing.N; j++) { var q = L0[j]; row.push(q ? num(q[0] * k, mm ? 4 : 2) : '', q ? num((H - q[1]) * k, mm ? 4 : 2) : ''); }
+      return row; });
+    return [head].concat(rows);
+  }
+  function expImage(it) {
+    return new Promise(function (ok, no) { var im = new Image(); im.onload = function () {
+      var W = im.naturalWidth, H = im.naturalHeight, fs = Math.max(12, Math.round(W / 70)), foot = expFoot(), fh = fs * 1.5 * foot.length + fs;
+      var c = document.createElement('canvas'); c.width = W; c.height = H + fh; var g = c.getContext('2d');
+      g.fillStyle = '#fff'; g.fillRect(0, 0, W, H + fh); g.drawImage(im, 0, 0);
+      var rr = Math.max(2, W / 300); (it.landmarks || []).forEach(function (p, i) { if (p) window.BMDot(g, p[0], p[1], rr, i, false, false); });
+      g.fillStyle = '#333'; g.font = fs + 'px sans-serif'; foot.forEach(function (t, i) { g.fillText(t, fs * 0.6, H + fs * 1.4 * (i + 1)); });
+      c.toBlob(function (b) { b ? ok(b) : no(new Error('png')); }, 'image/png'); }; im.onerror = function () { no(new Error('Не вдалося прочитати фото.')); }; im.src = it.src; });
+  }
+  function expRun() {
+    var items = qUsed().filter(function (x) { return x.r && x.landmarks; }); if (!items.length) return toast('Немає виміряних крил для експорту.');
+    if (EXP.u === 'mm' && !(parseFloat(Q.ppm) > 0)) { EXP.u = 'px'; expSave(); }
+    if (EXP.f === 'png') { if (items.length > 1) return toast('Картинка - для одного крила. Виберіть Excel або CSV.'); return expImage(items[0]).then(function (b) { download(expName(items, 'png'), 'image/png', b); }, function (e) { toast(e.message); }); }
+    if (EXP.f === 'tps') { if (!proOK('export')) return proAsk('export'); return download(expName(items, 'tps', true), 'text/plain', BMWing.toTps(items.map(function (x) { return { landmarks: mL(x), height: mH(x), file: x.file, pxPerMm: parseFloat(Q.ppm) || null }; }))); }
+    var rows = expRows(items);
+    if (EXP.f === 'csv') { var uk = EXP.sep === 'auto' ? (navigator.language || 'uk').slice(0, 2) !== 'en' : EXP.sep === 'semi';
+      var cell = function (x) { var t = typeof x === 'number' ? (uk ? String(x).replace('.', ',') : String(x)) : String(x); return /[";,\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+      return download(expName(items, 'csv', true), 'text/csv;charset=utf-8', '\ufeff' + rows.map(function (r) { return r.map(cell).join(uk ? ';' : ','); }).join('\r\n') + '\r\n'); }
+    download(expName(items, 'xlsx'), '', BMXlsx.build([{ name: 'Виміри', rows: rows.concat([[]], expFoot().map(function (t) { return [t]; })) }]));
+  }
+  function proAsk(f) { return proPop(f); }
+  if (/[?&]bmtest\b/.test(location.search)) window.__exp = { run: function () { return expRun(); }, rows: function () { return expRows(qUsed()); }, name: function (e, v) { return expName(qUsed(), e, v); }, foot: function () { return expFoot(); }, E: EXP };
+  function expMenu(btn) {
+    var old = document.getElementById('exp-menu'); if (old) { old.remove(); btn.setAttribute('aria-expanded', 'false'); return; }
+    var mmOk = parseFloat(Q.ppm) > 0, one = qUsed().filter(function (x) { return x.r && x.landmarks; }).length === 1;
+    var seg = function (key, opts) { return '<div class="exp-seg">' + opts.map(function (o) { return '<button type="button" data-ek="' + key + '" data-ev="' + o[0] + '"' + (EXP[key] === o[0] ? ' class="on" aria-pressed="true"' : ' aria-pressed="false"') + (o[2] ? ' disabled title="' + esc(o[2]) + '"' : '') + '>' + o[1] + '</button>'; }).join('') + '</div>'; };
+    var m = document.createElement('div'); m.id = 'exp-menu'; m.className = 'exp-menu';
+    m.innerHTML = '<h5>Файл</h5>' + seg('f', [['xlsx', 'Excel'], ['csv', 'CSV'], ['png', 'Картинка з точками', one ? '' : 'Лише для одного крила'], ['tps', 'TPS' + (proOK('export') ? '' : proTag())]]) +
+      '<h5>Координати</h5>' + seg('u', [['px', 'пікселі'], ['mm', 'мм', mmOk ? '' : 'Вкажіть масштаб нижче']]) +
+      (mmOk ? '' : '<label class="exp-ppm">Масштаб, пікс. на мм <input type="number" step="any" min="0" id="exp-ppm" placeholder="напр. 94,488"></label>') +
+      '<h5>Кубітальний індекс</h5>' + seg('ci', [['n', 'число a/b'], ['p', 'у відсотках']]) +
+      '<details class="exp-more"><summary>Додатково</summary><h5>Роздільник CSV</h5>' + seg('sep', [['auto', 'за мовою'], ['semi', '; і кома'], ['comma', ', і крапка']]) + '</details>' +
+      '<button type="button" class="btn sm exp-go" data-exp="1">⤓ Завантажити</button>';
+    btn.parentNode.appendChild(m); btn.setAttribute('aria-expanded', 'true');
+    m.addEventListener('click', function (e) { var b = e.target.closest('[data-ek]'); if (!b || b.disabled) return; EXP[b.getAttribute('data-ek')] = b.getAttribute('data-ev'); expSave();
+      if (EXP.f === 'tps' && !proOK('export')) { EXP.f = 'xlsx'; expSave(); return proAsk('export'); }
+      qsa('[data-ek="' + b.getAttribute('data-ek') + '"]', m).forEach(function (x) { var on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-pressed', on ? 'true' : 'false'); }); });
+    var pp = qs('#exp-ppm', m); if (pp) pp.addEventListener('change', function () { var v = parseFloat(String(pp.value).replace(',', '.')); if (v > 0) { Q.ppm = String(v); var o = qs('#q-ppm'); if (o) o.value = Q.ppm; EXP.u = 'mm'; expSave(); m.remove(); expMenu(btn); } });
+  }
+  document.addEventListener('click', function (e) {
+    var g = e.target.closest && e.target.closest('[data-exp]'); if (g) { e.preventDefault(); var mm = document.getElementById('exp-menu'); expRun(); if (mm) mm.remove(); return; }
+    var mb = e.target.closest && e.target.closest('[data-expm]'); if (mb) { e.preventDefault(); return expMenu(mb); }
+    var mn = document.getElementById('exp-menu'); if (mn && !mn.contains(e.target)) mn.remove();
+  });
   function qWhen(done) {
     if (!done.length) return '';
     if (!Q.at) Q.at = new Date();
@@ -2194,23 +2265,25 @@
   }
   /* 1.40.0: одне фото з одним крилом - без таблиці, карти й номерів: вирізане крило з проколами (натиск - правка) і показники поруч. */
   function oneMode() { var L0 = Q.items.filter(function (x) { return !x.demo; }); return L0.length === 1 && !L0[0].manyOf && !L0[0].multi && ['run', 'wait', 'manyq'].indexOf(L0[0].st) < 0; }
+  /* 1.50.12 (Євген, ескіз 31.12): числа - великі плитки поруч із фото; «Експорт» для всіх; один напис про стан точок. */
+  function tile(name, val, sub) { return '<div class="q1-t"><small>' + name + '</small><b>' + val + '</b>' + (sub ? ' <i>' + sub + '</i>' : '') + '</div>'; }
+  function expBtn() { return '<span class="exp-split"><button type="button" class="btn sm exp-go" data-exp="1">⤓ Експорт</button><button type="button" class="btn sm exp-m" data-expm="1" aria-label="Формат експорту" aria-expanded="false">▾</button></span>'; }
   function oneCard() {
-    var it = Q.items.filter(function (x) { return !x.demo; })[0], r = it.r, q = qual(it), m = stMsgs(it);
-    var row = function (n, v) { return '<div class="q1-r"><span>' + n + '</span><b>' + v + '</b></div>'; };
+    var it = Q.items.filter(function (x) { return !x.demo; })[0], r = it.r, m = stMsgs(it);
     var race = !it.landmarks ? '' : it.atyp ? 'не визначаємо: незвична форма крила' : it.noRace ? 'не визначаємо за цим крилом' : rough(it) ? 'лише припущення: одне крило, точки орієнтовні' : 'див. висновок вище';
+    var ds = DS_ON && r && r.ds_sign != null ? (r.ds_angle != null && r.ds_sign !== 0 ? [fmt(Math.abs(r.ds_angle), 1) + '°', r.ds_sign > 0 ? 'вправо' : 'вліво'] : [r.ds_sign > 0 ? 'вправо' : r.ds_sign < 0 ? 'вліво' : '0°', '']) : null;
+    var stat = it.landmarks ? (it.conf ? '<span class="ok-t small">✓ точки підтверджено</span>' : stTxt(it)) : '';
     return '<div class="card q1">' +
-      (it.landmarks ? '<button type="button" class="q1-cv" data-q="' + it.id + '" title="Виправити точки"><canvas class="slc-cv" data-c="' + it.id + '" data-w="300" data-h="168"></canvas><span>✎ Виправити точки</span></button>' :
+      (it.landmarks ? '<button type="button" class="q1-cv" data-q="' + it.id + '" title="Виправити точки"><canvas class="slc-cv" data-c="' + it.id + '" data-w="400" data-h="200"></canvas><span>✎ Виправити точки</span></button>' :
         '<img class="q1-cv" src="' + esc(it.src) + '" alt="">') +
-      '<div class="q1-b"><div class="q1-h"><b>' + esc(it.file) + '</b> ' + stTxt(it) + ' <button type="button" class="hd-i" data-hdi="pts" aria-label="Що означають точки">i</button></div>' +
-      (r && it.landmarks ? row('Кубітальний індекс', r.ci_goetze != null ? fmt(r.ci_goetze, 2) + (pctOn() ? ' <small>(' + fmt(r.ci_alpatov != null ? r.ci_alpatov : 100 / r.ci_goetze, 0) + ' %)</small>' : '') : '–') +
-        (hantel(it) != null ? row('Гантельний індекс', fmt(hantel(it), 2)) : '') +
-        (DS_ON && r.ds_sign != null ? row('Дискоїдальне зміщення', dsHuman(r)) : '') +
-        (single() ? '' : row('Раса', esc(race))) : '<p class="bad-t">✗ ' + esc(failWhy(it).t || 'Крило не розпізнано') + '</p>') +
+      '<div class="q1-b"><div class="q1-h"><b>' + esc(it.file) + '</b> ' + stat + ' <button type="button" class="hd-i" data-hdi="pts" aria-label="Що означають точки">i</button></div>' +
+      (r && it.landmarks ? '<div class="q1-tiles">' + tile('Кубітальний індекс', r.ci_goetze != null ? fmt(r.ci_goetze, 2) : '–', r.ci_goetze != null && pctOn() ? fmt(r.ci_alpatov != null ? r.ci_alpatov : 100 / r.ci_goetze, 1) + ' %' : '') +
+          (hantel(it) != null ? tile('Гантельний індекс', fmt(hantel(it), 2)) : '') + (ds ? tile('Дискоїдальне зміщення', ds[0], ds[1]) : '') + '</div>' +
+        (single() ? '' : '<div class="q1-r"><span>Раса</span><b>' + esc(race) + '</b></div>') : '<p class="bad-t">✗ ' + esc(failWhy(it).t || 'Крило не розпізнано') + '</p>') +
       (m.length ? '<p class="small muted q1-m">' + esc(m[0]) + '</p>' : '') +
-      // 1.50.4: «готовий результат: такі індекси, такі координати» - координати тут же, під кнопкою.
-      (r && it.landmarks ? '<details class="q-coords-d"><summary>Координати 19 точок</summary>' + coordTable([it]) + '</details>' : '') +
-      '<div class="btns">' + (it.landmarks ? (it.conf ? '<span class="ok-t small">✓ точки підтверджено</span> ' : '<button type="button" class="btn sm primary" data-ck="' + it.id + '">Перевірити точки</button>') : '') +
-      '<button type="button" class="btn sm q-del" data-del="' + it.id + '">Видалити</button></div></div></div>';
+      '<div class="btns q1-acts">' + (r && it.landmarks ? expBtn() : '') + (it.landmarks && !it.conf ? '<button type="button" class="btn sm primary" data-ck="' + it.id + '">Перевірити точки</button>' : '') +
+      (single() ? '' : '<button type="button" class="btn sm q-del" data-del="' + it.id + '">Видалити</button>') + '</div>' +
+      (r && it.landmarks ? '<details class="q-coords-d"><summary>Координати 19 точок</summary>' + coordTable([it]) + '</details>' : '') + '</div></div>';
   }
   function shortWhy(t) { t = String(t || 'Не виміряно'); var k = t.search(/[.:(]/); t = k > 8 ? t.slice(0, k) : t; return t.length > 70 ? t.slice(0, 68) + '…' : t; }
   function resTable(done) {
@@ -2403,25 +2476,49 @@
   /* 1.50.4 (Євген: «порівнюєш - давай в окремому»; «3 найближчих, залежно від того, де людина»): окремий блок.
      Рахуємо з усією базою норм; країна (налаштування «Країна», без визначення місця) лише обирає, з яких рас брати три найближчі.
      Для України - українські раси й сусідні (карніка, македонська, темна лісова). Якщо раса з іншого регіону помітно ближча - один рядок. */
-  var NEAR_UA = ['carnica', 'macedonica', 'mellifera'];
+  /* 1.50.12 (Євген): порівняння графіком - смуга норми кожної раси, лінія «Ваше крило», слово «у межах / трохи вище / далеко».
+     Раси - ті, що поширені в країні (для України: українська, карпатська, поліська, карніка; македонської немає - це схожість
+     української бджоли, а не чужа раса). Числа норм - лише в Pro; базова й гість бачать смуги без чисел. */
+  var CTRY_RACES = { UA: ['steppe', 'carp', 'polis', 'carnica'] };
+  function proOK(f) { return !!(S.me && S.tier && S.tier.locked.indexOf(f) < 0); }
+  function ciBand(o) { var r = ciMain(o)[0], g = r.g, lo = g.ci_min, hi = g.ci_max;
+    if (r.scale !== 'goe') { var l2 = hi != null ? 100 / hi : null, h2 = lo != null ? 100 / lo : null; lo = l2; hi = h2; }
+    return { lo: lo, hi: hi, g: g, scale: r.scale }; }
   function compareBox(done, more) {
     var E = normEval(done); if (!E) return '';
-    // 1.50.4: лише за кубітальним індексом (норми інших ознак є не для всіх рас): спершу ті, у чию норму входить, далі - за відстанню до норми.
-    var dist = function (o) { var r = ciMain(o)[0], g = r.g, v = r.scale === 'goe' ? E.goe.mean : E.alp.mean; return r.ciOk ? zOf(g.ci_min, g.ci_max, v) - 10 : zOf(g.ci_min, g.ci_max, v); };
-    var all = E.races.filter(function (o) { return ciMain(o).length; }).map(function (o) { o.cd = dist(o); return o; }).sort(function (a, b) { return a.cd - b.cd; });
+    var v = E.goe.mean, wings = done.filter(function (x) { return x.r && x.r.ci_goetze != null && !x.atyp && ciOk(x); }).map(function (x) { return x.r.ci_goetze; });
+    var all = E.races.filter(function (o) { return ciMain(o).length; }).map(function (o) { var b = ciBand(o); o.cb = b;
+      o.cd = (b.lo == null || v >= b.lo) && (b.hi == null || v <= b.hi) ? -1 + Math.abs(v - ((b.lo != null ? b.lo : b.hi) + (b.hi != null ? b.hi : b.lo)) / 2) / 10 : Math.min(b.lo != null ? Math.abs(v - b.lo) : 9, b.hi != null ? Math.abs(v - b.hi) : 9);
+      return o; }).sort(function (a, b) { return a.cd - b.cd; });
     if (!all.length) return '';
-    var UA = country() === 'UA', loc = function (o) { return (o.rc.group || 'ua') !== 'intl' || NEAR_UA.indexOf((o.rc.near || [])[0]) >= 0; };
-    var pick = (UA ? all.filter(loc) : all).slice(0, 3);
-    var nm = function (o) { return (o.rc.group || 'ua') !== 'intl' ? o.rc.name.charAt(0).toUpperCase() + o.rc.name.slice(1) : ukName((o.rc.near || [])[0]) + ' <span class="muted small">(' + esc(o.rc.name) + ')</span>'; };
-    var line = function (o) {
-      var r = ciMain(o)[0], g = r.g, v = r.scale === 'goe' ? E.goe.mean : E.alp.mean, inn = r.ciOk;
-      return '<tr><th>' + nm(o) + '</th><td>' + rangeTxt(g, 'ci', r.scale) + '</td><td class="' + (inn ? 'ok-t' : 'muted') + '">' + (inn ? 'входить' : 'не входить') + '</td></tr>';
-    };
-    var far = UA && all[0] && pick.indexOf(all[0]) < 0 && pick[0] && all[0].cd < 0 && !(pick[0].cd < 0) ? all[0] : null;   // показуємо, коли в її норму входить, а в місцеві - ні
-    return '<div class="card q-cmp"><h4>Порівняння з расами за кубітальним індексом</h4><p class="small muted">' + (E.n === 1 ? 'Три найближчі. За одним крилом це не визначення раси: расу називаємо від 10 крил.' : 'Три найближчі.') +
-      (UA ? ' Раси України й сусідні.' : '') + ' <a href="#/settings">Країна</a></p>' +
-      '<table class="q-cmp-t"><thead><tr><th>Раса</th><th>Норма КІ</th><th>Ваш КІ ' + fmt(E.goe.mean, 2) + '</th></tr></thead><tbody>' + pick.map(line).join('') + '</tbody></table>' +
-      (far ? '<p class="small">Входить у норму раси з іншого регіону: <b>' + nm(far) + '</b>, ' + rangeTxt(ciMain(far)[0].g, 'ci', ciMain(far)[0].scale) + '.</p>' : '') + (more || '') + '</div>';
+    var cc = country(), list = CTRY_RACES[cc], loc = function (o) { return list ? list.indexOf(o.rc.id) >= 0 : true; };
+    var pick = all.filter(loc).slice(0, 3);
+    var nm = function (o) { return (o.rc.group || 'ua') !== 'intl' ? o.rc.name.charAt(0).toUpperCase() + o.rc.name.slice(1) : ukName((o.rc.near || [])[0]); };
+    var sub = function (o) { return (o.rc.group || 'ua') === 'intl' ? esc(o.rc.name) : ''; };
+    var far = list && all[0] && !loc(all[0]) && all[0].cd < 0 && pick[0] && pick[0].cd >= 0 && !(cc === 'UA' && all[0].rc.id === 'macedonica') ? all[0] : null;
+    var pro = proOK('norms'), A = 9, B = 0;
+    pick.concat(far ? [far] : []).forEach(function (o) { if (o.cb.lo != null) A = Math.min(A, o.cb.lo); if (o.cb.hi != null) B = Math.max(B, o.cb.hi); });
+    wings.concat([v]).forEach(function (w) { A = Math.min(A, w); B = Math.max(B, w); });
+    A = Math.max(1, Math.floor((A - 0.15) * 5) / 5); B = Math.min(4, Math.ceil((B + 0.15) * 5) / 5);
+    var X = function (w) { return Math.max(0, Math.min(100, (w - A) / (B - A) * 100)).toFixed(2); };
+    var word = function (o) { var b = o.cb, wd = (b.lo != null && b.hi != null ? b.hi - b.lo : 0.3) || 0.3;
+      if ((b.lo == null || v >= b.lo) && (b.hi == null || v <= b.hi)) return ['in', E.n > 1 ? 'середнє в межах' : 'у межах'];
+      var out = b.lo != null && v < b.lo ? b.lo - v : v - b.hi, dir = b.lo != null && v < b.lo ? 'нижче' : 'вище';
+      return out <= wd * 0.5 ? ['near', 'трохи ' + dir] : out <= wd * 1.5 ? ['near', dir] : ['far', 'далеко']; };
+    var row = function (o, tag) { var b = o.cb, w = word(o), l = b.lo != null ? +X(b.lo) : 0, h = b.hi != null ? +X(b.hi) : 100, side = v >= (b.lo != null ? b.lo : A) ? 'l' : 'r';
+      return '<div class="cg-r"><div class="cg-n">' + nm(o) + (tag || sub(o) ? '<small>' + (tag || sub(o)) + '</small>' : '') + '</div>' +
+        '<div class="cg-t"><i class="cg-b ' + w[0] + '" style="left:' + l + '%;width:' + Math.max(1, h - l).toFixed(2) + '%">' +
+        (pro ? '<em class="' + side + '">' + rangeTxt(b.g, 'ci', b.scale) + '</em>' : '') + '</i></div><div class="cg-w ' + w[0] + '">' + w[1] + '</div></div>'; };
+    var cn = (COUNTRIES.filter(function (c) { return c[0] === cc; })[0] || [cc, 'Країна'])[1];
+    var ticks = ''; if (pro) for (var t = Math.ceil(A * 5) / 5; t <= B + 1e-9; t += 0.2) ticks += '<span style="left:' + X(t) + '%">' + fmt(t, 1) + '</span>';
+    return '<div class="card q-cmp"><h4>Порівняння з расами за кубітальним індексом</h4><p class="small muted">' + (list ? 'Раси, поширені в країні' : 'Найближчі раси') +
+      ': <a class="cg-c" href="#/settings">' + esc(cn) + ' ▾</a>. ' + (E.n === 1 ? 'За одним крилом це не визначення раси: расу називаємо від 10 крил.' : 'Риска - одне крило, чорна лінія - середнє.') + '</p>' +
+      '<div class="cg" style="--v:' + X(v) + '"><div class="cg-v"><span>' + (E.n === 1 ? 'Ваше крило ' : 'Середнє ') + fmt(v, 2) + '</span></div>' + pick.map(function (o) { return row(o); }).join('') +
+      (wings.length > 1 ? '<div class="cg-r cg-ws"><div class="cg-n"><small>Ваші крила</small></div><div class="cg-t">' + wings.map(function (w) { return '<i style="left:' + X(w) + '%"></i>'; }).join('') + '</div><div></div></div>' : '') +
+      '<div class="cg-ax">' + (pro ? ticks : '<span style="left:0">← менший</span><span style="right:0">більший →</span>') + '</div></div>' +
+      (far ? '<p class="small">Схожа також на: <b>' + nm(far) + '</b> (не місцева)' + (pro ? ', ' + rangeTxt(far.cb.g, 'ci', far.cb.scale) : '') + '.</p>' : '') +
+      '<div class="cg-f">' + (pro ? '' : '<button type="button" class="btn sm" data-pro="norms">+ раса' + proTag() + '</button> <span class="small muted">Числа норм у Pro</span>') + '</div>' +
+      (more && pro ? more : '') + '</div>';
   }
   function indicesBox(done) {
     var all = done.filter(function (x) { return x.r && x.r.ci_goetze != null; });
@@ -3084,7 +3181,7 @@
       progress() + mixNote() + (single() && oneMode() ? (ckList().some(function (x) { return !x.conf; }) ? checkBar() : '') + oneCard() + unitsBlock(done) : unitsBlock(done) + saveBar() + checkBar() + hivePanel() + (oneMode() ? oneCard() : resTable(done))) + mapsBlock() + qWhen(done) + statsBox()) +
       // 1.46.0: примітка для гостя вже є вгорі сторінки - тут не повторюємо.
 
-      (done.length && !single() && !gate ? '<div class="card q-exp"><b>' + L('Вивантажити:', 'Download:') + '</b> ' +
+      (done.length && !single() && !gate ? '<div class="card q-exp"><span class="q1-acts" style="display:inline-flex">' + expBtn() + '</span> <b>' + L('Також:', 'Also:') + '</b> ' +
         '<button class="btn sm primary" id="q-xlsx">' + L('Excel за методикою', 'Excel (methodology template)') + '</button>' +
         '<button class="btn sm" id="q-csv">' + L('Координати CSV', 'Coordinates CSV') + '</button><button class="btn sm" id="q-tps">' + L('Координати TPS', 'Coordinates TPS') + '</button>' +
         '<span class="small muted">' + L('Excel: аркуші шаблону методики 09 і класифікація. CSV: формат бази крил Європи (Oleksa 2023). TPS: IdentiFly, tpsDig, MorphoJ.',
