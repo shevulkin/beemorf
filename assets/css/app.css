@@ -1553,3 +1553,16 @@ footer.foot { padding: .9rem 9.5rem calc(.9rem + var(--safe-b)); }
 @media (max-width: 760px) { footer.foot { padding: .7rem 1rem calc(6rem + var(--safe-b)); } }
 body > main#view { padding-bottom: 1.5rem; }
 .btn.primary, .btn.g-btn, .btn.btn-google { font-weight: 500; }
+/* 1.50.2 (Євген: «на ПК не гармонічно, відцентрувати»): коротка головна й «Крило» для гостя - по центру вільної висоти, трохи вище середини. */
+body.pg-center > main#view { display: flex; flex-direction: column; justify-content: center; padding-bottom: 10vh; }
+@media (min-width: 761px) {
+  body.pg-center .hero-top h1, body.pg-center .gate-hero h1 { margin-bottom: 1.1rem; }
+  body.pg-center .hero-act { margin-top: 1.3rem; }
+  body.pg-center .hm-train { max-width: 56rem; margin: 1.6rem auto 1.5rem; font-size: .95rem; }
+  body.pg-center .ico-flow { max-width: 40rem; margin-top: 1.8rem; gap: 1rem; }
+  body.pg-center .ico-flow .ico { width: 36px; height: 36px; }
+  body.pg-center .ico-flow li { font-size: .92rem; gap: .45rem; }
+  body.pg-center .ico-flow li + li::before { top: .55rem; font-size: 1.3rem; left: -.6rem; }
+}
+@media (min-width: 1800px) { body.pg-center > main#view > * { zoom: 1.18; } }
+@media (min-width: 2300px) { body.pg-center > main#view > * { zoom: 1.32; } }

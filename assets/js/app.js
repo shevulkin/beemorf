@@ -43,7 +43,7 @@
     if (e && e.status === 401) { S.me = null; nav(); location.hash = '#/login'; if (e.message) toast(e.message, true); return; }
     toast(e && e.message ? e.message : 'Помилка', true);
   }
-  function set(html) { $view.innerHTML = html; helpI($view); document.body.classList.toggle('pg-login', !!$view.querySelector('.btn-login')); window.scrollTo(0, 0); }
+  function set(html) { $view.innerHTML = html; helpI($view); document.body.classList.toggle('pg-login', !!$view.querySelector('.btn-login')); document.body.classList.toggle('pg-center', !!$view.querySelector('.hero-top, .gate-hero')); window.scrollTo(0, 0); }
   /* 1.49.0 (Євген: «текст заховати, поки не натиснув почитати»): підказки під полями форм і підзаголовок під h1
      згортаються в «i» біля підпису; натискання показує той самий текст. Підказки з посиланнями чи кнопками лишаються як є. */
   function helpI(root) {
