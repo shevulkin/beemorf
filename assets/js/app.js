@@ -129,6 +129,7 @@
     [/^\/proboscis$/, needUser(proboscisPage)],
     [/^\/login$/, login],
     [/^\/help$/, help],
+    [/^\/signed-in$/, function () { set('<div class="card"><h1>Вхід виконано</h1><p>Закрийте цю вкладку й поверніться на попередню: збереження продовжиться саме, фото й точки там на місці.</p><p><a href="#/cabinet">Або відкрити кабінет тут</a></p></div>'); try { window.close(); } catch (e) {} }],
     [/^\/terms$/, termsPage],
     [/^\/criteria$/, criteria],
     [/^\/cabinet$/, needUser(cabinet)],
@@ -2696,7 +2697,7 @@
           if (!Q.ap && apn) { var nm = String(apn.value || '').trim() || 'Моя пасіка'; say('Створюю пасіку…');
             pr = BMApi.post('/apiaries', { name: nm }).then(function (r) { Q.aps = (Q.aps || []).concat([r.item]); Q.ap = String(r.item.id); Q.apCols = []; return hiveCols(); }).then(function () { return hiveSave(st); }); }
           else { if (!Q.ap) { btn.disabled = false; return say('Оберіть пасіку.'); } pr = hiveCols().then(function () { return hiveSave(st); }); } }
-        pr.then(function () { btn.disabled = false; if (/Збережено/.test(st.textContent)) { var msg = st.textContent; if (OP_DLG) OP_DLG.close(); qMarkSaved(); toast(msg); } }, function (e) { btn.disabled = false; fail(e); });   // 1.50.8: одне натискання - вікно закривається, людина лишається на результаті
+        pr.then(function () { btn.disabled = false; if (/Збережено/.test(st.textContent)) { var msg = st.textContent; Q.svDone = null; if (OP_DLG) OP_DLG.close(); qMarkSaved(); toast(msg); } }, function (e) { btn.disabled = false; if (authErr(e)) return reauth(st, function () { btn.click(); }); fail(e); });   // 1.50.8: одне натискання - вікно закривається, людина лишається на результаті
       });
     };
     draw(); document.body.appendChild(d); d.hidden = true; opPop('Зберегти в кабінет', d);
@@ -2964,11 +2965,28 @@
       return new Promise(function (r) { cv.toBlob(r, 'image/webp', 0.82); }).then(function (t) { return { thumb: t, box: box, W: W, H: H }; });
     });
   }
+  /* 1.50.10: вхід закінчився або токен сторінки застарів, а фото й точки вже на сторінці. Не перезавантажуємо і нічого не губимо:
+     спершу тихо беремо новий токен; якщо вхід справді закінчився - «Увійти через Google» у новій вкладці, а тут чекаємо й повторюємо самі. */
+  function authErr(e) { return e && (e.status === 401 || (e.status === 403 && e.code === 'csrf')); }
+  function reauth(st, retry) {
+    var uid = S.me && +S.me.id, alive = function () { return BMApi.get('/me').then(function (d) { return !!(d && d.user && (!uid || +d.user.id === uid)); }, function () { return false; }); };
+    return alive().then(function (ok) {
+      if (ok) return retry();
+      if (!st) return toast('Вхід закінчився. Увійдіть ще раз - фото й точки на сторінці не зникнуть.');
+      st.innerHTML = '<span class="warn-t">Вхід закінчився, тому ще не збережено.</span> Фото й точки на місці. <a class="btn sm" target="_blank" rel="opener" href="' + BMApi.base + 'auth/google?back=tab">Увійти через Google</a> <span class="muted">у новій вкладці; після входу збережемо самі.</span>';
+      var t0 = Date.now(), tick = function () {
+        if (!st.isConnected || Date.now() - t0 > 900000) return;
+        alive().then(function (ok) { if (ok) { st.textContent = 'Вхід поновлено, зберігаю…'; retry(); } else setTimeout(tick, 3000); });
+      }; setTimeout(tick, 3000);
+    });
+  }
   function hiveSave(st) {
     var groups = {}, say = function (t) { if (st) st.textContent = t; };
     Q.items.forEach(function (it) { var h = hiveOf(it); if (!h || it.bad || it.demo || it.excl) return; if (!it.landmarks && !it.manyOf) return; (groups[h] = groups[h] || []).push(it); });
     var hs = Object.keys(groups); if (!hs.length) return Promise.resolve(say('Немає крил із номером вулика.'));
-    var day = localDay(), made = [], skip = 0;
+    // 1.50.10: повтор після повторного входу не дублює вже збережені вулики.
+    var done0 = Q.svDone = Q.svDone || {}, made = Object.keys(done0).map(function (h) { return done0[h]; }), day = localDay(), skip = 0;
+    hs = hs.filter(function (h) { return !done0[h]; });
     return hs.reduce(function (pr, h, gi) {
       return pr.then(function () {
         var c = (Q.apCols || []).filter(function (x) { return hiveNorm(x.code) === hiveNorm(h); })[0];
@@ -2978,7 +2996,7 @@
           return BMApi.post('/samples', { colony_id: col.id, purpose: 'O', date: day, code: 'UA-' + day.replace(/-/g, '') + '-' + String(h).replace(/\W+/g, '') + '-' + Math.random().toString(36).slice(2, 6).toUpperCase() });
         }).then(function (r) {
           var sid = r.item ? r.item.id : r.id; made.push({ h: h, id: sid, n: 0 });
-          return wingsUp(sid, groups[h], h, say, made[made.length - 1], function () { skip++; });
+          var m = made[made.length - 1]; return wingsUp(sid, groups[h], h, say, m, function () { skip++; }).then(function () { done0[h] = m; });
         });
       });
     }, Promise.resolve()).then(function () {

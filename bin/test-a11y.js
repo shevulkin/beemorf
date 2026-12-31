@@ -35,7 +35,7 @@
     if (Math.max(r1, r2) < 3) bad('border', el, 'межа поля ' + Math.max(r1, r2).toFixed(2) + ':1 (треба 3)');
   });
   // 4.1.2 назви
-  const name = (el) => (el.getAttribute('aria-label') || el.getAttribute('aria-labelledby') && (document.getElementById(el.getAttribute('aria-labelledby')) || {}).textContent || el.innerText || el.title || el.value || (el.querySelector('img[alt]') || {}).alt || '').trim();
+  const name = (el) => (el.getAttribute('aria-label') || el.getAttribute('aria-labelledby') && (document.getElementById(el.getAttribute('aria-labelledby')) || {}).textContent || el.innerText || el.textContent || el.title || el.value || (el.querySelector('img[alt]') || {}).alt || '').trim();
   document.querySelectorAll('button, a[href], [role=button]').forEach((el) => { if (vis(el) && !name(el)) bad('name', el, 'без назви: ' + el.outerHTML.slice(0, 60)); });
   document.querySelectorAll('input:not([type=hidden]), select, textarea').forEach((el) => {
     if (!vis(el)) return; const lab = el.id && document.querySelector('label[for="' + el.id + '"]');

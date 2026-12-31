@@ -54,6 +54,8 @@ class App
 
         if ($path === '/auth/google') {
             if (!GoogleAuth::configured()) $back('#/login?e=' . rawurlencode('Вхід через Google ще не налаштовано.'));
+            // 1.50.10: вхід із вкладки, де лишилась незбережена робота: після входу показуємо «Вхід виконано, поверніться».
+            if (($_GET['back'] ?? '') === 'tab') setcookie('bm_back', 'tab', ['expires' => time() + 900, 'path' => base_url(''), 'httponly' => true, 'samesite' => 'Lax', 'secure' => !empty($_SERVER['HTTPS'])]);
             header('Location: ' . GoogleAuth::authUrl());
             exit;
         }
@@ -64,6 +66,7 @@ class App
             $r = Auth::fromGoogle($p);
             if (is_string($r)) $back('#/login?e=' . rawurlencode($r));
             Auth::startSession($r);
+            if (($_COOKIE['bm_back'] ?? '') === 'tab') { setcookie('bm_back', '', ['expires' => 1, 'path' => base_url('')]); $back('#/signed-in'); }
             $back('#/cabinet');
         }
         if (preg_match('#^/auth/token/([a-f0-9]{48})$#', $path, $m)) {
