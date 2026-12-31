@@ -1644,3 +1644,13 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea
   .cg-b em { font-size: 11px; }
 }
 .q1-cv:focus:not(:focus-visible), details > summary:focus:not(:focus-visible) { outline: none; box-shadow: none; }
+/* 1.50.13: багато крил */
+.q1-sum .q1-b { min-width: 0; }
+.q-wings > summary { cursor: pointer; padding: 2px 0; }
+.q-wings[open] > summary { margin-bottom: 8px; }
+.cg-ast { border: 0; background: none; padding: 0 2px; font: inherit; font-weight: 700; color: var(--accent-ink); cursor: pointer; }
+.cg-vrd { margin: 4px 0 6px; font-size: 15px; }
+.cg-w small { display: block; font-weight: 400; color: var(--muted, #6b6560); font-size: 11px; }
+.cg-lin { margin: 8px 0 0; }
+.q-spec > summary { cursor: pointer; color: var(--accent-ink); }
+.cg-h { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; } .cg-h h4 { margin: 0; }

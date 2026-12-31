@@ -741,7 +741,7 @@
     'Висновок по сімʼї з 10–20 крил, кілька фото, збереження й вивантаження - після підтвердження доступу.';
   function quick() {
     if (single() && Q.items.length > 1) Q.items = Q.items.slice(-1);
-    set('<h1>' + L('Морфометрія крила', 'Wing morphometry') + '</h1>' + (single() ? '<div class="callout info">' + esc(SINGLE_NOTE) + ' <a href="' + loginHref() + '">Увійти</a></div>' : '') + '<div id="q-start">' +
+    set('<h1>' + L('Морфометрія крила', 'Wing morphometry') + '</h1>' + '<div id="q-start">' +
       (single() ? '' : '<p class="small q-slide"><button type="button" class="linkbtn" id="q-howlay">Як розкласти скельце</button></p>') +
       verTag() +
       (autoAvailable() ? '' : '<div class="callout">' + L('Модуль розпізнавання крила не завантажився. Оновіть сторінку.', 'The wing recognition module did not load. Reload the page.') + '</div>') +
@@ -1350,6 +1350,17 @@
     download(expName(items, 'xlsx'), '', BMXlsx.build([{ name: 'Виміри', rows: rows.concat([[]], expFoot().map(function (t) { return [t]; })) }]));
   }
   function proAsk(f) { return proPop(f); }
+  /* 1.50.13 (Євген: смуга «Одне крило…» вгорі дратує - прибрано): гостю біля «Експорт» - «Зберегти». Вхід відкривається в новій вкладці,
+     ця сторінка чекає й після входу відкриває збереження: фото й точки не губляться. */
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('[data-gsave]'); if (!b) return; e.preventDefault();
+    if (!S.google) { location.hash = '#/login'; return; }
+    window.open(BMApi.base + 'auth/google?back=tab', '_blank', 'noopener');
+    b.disabled = true; b.textContent = 'Чекаю на вхід…'; var t0 = Date.now();
+    var tick = function () { if (!b.isConnected || Date.now() - t0 > 900000) return;
+      BMApi.get('/me').then(function (d) { if (d && d.user) { loadMe().then(function () { nav(); render(); toast('Вхід виконано. Тепер можна зберегти в кабінет.'); setTimeout(function () { var q = qs('#q-save'); if (q) q.click(); }, 300); }); } else setTimeout(tick, 3000); }, function () { setTimeout(tick, 3000); }); };
+    setTimeout(tick, 3000);
+  });
   if (/[?&]bmtest\b/.test(location.search)) window.__exp = { run: function () { return expRun(); }, rows: function () { return expRows(qUsed()); }, name: function (e, v) { return expName(qUsed(), e, v); }, foot: function () { return expFoot(); }, E: EXP };
   function expMenu(btn) {
     var old = document.getElementById('exp-menu'); if (old) { old.remove(); btn.setAttribute('aria-expanded', 'false'); return; }
@@ -2281,10 +2292,17 @@
           (hantel(it) != null ? tile('Гантельний індекс', fmt(hantel(it), 2)) : '') + (ds ? tile('Дискоїдальне зміщення', ds[0], ds[1]) : '') + '</div>' +
         (single() ? '' : '<div class="q1-r"><span>Раса</span><b>' + esc(race) + '</b></div>') : '<p class="bad-t">✗ ' + esc(failWhy(it).t || 'Крило не розпізнано') + '</p>') +
       (m.length ? '<p class="small muted q1-m">' + esc(m[0]) + '</p>' : '') +
-      '<div class="btns q1-acts">' + (r && it.landmarks ? expBtn() : '') + (it.landmarks && !it.conf ? '<button type="button" class="btn sm primary" data-ck="' + it.id + '">Перевірити точки</button>' : '') +
+      '<div class="btns q1-acts">' + (r && it.landmarks ? expBtn() + (!S.me ? '<button type="button" class="btn sm" data-gsave="1">Зберегти</button>' : '') : '') + (it.landmarks && !it.conf ? '<button type="button" class="btn sm primary" data-ck="' + it.id + '">Перевірити точки</button>' : '') +
       (single() ? '' : '<button type="button" class="btn sm q-del" data-del="' + it.id + '">Видалити</button>') + '</div>' +
       (r && it.landmarks ? '<details class="q-coords-d"><summary>Координати 19 точок</summary>' + coordTable([it]) + '</details>' : '') + '</div></div>';
   }
+  /* 1.50.13: таблиця крил згорнута («Крила (30) · 2 перевірити»), щоб сторінка вкладалась у півтора екрана. */
+  function wingsBox(done) {
+    var all = Q.items.filter(function (x) { return !x.demo; }), bad = all.filter(function (x) { return x.bad || x.st === 'need' || (x.landmarks && !x.conf) || rough(x); }).length;
+    if (all.length < 6) return resTable(done);
+    return '<details class="card q-wings"' + (Q.wOpen ? ' open' : '') + '><summary><b>Крила (' + all.length + ')</b>' + (bad ? ' <span class="warn-t small">· ' + bad + ' перевірити</span>' : ' <span class="ok-t small">· усі підтверджено</span>') + '</summary>' + resTable(done) + '</details>';
+  }
+  document.addEventListener('toggle', function (e) { if (e.target.classList && e.target.classList.contains('q-wings')) Q.wOpen = e.target.open; }, true);
   function shortWhy(t) { t = String(t || 'Не виміряно'); var k = t.search(/[.:(]/); t = k > 8 ? t.slice(0, k) : t; return t.length > 70 ? t.slice(0, 68) + '…' : t; }
   function resTable(done) {
     var full = false, nc = (full ? 12 : 4) - (DS_ON ? 0 : 1), cells = full ? clsCells : function (c, it) { return stdCell(it ? [it] : done); };
@@ -2454,10 +2472,22 @@
     var body = tab === 'cv' ? cvPlot(done, c) : tab === 'ci' ? ciHist(done) : tab === 'prob' ? probBars(c, n, n > 1 ? Q.col : null) + uaHint(done) : tab === 'std' ? stdScheme(done) : '';
     if (single()) { var cb = compareBox(done, '<details class="hd-more q-cmp-more"' + (Q.more ? ' open' : '') + '><summary>Шкали норм і форма крила</summary>' + (hd || old) + '</details>');
       return cb || '<div class="card q-sum">' + head + (hd ? '</details>' : '') + '</div>'; }
-    return '<div class="card q-sum">' + head + familyBox(done) +
-      '<details class="q-coords-d"><summary>Координати 19 точок (для фахівців)</summary>' + coordTable(done) + '</details>' + meanWingBox(done) +
+    // 1.50.13 (Євген): той самий вигляд, що в гостя - плитки, графік рас, висновок лише з рас графіка («Найближче до…»);
+    // великий заголовок «Лінія… Може бути…», плитки «За нормами / За формою» й «певність» прибрано. Лінія - малим рядком.
+    var lin = c && c.lineage && c.lineage[0];
+    return sumTiles(done) + compareBox(done, '', lin ? '<p class="small muted cg-lin">Форма крила: лінія ' + esc(lin.name) + '.</p>' : '') +
+      '<details class="card q-sum q-spec"><summary>Подробиці для фахівців</summary>' + familyBox(done) +
+      '<details class="q-coords-d"><summary>Координати 19 точок</summary>' + coordTable(done) + '</details>' + meanWingBox(done) +
       '<p class="small muted" style="margin:.8rem 0 0">Детальніше (для фахівців):</p><nav class="tabs q-tabs">' + TABS.map(function (t) { return '<a role="button" tabindex="0" data-tab="' + t[0] + '"' + (t[0] === tab ? ' class="on"' : '') + '>' + t[1] + '</a>'; }).join('') + '</nav>' +
-      (body ? '<div class="q-panel">' + body + '</div>' : '') + (hd ? '</details>' : '') + '</div>' + compareBox(done);
+      (body ? '<div class="q-panel">' + body + '</div>' : '') + '</details>';
+  }
+  /* 1.50.13 (ескіз багатьох крил): під висновком - ті самі три плитки, але середні по крилах, і «Експорт». */
+  function sumTiles(done) {
+    var w = done.filter(function (x) { return x.r && x.r.ci_goetze != null && !x.atyp && ciOk(x); }); if (w.length < 2) return '';
+    var ci = stats(w.map(function (x) { return x.r.ci_goetze; })), hs = stats(w.map(hantel)), wd = w.filter(function (x) { return x.r.ds_sign != null; }), pos = wd.filter(function (x) { return x.r.ds_sign > 0; }).length;
+    return '<div class="card q1 q1-sum"><div class="q1-b"><div class="q1-h"><b>Середні за ' + w.length + ' ' + plural(w.length, 'крилом', 'крилами', 'крилами') + '</b>' + (done.length > w.length ? ' <span class="small muted">з ' + done.length + '</span>' : '') + '</div><div class="q1-tiles">' +
+      tile('Кубітальний індекс, середній', fmt(ci.mean, 2), ci.sd != null ? '±' + fmt(ci.sd, 2) : '') + (hs.mean != null ? tile('Гантельний індекс, середній', fmt(hs.mean, 2)) : '') +
+      (DS_ON && wd.length ? tile('Дискоїдальне зміщення', Math.round(100 * pos / wd.length) + ' %', 'вправо') : '') + '</div><div class="btns q1-acts">' + expBtn() + '</div></div></div>';
   }
   document.addEventListener('toggle', function (e) { if (e.target.classList && e.target.classList.contains('hd-more') && e.target.closest('#q-out')) Q.more = e.target.open; }, true);
 
@@ -2484,7 +2514,7 @@
   function ciBand(o) { var r = ciMain(o)[0], g = r.g, lo = g.ci_min, hi = g.ci_max;
     if (r.scale !== 'goe') { var l2 = hi != null ? 100 / hi : null, h2 = lo != null ? 100 / lo : null; lo = l2; hi = h2; }
     return { lo: lo, hi: hi, g: g, scale: r.scale }; }
-  function compareBox(done, more) {
+  function compareBox(done, more, tail) {
     var E = normEval(done); if (!E) return '';
     var v = E.goe.mean, wings = done.filter(function (x) { return x.r && x.r.ci_goetze != null && !x.atyp && ciOk(x); }).map(function (x) { return x.r.ci_goetze; });
     var all = E.races.filter(function (o) { return ciMain(o).length; }).map(function (o) { var b = ciBand(o); o.cb = b;
@@ -2494,7 +2524,9 @@
     var cc = country(), list = CTRY_RACES[cc], loc = function (o) { return list ? list.indexOf(o.rc.id) >= 0 : true; };
     var pick = all.filter(loc).slice(0, 3);
     var nm = function (o) { return (o.rc.group || 'ua') !== 'intl' ? o.rc.name.charAt(0).toUpperCase() + o.rc.name.slice(1) : ukName((o.rc.near || [])[0]); };
-    var sub = function (o) { return (o.rc.group || 'ua') === 'intl' ? esc(o.rc.name) : ''; };
+    // Євген 31.12: «Українська (A. m. sossimai*)», зірочка - назва уточнюється. Змінюється тут.
+    var SUBN = { steppe: 'A. m. sossimai<button type="button" class="cg-ast" data-hdi="why" data-t="Наукова назва уточнюється: чи це окремий підвид, науковці ще не дійшли згоди. Джерела - у «Довідці»." aria-label="Примітка: наукова назва уточнюється">*</button>' };
+    var sub = function (o) { return (o.rc.group || 'ua') === 'intl' ? esc(o.rc.name) : SUBN[o.rc.id] || ''; };
     var far = list && all[0] && !loc(all[0]) && all[0].cd < 0 && pick[0] && pick[0].cd >= 0 && !(cc === 'UA' && all[0].rc.id === 'macedonica') ? all[0] : null;
     var pro = proOK('norms'), A = 9, B = 0;
     pick.concat(far ? [far] : []).forEach(function (o) { if (o.cb.lo != null) A = Math.min(A, o.cb.lo); if (o.cb.hi != null) B = Math.max(B, o.cb.hi); });
@@ -2505,20 +2537,29 @@
       if ((b.lo == null || v >= b.lo) && (b.hi == null || v <= b.hi)) return ['in', E.n > 1 ? 'середнє в межах' : 'у межах'];
       var out = b.lo != null && v < b.lo ? b.lo - v : v - b.hi, dir = b.lo != null && v < b.lo ? 'нижче' : 'вище';
       return out <= wd * 0.5 ? ['near', 'трохи ' + dir] : out <= wd * 1.5 ? ['near', dir] : ['far', 'далеко']; };
+    var inB = function (b, x) { return (b.lo == null || x >= b.lo) && (b.hi == null || x <= b.hi); };
+    var cnt = function (o) { return wings.filter(function (x) { return inB(o.cb, x); }).length; };
+    // Висновок - лише від 10 крил і лише з рас графіка; показуємо картину, не стверджуємо.
+    var vrd = '';
+    if (wings.length >= 10) { var inn = pick.filter(function (o) { return inB(o.cb, v); });
+      vrd = '<p class="cg-vrd"><b>Найближче до:</b> ' + (inn.length ? inn.map(function (o) { return nm(o).toLowerCase() + ' <span class="muted">(' + cnt(o) + ' з ' + wings.length + ' крил у межах)</span>'; }).join(', ')
+        : nm(pick[0]).toLowerCase() + ', але середнє поза межами') + '</p>'; }
     var row = function (o, tag) { var b = o.cb, w = word(o), l = b.lo != null ? +X(b.lo) : 0, h = b.hi != null ? +X(b.hi) : 100, side = v >= (b.lo != null ? b.lo : A) ? 'l' : 'r';
       return '<div class="cg-r"><div class="cg-n">' + nm(o) + (tag || sub(o) ? '<small>' + (tag || sub(o)) + '</small>' : '') + '</div>' +
         '<div class="cg-t"><i class="cg-b ' + w[0] + '" style="left:' + l + '%;width:' + Math.max(1, h - l).toFixed(2) + '%">' +
-        (pro ? '<em class="' + side + '">' + rangeTxt(b.g, 'ci', b.scale) + '</em>' : '') + '</i></div><div class="cg-w ' + w[0] + '">' + w[1] + '</div></div>'; };
+        (pro ? '<em class="' + side + '">' + rangeTxt(b.g, 'ci', b.scale) + '</em>' : '') + '</i></div><div class="cg-w ' + w[0] + '">' + w[1] + (wings.length > 1 ? '<small>' + cnt(o) + ' з ' + wings.length + '</small>' : '') + '</div></div>'; };
     var cn = (COUNTRIES.filter(function (c) { return c[0] === cc; })[0] || [cc, 'Країна'])[1];
     var ticks = ''; if (pro) for (var t = Math.ceil(A * 5) / 5; t <= B + 1e-9; t += 0.2) ticks += '<span style="left:' + X(t) + '%">' + fmt(t, 1) + '</span>';
-    return '<div class="card q-cmp"><h4>Порівняння з расами за кубітальним індексом</h4><p class="small muted">' + (list ? 'Раси, поширені в країні' : 'Найближчі раси') +
-      ': <a class="cg-c" href="#/settings">' + esc(cn) + ' ▾</a>. ' + (E.n === 1 ? 'За одним крилом це не визначення раси: расу називаємо від 10 крил.' : 'Риска - одне крило, чорна лінія - середнє.') + '</p>' +
+    // 1.50.13 (Євген: тексту мінімум, показуємо й підштовхуємо): над графіком лише назва й країна, пояснення - під ⓘ.
+    var why = 'Крило показує схожість, а не точну расу. Смуга - норма кубітального індексу раси' + (list ? ' з тих, що поширені в країні' : '') + '. ' +
+      (E.n > 1 ? 'Риска - одне крило, лінія - середнє. ' : '') + 'Найближчі раси називаємо від 10 крил.';
+    return '<div class="card q-cmp"><div class="cg-h"><h4>Порівняння</h4> <a class="cg-c" href="#/settings" aria-label="Країна: ' + esc(cn) + '. Змінити">' + esc(cn) + ' ▾</a> <button type="button" class="hd-i" data-hdi="why" data-t="' + esc(why) + '" aria-label="Що показує графік">i</button></div>' + vrd +
       '<div class="cg" style="--v:' + X(v) + '"><div class="cg-v"><span>' + (E.n === 1 ? 'Ваше крило ' : 'Середнє ') + fmt(v, 2) + '</span></div>' + pick.map(function (o) { return row(o); }).join('') +
       (wings.length > 1 ? '<div class="cg-r cg-ws"><div class="cg-n"><small>Ваші крила</small></div><div class="cg-t">' + wings.map(function (w) { return '<i style="left:' + X(w) + '%"></i>'; }).join('') + '</div><div></div></div>' : '') +
       '<div class="cg-ax">' + (pro ? ticks : '<span style="left:0">← менший</span><span style="right:0">більший →</span>') + '</div></div>' +
       (far ? '<p class="small">Схожа також на: <b>' + nm(far) + '</b> (не місцева)' + (pro ? ', ' + rangeTxt(far.cb.g, 'ci', far.cb.scale) : '') + '.</p>' : '') +
-      '<div class="cg-f">' + (pro ? '' : '<button type="button" class="btn sm" data-pro="norms">+ раса' + proTag() + '</button> <span class="small muted">Числа норм у Pro</span>') + '</div>' +
-      (more && pro ? more : '') + '</div>';
+      '<div class="cg-f">' + (pro ? '' : '<button type="button" class="btn sm" data-pro="norms" aria-label="Додати расу й числа норм - у Pro">+ раса' + proTag() + '</button>') + '</div>' +
+      (tail || '') + (more && pro ? more : '') + '</div>';
   }
   function indicesBox(done) {
     var all = done.filter(function (x) { return x.r && x.r.ci_goetze != null; });
@@ -2927,9 +2968,10 @@
       var race = !H ? '<span class="muted">' + (e.n ? 'раса не визначена' : 'немає крил з точками') + '</span>' : H.unk ? 'українським нормам не відповідає' : esc(H.hits.length > 1 ? H.hits.map(function (o) { return raceUk(o.rc); }).join(' або ') : raceUk(H.best.rc));
       return '<tr class="u-row' + (u === cu ? ' on' : '') + '" data-usel="' + esc(u.key) + '"><th>' + esc(u.label) +
         (u.hash ? ' <label class="u-hv small" onclick="event.stopPropagation()">вулик <input class="u-hvin" data-hh="' + esc(u.hash) + '" inputmode="numeric" maxlength="20" placeholder="№"></label>' : '') + '</th>' +
-        '<td class="num">' + e.n + '</td><td class="num">' + (e.ci != null ? fmt(e.ci, 2) : '–') + '</td><td>' + race + (e.quick && H ? ' <span class="small muted">попередньо</span>' : '') + '</td>' +
+        '<td class="num">' + e.n + '</td><td class="num">' + (e.ci != null ? fmt(e.ci, 2) : '–') + '</td>' +   // 1.50.13: раси тут не називаємо - лише на графіку нижче
+
         '<td class="small">' + (lin ? 'лінія ' + esc(lin.name) : '–') + '</td></tr>'; }).join('');
-    return '<div class="card u-card"><div class="tbl-wrap"><table class="tbl compact u-tbl"><thead><tr><th>Скельце / вулик</th><th>Крил</th><th>КІ</th><th>За нормами</th><th>Форма</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+    return '<div class="card u-card"><div class="tbl-wrap"><table class="tbl compact u-tbl"><thead><tr><th>Скельце / вулик</th><th>Крил</th><th>КІ</th><th>Форма</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
       '<p class="small muted">Натисніть рядок, щоб побачити висновок нижче. Скельця без номера вулика рахуються окремо; щоб обʼєднати скельця одного вулика, впишіть однаковий номер.</p></div>' +
       summary(done.filter(cu.t), cu.t);
   }
@@ -3178,7 +3220,7 @@
       '<label for="q-file" class="btn sm primary">' + L('+ Додати фото', '+ Add photos') + '</label><label for="q-dir" class="btn sm">' + L('+ Папка', '+ Folder') + '</label>') +
       '<button class="btn sm danger" id="q-clear">' + L('Очистити', 'Clear') + '</button></div></div>' +
       (gate ? progress() + gateCard(gate) + hivePanel() + mapsBlock() :
-      progress() + mixNote() + (single() && oneMode() ? (ckList().some(function (x) { return !x.conf; }) ? checkBar() : '') + oneCard() + unitsBlock(done) : unitsBlock(done) + saveBar() + checkBar() + hivePanel() + (oneMode() ? oneCard() : resTable(done))) + mapsBlock() + qWhen(done) + statsBox()) +
+      progress() + mixNote() + (single() && oneMode() ? (ckList().some(function (x) { return !x.conf; }) ? checkBar() : '') + oneCard() + unitsBlock(done) : saveBar() + checkBar() + (oneMode() ? oneCard() : '') + unitsBlock(done) + hivePanel() + (oneMode() ? '' : wingsBox(done))) + mapsBlock() + qWhen(done) + statsBox()) +
       // 1.46.0: примітка для гостя вже є вгорі сторінки - тут не повторюємо.
 
       (done.length && !single() && !gate ? '<div class="card q-exp"><span class="q1-acts" style="display:inline-flex">' + expBtn() + '</span> <b>' + L('Також:', 'Also:') + '</b> ' +
