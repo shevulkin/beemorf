@@ -761,9 +761,9 @@
       '<li>' + L('Під мікроскопом: усе крило, від основи до верхівки, має бути в кадрі. Якщо не вміщається - зменште збільшення (зазвичай вистачає 2–4×), а не знімайте частинами.', 'Under a microscope: the whole wing, from base to tip, must be in the frame. If it does not fit, lower the magnification (2–4× is usually enough) rather than shooting it in parts.') + '</li>' +
       '</ul><figure class="q-good"><img src="' + BMApi.base + 'assets/demo/good_wing.webp" width="900" height="378" loading="lazy" alt="Приклад правильного фото крила"><figcaption>Крило цілком у кадрі, від основи до верхівки.</figcaption></figure></details></div>' +
       '<details class="small q-opts" id="q-opts"><summary>' + L('Масштаб і код проби (необовʼязково)', 'Scale and sample code (optional)') + '</summary><div class="form cols" style="margin-top:.5rem">' +
-      '<div class="field"><label>' + L('Масштаб, пікселів на мм', 'Scale, pixels per mm') + '</label><input type="number" step="any" min="0" id="q-ppm" value="' + esc(Q.ppm) + '">' +
+      '<div class="field"><label for="q-ppm">' + L('Масштаб, пікселів на мм', 'Scale, pixels per mm') + '</label><input type="number" step="any" min="0" id="q-ppm" value="' + esc(Q.ppm) + '">' +
       '<div class="help">' + L('1200 dpi = 47,244; 2400 dpi = 94,488. Дає довжини в мм і SCALE у TPS; індекси від масштабу не залежать.', '1200 dpi = 47.244; 2400 dpi = 94.488. Gives lengths in mm and SCALE in TPS; indices do not depend on scale.') + '</div></div>' +
-      '<div class="field"><label>' + L('Код проби', 'Sample code') + '</label><input id="q-sample" value="' + esc(Q.sample || '') + '" placeholder="UA-ZK-0001"><div class="help">' + L('Піде в колонку sample вивантаження.', 'Goes to the sample column of the export.') + '</div></div></div></details>' +
+      '<div class="field"><label for="q-sample">' + L('Код проби', 'Sample code') + '</label><input id="q-sample" value="' + esc(Q.sample || '') + '" placeholder="UA-ZK-0001"><div class="help">' + L('Піде в колонку sample вивантаження.', 'Goes to the sample column of the export.') + '</div></div></div></details>' +
       '<div id="q-out"></div><div id="q-edit"></div>');
     /* Те саме фото вдруге не скануємо: впізнаємо за вмістом (SHA-256), а не за назвою, бо назви різних крил
        можуть збігатися. Видалене зі списку фото можна додати знову. */
@@ -3557,15 +3557,17 @@
       '<button type="button" class="btn sm" id="ck-undo" aria-label="Крок назад">↶ Назад</button><button type="button" class="btn sm" id="ck-redo" aria-label="Крок вперед">↷ Вперед</button>' +
       '<button type="button" class="btn sm" id="ck-pin" hidden>✓ Закріпити</button>' +
       '<button type="button" class="btn primary ck-ok" id="ck-done">Зберегти й вийти</button>' +
-      '<span class="ck-sec"><button type="button" class="linkbtn" id="ck-cancel">Скасувати зміни</button></span></div>';
+      '</div>';   // 1.50.9: «Скасувати зміни» прибрано - це робить хрестик («Не зберігати»)
     document.body.appendChild(ov); document.body.classList.add('ck-open');
     var $ = function (id) { return qs('#' + id, ov); }, zEl = qs('.ck-z', ov);
     var done = function () { return L.filter(function (x) { return x.conf; }).length; };
     var more = function () { ckList(only).forEach(function (x) { if (L.indexOf(x) < 0) { L.push(x); if (!x.conf) todo.push(x); } }); };
     var close = function (user) { if (ed) ed.destroy(); document.removeEventListener('keydown', key); window.removeEventListener('hashchange', close); ov.remove(); document.body.classList.remove('ck-open'); if (user === true) Q.ckShut = true; qSave(); render(); };
     var hint = function (t) { $('ck-hint').innerHTML = t; };
+    // 1.50.9: підказку редагування показуємо лише перші три рази.
+    var ckHintN = function () { var n = 0; try { n = +localStorage.getItem('bm-ck-hint') || 0; localStorage.setItem('bm-ck-hint', n + 1); } catch (e) {} return n < 3; };
     var mode = function (on) { edit = on; $('ck-fv').hidden = on; $('ck-fe').hidden = !on; $('ck-fw').hidden = true; if (ed) ed.setEditable(on);
-      hint(on ? 'Перетягніть точку на її місце й відпустіть - вона закріпиться. Щоб зрушити її знову, спершу торкніться.' + (cur && cur.iss && cur.iss.pts && cur.iss.pts.length ? ' Червоні - сумнівні.' : '') : bulk ? bulk : 'Проколи на місці перетинів жилок? «Прийняти». Збільшуйте двома пальцями або коліщатком.');
+      hint(on ? (ckHintN() ? 'Перетягніть точку на її місце. «Закріпити» або дотик у порожнє фіксує її; щоб зрушити знову, спершу торкніться.' : '') + (cur && cur.iss && cur.iss.pts && cur.iss.pts.length ? ' Червоні - сумнівні.' : '') : bulk ? bulk : 'Проколи на місці перетинів жилок? «Прийняти». Збільшуйте двома пальцями або коліщатком.');
       if (on && ed && cur.iss && cur.iss.pts && cur.iss.pts.length && cur.st !== 'fixed') ed.select(cur.iss.pts[0]); };
     var show = function () {
       if (ed && ed.ready && ed.fitScale) Q.ckZoom = ed.scale / ed.fitScale;
@@ -3594,7 +3596,7 @@
         if (ed) ed.destroy();
         var host = $('ck-ed'); ed = new window.BMEditor(host, { src: cr ? cr.src : cur.src, points: toC(cur.landmarks), pin: true, fitPts: true, showNums: false, editable: false,
           bad: (cur.iss && cur.st !== 'fixed') ? cur.iss.pts || [] : [],
-          onSelChange: function (k) { var b = $('ck-pin'); if (b) b.hidden = !(edit && k >= 0); var r = $('ck-reset'); if (r) r.textContent = edit && k >= 0 ? '⟲ Скинути точку' : '⟲ Скинути'; },
+          onSelChange: function (k) { var b = $('ck-pin'); if (b) b.hidden = !(edit && k >= 0); var r = $('ck-reset'); if (r) r.title = edit && k >= 0 ? 'Повернути вибрану точку туди, куди поставила програма' : 'Повернути всі точки туди, куди поставила програма'; },
           onChange: function (pts) { if (!ed || !ed.ready || !edit) return; ckBtns(); var P = cr ? pts.map(function (p) { return p ? [p[0] + cr.x, p[1] + cr.y] : null; }) : pts;
             var dif = P.length === BMWing.N && P.some(function (p, k) { var q = cur.landmarks[k]; return !p !== !q || (p && (Math.abs(p[0] - q[0]) > 0.05 || Math.abs(p[1] - q[1]) > 0.05)); });
             if (dif) { moved = true; cur.landmarks = P; } } });
@@ -3611,7 +3613,7 @@
       calc(cur);   // 1.47.0: перерахувати підказки («КІ ненадійний» зникає після підтвердження)
       i++; qSave(); show();
     };
-    var key = function (e) { if (e.key === 'Escape') return edit ? cancelEd() : close(true); if (e.key === 'Enter' && !/INPUT|BUTTON/.test((e.target || {}).tagName)) { e.preventDefault(); if (edit) { mode(false); accept(); } else accept(); } };
+    var key = function (e) { if (e.key === 'Escape') { if (ov.querySelector('.ck-ask')) return; return $('ck-x').click(); } if (e.key === 'Enter' && !/INPUT|BUTTON/.test((e.target || {}).tagName)) { e.preventDefault(); if (edit) { mode(false); accept(); } else accept(); } };
     var cancelEd = function () { cur.landmarks = orig.slice(); moved = false; mode(false); if (ed) ed.setPoints(ckCropPts(cur)); };
     document.addEventListener('keydown', key); window.addEventListener('hashchange', close);
     // 1.50.8: хрестик - вийти, нічого не змінивши: невідпрацьовані зсуви точок відкидаємо (раніше вони тихо лишались у крилі).
@@ -3626,7 +3628,6 @@
     $('ck-ok').addEventListener('click', accept);
     $('ck-edit').addEventListener('click', function () { mode(true); setTimeout(ckBtns, 0); });
     $('ck-done').addEventListener('click', function () { mode(false); accept(); });
-    $('ck-cancel').addEventListener('click', cancelEd);
     // Назад / Вперед сірі, коли кроку немає.
     var ckBtns = function () { if (!ed) return; $('ck-undo').disabled = !ed.canUndo(); $('ck-redo').disabled = !ed.canRedo(); };
     $('ck-undo').addEventListener('click', function () { if (ed) { ed.undo(); ckBtns(); } });
@@ -7622,7 +7623,7 @@
        показуємо плашку «Оновити» і оновлюємось при наступному переході між сторінками. */
     var hadCtrl = !!navigator.serviceWorker.controller, reloaded = false;
     document.addEventListener('input', function (e) { if (e.target.closest && e.target.closest('main')) DIRTY = true; }, true);
-    document.addEventListener('change', function (e) { if (e.target.closest && e.target.closest('main')) DIRTY = true; if (e.target.type === 'file') PICKING = 0; }, true);
+    document.addEventListener('change', function (e) { if (e.target.closest && e.target.closest('main')) DIRTY = true; if (e.target.type === 'file') PICKING = Date.now(); }, true);   // 1.50.9: фото вибрали - сторінка зайнята (фото ще читається), не перезавантажувати
     /* Поки відкрито вікно вибору фото, сторінка теж «зайнята»: інакше нова версія сайту перезавантажувала її
        саме тоді, і вибране фото губилося (з другого разу додавалось). */
     document.addEventListener('click', function (e) {
@@ -7631,7 +7632,7 @@
     }, true);
     navigator.serviceWorker.addEventListener('controllerchange', function () {
       if (!hadCtrl || reloaded) return;
-      if (!(Q.items.length || S.editor || DIRTY || (PICKING && Date.now() - PICKING < 600000))) { reloaded = true; location.reload(); return; }
+      if (!(Q.items.length || S.editor || DIRTY || PICKING || document.querySelector('.ck-ov, dialog[open]'))) { reloaded = true; location.reload(); return; }   // 1.50.9: після будь-якого вибору фото - лише плашка
       SW_PENDING = true;
       if (document.getElementById('sw-upd')) return;
       var b = document.createElement('div'); b.id = 'sw-upd'; b.className = 'sw-upd';
@@ -7640,5 +7641,9 @@
       document.body.appendChild(b);
     });
     window.addEventListener('load', function () { navigator.serviceWorker.register(BMApi.base + 'sw.js').catch(function () {}); });
+    /* 1.50.9 (Євген: «сайт постояв, я вставив фото - і пусто»): нову версію шукаємо, коли людина повертається на вкладку, -
+       ще до того, як вона щось вибере. Порожня сторінка оновлюється одразу, а з фото чи точками - лише плашка «Оновити». */
+    var swCheck = function () { if (document.visibilityState !== 'visible') return; navigator.serviceWorker.getRegistration().then(function (r) { if (r) r.update().catch(function () {}); }).catch(function () {}); };
+    document.addEventListener('visibilitychange', swCheck); window.addEventListener('focus', function () { if (!PICKING) swCheck(); });
   }
 })();

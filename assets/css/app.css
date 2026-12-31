@@ -10,8 +10,8 @@
   color-scheme: light dark;
   --bg: #f4f2ee; --card: #ffffff; --card-2: #faf8f4; --ink: #1a1a1a; --muted: #625d55; --line: rgba(60,45,20,.11); --field: #ffffff; --field-line: #d6d0c5;
   --wing: #eeebe5; --vein: rgba(224,139,0,.55);
-  --accent: #e08b00; --accent-ink: #9a5c00; --accent-soft: rgba(224,139,0,.14); --on-accent: #1a1a1a;
-  --honey: #c77c02; --ok: #1d8f3a; --bad: #d70015; --warn: #a05a00;
+  --accent: #e08b00; --accent-ink: #8a5200; --accent-soft: rgba(224,139,0,.14); --on-accent: #1a1a1a;
+  --honey: #c77c02; --ok: #17762f; --bad: #d70015; --warn: #a05a00;
   --ok-soft: rgba(52,199,89,.14); --bad-soft: rgba(255,59,48,.12); --warn-soft: rgba(255,159,10,.16); --p-soft: rgba(26,26,26,.07); --p-ink: #4f473b;
   --glass: rgba(250,248,244,.84);
   --shadow: 0 0 0 1px var(--line), 0 2px 10px rgba(60,45,20,.04);
@@ -380,7 +380,7 @@ canvas.thumb-pts { max-width: 100%; height: auto; border-radius: 8px; background
 .q-help li { margin: .25rem 0; }
 .q-good { margin: .6rem 0; }
 .q-good img { width: 100%; max-width: 560px; height: auto; display: block; border-radius: 8px; background: #fff; }
-.q-good figcaption { font-size: .85rem; color: #15803d; font-weight: 600; margin-top: .3rem; }
+.q-good figcaption { font-size: .85rem; color: #126b33; font-weight: 600; margin-top: .3rem; }
 @media (max-width: 600px) { .q-failin { max-width: 80vw; } .q-failin .btn { min-height: 40px; } }
 /* Попередження під фото: рядок на всю ширину, текст не стискається у вузький стовпець */
 .restbl tr.q-msg td { padding: .35rem .6rem .7rem; background: color-mix(in srgb, var(--danger, #d33) 6%, transparent); border-top: 0; }
@@ -956,7 +956,7 @@ tr[data-pl].sel td, li[data-pl].sel { background: rgba(21,101,192,.14); box-shad
 .ob-p.late.on { background: #fdecea; }
 .sla { white-space: nowrap; }
 .fam-sel { min-height: 36px; padding: .1rem .4rem; font-size: .9rem; max-width: 12rem; }
-.ok-t { color: #2e7d32; }
+.ok-t { color: #1f6b25; }
 .ord-dates { color: var(--muted); }
 .ord-hist ul { margin-top: .4rem; }
 .ob-ex2 { margin-left: .15em; box-shadow: none; }
@@ -1587,3 +1587,12 @@ body.pg-center > main#view { display: flex; flex-direction: column; justify-cont
 .ck-ask p { margin: 0 0 .6rem; font-weight: 500; }
 .ck-ask .btns { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 .ck-fe .btn.sm { padding: .35rem .6rem; font-size: .85rem; }
+/* 1.50.9: вікно точок - кнопки за розміром тексту, один рядок; напис версій не лежить на кнопках; сірі неактивні видно */
+body.ck-open .ver-fix { display: none; }
+.ck-fe { flex-wrap: wrap; gap: .4rem; }
+.ck-fe .btn { flex: 0 0 auto !important; min-height: 40px; padding: .35rem .65rem; font-size: .85rem; white-space: nowrap; }
+.ck-fe .ck-ok { flex: 0 0 auto !important; min-width: 0; }
+.ck-f .btn[disabled] { opacity: 1; color: #8c8c8c; border-color: #4a4a4a; background: #1c1c1c; }
+.ck-hint:empty { display: none; }
+/* 1.50.9 доступність (WCAG 1.4.11): межі полів від 3:1 до фону */
+input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea { border-color: #8a8378; }

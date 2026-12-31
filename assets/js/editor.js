@@ -27,7 +27,7 @@
   root.BMMark = function (c, x, y, kind, sz, idx) {
     /* 1.41.0: одна точка на весь сайт - «прокол голкою»: біла крапка 1,3 px екрана з ледь помітним темним обідком,
        сумнівна - червона того самого розміру, вибрана - тонке блакитне кільце навколо. Розмір не залежить від збільшення. */
-    root.BMDot(c, x, y, 1.3, idx, kind === 'bad', kind === 'sel');
+    root.BMDot(c, x, y, kind === 'sel' ? 1.3 : 2.2, idx, kind === 'bad', kind === 'sel');
   };
   root.BMPin = function (c, x, y, bad, k, idx) {
     root.BMDot(c, x, y, 1.3 * (k || 1), idx, bad);
@@ -41,6 +41,8 @@
     img._bmGray = cv; return cv;
   };
   'use strict';
+  // 1.50.9 (Євген погодив): радіус точки в CSS-пікселях - у спокої більша (колір видно), під час перетягування - «прокол», щоб не закривати перетин.
+  var DOT_REST = 2.2, DOT_DRAG = 1.3;
   var TAP_SLOP = 8, HIT = 22, MAX_SCALE = 40;
 
   function Editor(host, opts) {
@@ -112,9 +114,11 @@
     this.oy = (this.h - vd[1] * s) / 2;
     // fitPts (сайт 1.41.0, вікно перевірки): вписуємо саме крило - рамку точок із полями, а не все фото.
     var P = this.points.filter(Boolean).map(function (p) { return self0.fwd(p[0], p[1]); });
-    if (this.opts.fitPts && P.length >= 3) {
+    // 1.50.9: фото - це вже вирізане крило (не набагато більше за рамку точок) - показуємо його цілим, з коренем.
+    var bbw = P.length >= 3 ? Math.max.apply(null, P.map(function (p) { return p[0]; })) - Math.min.apply(null, P.map(function (p) { return p[0]; })) : 0;
+    if (this.opts.fitPts && P.length >= 3 && vd[0] > bbw * 2.2) {
       var xs = P.map(function (p) { return p[0]; }), ys = P.map(function (p) { return p[1]; }), x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs), y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys);
-      var pd = Math.max(x1 - x0, y1 - y0) * 0.22, bw = x1 - x0 + 2 * pd, bh = y1 - y0 + 2 * pd;
+      var pd = Math.max(x1 - x0, y1 - y0) * 0.3, bw = x1 - x0 + 2 * pd, bh = y1 - y0 + 2 * pd;
       s = Math.min(this.w / bw, this.h / bh); this.scale = s; this.ox = this.w / 2 - (x0 + x1) / 2 * s; this.oy = this.h / 2 - (y0 + y1) / 2 * s;
     }
     this.minScale = s * 0.5; this.fitScale = s;
@@ -441,7 +445,7 @@
       if (this.hidePts) return;
       // Точки - як укол голкою: біла цятка ~2 пікс., без ліній і номерів. Вибрана - з тонким кільцем навколо (центр лишається відкритим).
       for (var k = 0; k < this.points.length; k++) { var q = this.points[k]; if (!q) continue; var sq = this.toScr(q), bd = this.bad.indexOf(k) >= 0;
-        root.BMDot(c, sq[0], sq[1], 1.3, k, bd, k === this.sel);
+        root.BMDot(c, sq[0], sq[1], k === this.sel && this.drag ? DOT_DRAG : DOT_REST, k, bd, k === this.sel);
         if (this.flash && this.flash.indexOf(k) >= 0) { c.strokeStyle = '#ffd60a'; c.lineWidth = 2; c.beginPath(); c.arc(sq[0], sq[1], 11, 0, 7); c.stroke(); }
         if (k === this.sel) {
           if (this.editable) { c.font = '600 12px system-ui, sans-serif'; c.textBaseline = 'middle'; c.textAlign = 'left'; var lt = String(k + 1), lw = c.measureText(lt).width + 8;
