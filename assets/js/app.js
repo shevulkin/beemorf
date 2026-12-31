@@ -2185,7 +2185,7 @@
       if (it.landmarks) { var T = x.getTransform(); x.setTransform(1, 0, 0, 1, 0, 0);
         var bd = (it.iss && it.st !== 'fixed') ? it.iss.pts || [] : [], r = (W > 200 ? 1.5 : 1.1) * d;
         it.landmarks.forEach(function (p, i) { if (!p) return; var q = T.transformPoint(new DOMPoint(p[0], p[1])), bad = bd.indexOf(i) >= 0;
-          x.fillStyle = bad ? '#ff453a' : (window.BM_KEY || []).indexOf(i) >= 0 ? '#e15aff' : '#fff'; x.beginPath(); x.arc(q.x, q.y, r, 0, 7); x.lineWidth = 0.8 * d; x.strokeStyle = 'rgba(0,0,0,.7)'; x.stroke(); x.fill(); }); }
+          window.BMDot(x, q.x, q.y, r, i, bad); }); }
     }).catch(function () {});
   }
   /* 1.40.0: одне фото з одним крилом - без таблиці, карти й номерів: вирізане крило з проколами (натиск - правка) і показники поруч. */
@@ -3178,7 +3178,7 @@
       var LM = it.landmarks, r = it.r; // не L: L() - переклад
       if (!LM) return;
       if (!legend) { var bd = (it.iss && it.st !== 'fixed' && !it.demo) ? it.iss.pts : [], rr = 1.3 * k;
-        LM.forEach(function (p, i) { if (!p) return; x.fillStyle = bd.indexOf(i) >= 0 ? '#ff453a' : (window.BM_KEY || []).indexOf(i) >= 0 ? '#e15aff' : '#ffffff'; x.beginPath(); x.arc(p[0] * s, p[1] * s, rr, 0, 7); x.fill(); });
+        LM.forEach(function (p, i) { if (p) window.BMDot(x, p[0] * s, p[1] * s, rr, i, bd.indexOf(i) >= 0); });
         return; }
       var rd = it.asp ? BMWing.compute(LM) : r; // побудову ДЗ малюємо в координатах фото
       var P = function (i) { return LM[i - 1] ? [LM[i - 1][0] * s, LM[i - 1][1] * s] : null; };
