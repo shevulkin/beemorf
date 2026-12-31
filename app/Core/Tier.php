@@ -54,6 +54,19 @@ final class Tier
             403, ['code' => 'tier', 'feature' => $f, 'requested' => !empty($u['ext_requested_at'])]);
     }
 
+    /** 1.50.1: скільки нових записів (пасіки, сімʼї, проби, крила) може створити людина за добу. Працівники без обмеження. */
+    public const QUOTA_ROUTES = ['apiarySave' => 'apiaries', 'colonySave' => 'colonies', 'sampleSave' => 'samples', 'wingUpload' => 'wings'];
+    public static function quota(string $fn, array $args): void
+    {
+        $u = Auth::user();
+        if (!$u || !isset(self::QUOTA_ROUTES[$fn]) || in_array((string)$u['role'], Auth::STAFF, true)) return;
+        if ($fn !== 'wingUpload' && $args) return;   // зміна наявного запису, не новий
+        $max = max(10, (int)(Settings::get('quota_daily') ?? '500'));
+        $n = 0;
+        foreach (self::QUOTA_ROUTES as $t) $n += (int)DB::val("SELECT COUNT(*) FROM `$t` WHERE user_id = ? AND created_at >= NOW() - INTERVAL 1 DAY", [$u['id']]);
+        if ($n >= $max) api_error("За добу можна додати до $max записів (пасіки, сімʼї, проби, крила). Спробуйте завтра або напишіть адміністраторові.", 429, ['code' => 'quota']);
+    }
+
     /** Для інтерфейсу (/me). */
     public static function info(?array $u = null): array
     {

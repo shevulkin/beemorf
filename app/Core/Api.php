@@ -131,6 +131,7 @@ class Api
                 // Закритий тест: без схвалення відкриті лише вхід/вихід, свій профіль і запит на доступ.
                 if (!in_array($fn, self::OPEN, true)) Auth::requireAccess();
                 if (isset(Tier::ROUTES[$fn])) Tier::require(Tier::ROUTES[$fn]);   // 1.50.0: базова / розширена версія
+                if ($method === 'POST') Tier::quota($fn, $mm);   // 1.50.1: обмеження нових записів на людину за добу
                 if ($fn === 'resultOpen') { self::resultOpen($mm[0]); return; }   // код посилання - рядок, не число
                 if (isset(Trail::WATCH[$fn]) && $method === 'POST') Trail::begin($fn, array_map('intval', $mm));   // «було / стало» для журналу
                 self::$fn(...array_map('intval', $mm));

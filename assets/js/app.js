@@ -273,7 +273,7 @@
     /* 1.26.0: на виду 4–5 головних пунктів, решта в «Ще» (на телефоні підписи більше не обрізаються). */
     var items = [[PUB('quick'), L('Крило', 'Wing')]], more = [];
     if (S.me) {
-      items.push(['#/proboscis', 'Хоботок']);
+      items.push(['#/proboscis', locked('traits') ? '<span>Хоботок<span class="pro-tag">Pro</span></span>' : 'Хоботок']);
       items.push(['#/cabinet', 'Кабінет']);
       if (isStaff()) (window.innerWidth < 700 ? more : items).push(['#/orders', 'Замовлення']);   // на телефоні 5 пунктів, щоб підписи не обрізались
       if (isStaff()) more.push(['#/docs', 'Документи']);   // 1.45.1: бланки наказу 234 - для лабораторії, пасічникові зайве
@@ -2272,7 +2272,7 @@
   };
   function failWhy(it) {
     var inf = it.info || {}, r = it.reason || '';
-    if (it.prob) return { k: 'proboscis', known: true, t: 'Це фото хоботків (знайдено ' + it.prob.n + '), крил тут не шукаємо.', a: 'Довжину хоботків міряє сторінка «Хоботок».' };
+    if (it.prob) return { k: 'proboscis', known: true, t: 'Це фото хоботків (знайдено ' + it.prob.n + '), крил тут не шукаємо.', a: locked('traits') ? 'Довжину хоботків міряє версія Pro.' : 'Довжину хоботків міряє сторінка «Хоботок».' };
     // auto.js 4.1: крило є, але виміряти не вдалося. Текст модуля точніший (у ньому розмір крила в пікселях), порада - наша.
     if (inf.code === 'not_measurable') { var fc = FAIL_CODE[inf.reasonCode] || FAIL_CODE.unclear_wing; return { k: inf.reasonCode || 'unclear_wing', known: true, t: inf.reasonText || inf.reason || fc[0], a: (inf.reasonText || inf.reason) ? '' : fc[1] }; }
     // auto.js 2.0: info.code (not_found, not_apis, no_veins, blurry); старіше поле reasonCode теж приймаємо.
@@ -5470,6 +5470,9 @@
     var w = OBJ_WHY[p.status]; return { lv: 'none', text: w ? w.charAt(0).toUpperCase() + w.slice(1) + '.' : 'Довжину не виміряно.' };
   }
   function proboscisPage() {
+    if (locked('traits')) {   // 1.50.1: у базовій версії хоботок - Pro (рахується в браузері, тому закрито інтерфейсом)
+      set('<h1>Хоботок' + proTag() + '</h1><div class="card"><p>Довжину хоботків за фото препарату зі шкалою міряє версія Pro.</p><div class="btns">' + proBtn('Подати заявку на Pro', 'traits') + '</div></div>'); return;
+    }
     var run = function () {
       var f = PB.last; if (!f) return;
       PB.obj = { busy: true }; draw();
