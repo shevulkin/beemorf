@@ -42,7 +42,19 @@
     if (e && e.status === 401) { S.me = null; nav(); location.hash = '#/login'; if (e.message) toast(e.message, true); return; }
     toast(e && e.message ? e.message : 'Помилка', true);
   }
-  function set(html) { $view.innerHTML = html; window.scrollTo(0, 0); }
+  function set(html) { $view.innerHTML = html; helpI($view); window.scrollTo(0, 0); }
+  /* 1.49.0 (Євген: «текст заховати, поки не натиснув почитати»): підказки під полями форм і підзаголовок під h1
+     згортаються в «i» біля підпису; натискання показує той самий текст. Підказки з посиланнями чи кнопками лишаються як є. */
+  function helpI(root) {
+    var mk = function (host, t, ttl) { var b = document.createElement('button'); b.type = 'button'; b.className = 'hd-i'; b.setAttribute('data-hdi', 'note');
+      b.setAttribute('data-ttl', ttl); b.setAttribute('data-t', t); b.setAttribute('aria-label', 'Пояснення'); b.textContent = 'i'; host.appendChild(document.createTextNode(' ')); host.appendChild(b); };
+    root.querySelectorAll('.field > .help, .field > .help.small').forEach(function (h) {
+      if (h.hidden || h.id || h.querySelector('a,button,input,select,b,strong') || !h.textContent.trim()) return;
+      var f = h.parentNode, lb = f.querySelector('label'); if (!lb) return;
+      mk(lb, h.textContent.trim(), (lb.textContent || 'Пояснення').trim().slice(0, 60)); h.hidden = true; });
+    var h1 = root.querySelector('h1'), p = h1 && h1.nextElementSibling;
+    if (p && p.tagName === 'P' && /\bmuted\b/.test(p.className) && !p.querySelector('a,button,input,b') && p.textContent.length < 300) { mk(h1, p.textContent.trim(), h1.textContent.trim()); p.hidden = true; }
+  }
   function qs(sel, root) { return (root || $view).querySelector(sel); }
   /* Дати: у базі UTC, показуємо в часі пристрою; формат за мовою сайту. */
   function utcDate(s) { return s ? new Date(String(s).replace(' ', 'T') + (/Z$|[+-]\d\d:?\d\d$/.test(s) ? '' : 'Z')) : null; }
@@ -138,17 +150,15 @@
   function gatePitch() {
     // 1.25.1: логотип уже в шапці, вхід один («Увійти» в меню), тому тут лише заголовок, одне речення й рядок про тест.
     return '<section class="hero hero-top gate-hero"><h1>Морфометрія бджоли за фото крила</h1>' +
-      '<p>Сфотографуйте праве переднє крило або ціле скельце з крилами: сайт сам знайде крила, поставить 19 точок і порівняє індекси з нормами рас.</p>' +
       '<p class="hero-note">' + GATE_NOTE + '</p>' + verTag() + '</section>' +
-      '<div class="gate-grid"><figure class="card gate-fig"><canvas id="gate-demo"></canvas><figcaption class="small muted">Приклад: 19 точок крила за методикою. ' +
-      'Помаранчева і синя лінії - жилки a і b, з них кубітальний індекс.</figcaption></figure>' +
-      '<div class="card gate-list"><h2>Що ви отримаєте</h2><ul>' +
+      icoFlow() + '<div class="gate-grid"><figure class="card gate-fig"><canvas id="gate-demo"></canvas></figure>' +
+      '<details class="more gate-list"><summary>Почитати</summary><h3>Що ви отримаєте</h3><ul>' +
       '<li><b>Точки ставляться самі.</b> Не треба вручну клацати 19 точок, але за бажання їх можна поправити.</li>' +
       '<li><b>Зрозумілий результат.</b> Кубітальний індекс, дискоїдальне зміщення, чек-лист «пройшло N з M» за нормами наказу № 234/2015 та міжнародними джерелами.</li>' +
       '<li><b>Ціла сімʼя за раз.</b> Завантажуйте десятки й сотні фото: вони рахуються одночасно, результат по кожному крилу й середній по сімʼї.</li>' +
       '<li><b>Кабінет пасічника.</b> Пасіки, сімʼї, проби, ознаки тіла (хоботок, тергіти, воскове дзеркальце), бланки й вивантаження в Excel, CSV і TPS.</li>' +
       '<li><b>Фото лишаються у вас.</b> Розпізнавання йде на вашому пристрої, фото нікуди не надсилаються.</li>' +
-      '</ul><p class="small muted">Расу за самим крилом сайт лише підказує: остаточний висновок дає сукупність ознак проби.</p></div></div>';
+      '</ul><p class="small muted">Расу за самим крилом сайт лише підказує: остаточний висновок дає сукупність ознак проби.</p></details></div>';
   }
   function gateDemo() {
     var c = qs('#gate-demo'), D = window.BMWing && BMWing.DEMO;
@@ -297,29 +307,30 @@
     else { act = '<a class="btn primary big" href="#/quick">Попросити доступ</a>';
       note = 'Закрите тестування: фото завантажують учасники тесту.'; }
     if (S.me && !gate) sub = '<a class="btn big" href="#/cabinet">Мій кабінет</a>';
+    // 1.49.0 (Євген, 31.12: «на сайті мають бути тільки дії… текст заховати, поки не натиснув почитати»; «краще по картинках»):
+    // на виду дія, короткий рядок про навчання й чотири піктограми; усі пояснення - у «Почитати».
     set(
       '<section class="hero hero-top"><h1>Морфологія медоносної бджоли</h1>' +
-      '<p>Фото правого переднього крила: 19 точок, індекси й порівняння з нормами рас.</p>' +
       (note ? '<p class="hero-note">' + note + '</p>' : '') + (!S.me ? termsLine() : '') +
-      (act || sub ? '<div class="btns hero-act">' + act + sub + '</div>' : '') + verTag() + '</section>' +
+      (act || sub ? '<div class="btns hero-act">' + act + sub + '</div>' : '') + '</section>' +
       '<p class="small hm-train" id="hm-train" hidden></p>' +
-      '<h2>Що визначає BeeMorf</h2>' +
-      '<div class="feat">' +
+      icoFlow() +
+      '<div class="card hm-pts"><div class="hm-wing"></div><div><button type="button" class="btn sm" data-hdi="pts">Усі точки</button></div></div>' +
+      installBlock() +
+      '<details class="more"><summary>Почитати</summary>' +
+      '<p class="small">Фото правого переднього крила: 19 точок, індекси й порівняння з нормами рас.</p>' +
+      '<h3>Що визначає BeeMorf</h3><div class="feat">' +
       '<div class="card"><b>Крило за секунди</b><p>Кубітальний індекс та інші ознаки крила з одного фото, і з якими расами вони збігаються.</p></div>' +
       '<div class="card"><b>Уся проба</b><p>Хоботок, тергіти, воскове дзеркальце, опушення, маса: висновок за сукупністю ознак, ' + (UAc ? 'з нормами наказу № 234/2015 та інших джерел' : 'з нормами рас із наукових джерел і офіційних стандартів') + '.</p></div>' +
       '<div class="card"><b>Дані у вас</b><p>Фото не залишають пристрій. Проби зберігаються в кабінеті, вивантаження в Excel, CSV і TPS.</p></div>' +
       '</div>' +
-      // 1.40.0: як визначаємо расу за крилом - коротко, з кнопкою на той самий інтерактивний опис 19 точок, що й у «Довідці».
-      // 1.41.0: справжнє крило з жилками й 19 точками на перетинах (те саме, що в «Точки на крилі», points.js), світле, у стилі логотипа.
-      '<div class="card hm-pts"><div class="hm-wing"></div><div><b>Як ми визначаємо расу за крилом</b><p class="small">Ставимо 19 точок на перетинах жилок крила і за ними порівнюємо бджолу з нормами рас.</p>' +
-      '<button type="button" class="btn sm" data-hdi="pts">Подивитися всі точки</button></div></div>' +
-      '<h2>Як це працює</h2><ol class="steps">' +
+      '<h3>Як це працює</h3><ol class="steps">' +
       '<li>Сфотографуйте праве переднє крило (основою праворуч, переднім краєм угору) або ціле скельце: крила рядами, номер вулика внизу по центру. <button type="button" class="linkbtn" data-lay="1">Як розкласти</button></li>' +
       '<li>BeeMorf сам знаходить усі крила, ставить 19 точок, читає номер вулика й рахує індекси. Ви перевіряєте точки.</li>' +
       '<li>Отримайте результат одразу, навіть на телефоні. Можна завантажити одразу всі крила сімʼї.</li>' +
       '<li>' + (UAc ? 'У кабінеті зберігайте проби, друкуйте бланки й вивантажуйте дані за шаблоном методичних рекомендацій.' : 'У кабінеті зберігайте проби й вивантажуйте дані в Excel, CSV і TPS (для MorphoJ, IdentiFly).') + '</li></ol>' +
-      installBlock() +
-      '<p class="muted small home-src">Методика: 19 точок правого переднього крила (Nawrocka et al. 2018), формат відкритої бази крил Європи (Oleksa et al. 2023), ' + (UAc ? 'класичні ознаки за наказом Мінагрополітики № 234/2015.' : 'норми підвидів за Ruttner 1988 і офіційними стандартами (Україна, Німеччина, Словенія).') + '</p>'
+      '<p class="muted small home-src">Методика: 19 точок правого переднього крила (Nawrocka et al. 2018), формат відкритої бази крил Європи (Oleksa et al. 2023), ' + (UAc ? 'класичні ознаки за наказом Мінагрополітики № 234/2015.' : 'норми підвидів за Ruttner 1988 і офіційними стандартами (Україна, Німеччина, Словенія).') + '</p>' +
+      '</details>'
     );
     bindInstall(); trainLine();
     var hw = qs(".hm-wing"); if (hw && window.BMPoints && BMPoints.mini) try { BMPoints.mini(hw); } catch (e) {}
@@ -375,6 +386,18 @@
   document.addEventListener('mouseover', function (e) { var b = e.target.closest && e.target.closest('.hd-i'); if (b && !b.title) b.title = (b.getAttribute('aria-label') || 'Пояснення') + ' (натисніть)'; });
   document.addEventListener('click', function (e) { var b = e.target.closest && e.target.closest('[data-train]'); if (b) { e.preventDefault(); trainPop(); } });
 
+  /* 1.49.0: прості лінійні піктограми (замість абзаців); підпис 1-2 слова під кожною. */
+  var ICO = {
+    cam: '<path d="M4 8h3l2-2.5h6L17 8h3v11H4z"/><circle cx="12" cy="13.5" r="3.5"/>',
+    pts: '<path d="M3 16C8 8 15 6 21 7"/><path d="M7 12l3 5m3-8 1 7m3-8-1 6"/><circle cx="7" cy="12" r="1.3"/><circle cx="10" cy="17" r="1.3"/><circle cx="13" cy="9" r="1.3"/><circle cx="14" cy="16" r="1.3"/><circle cx="17" cy="8" r="1.3"/><circle cx="16" cy="14" r="1.3"/>',
+    res: '<path d="M4 20V4m0 16h16"/><path d="M8 16v-4m4 4V8m4 8v-6"/>',
+    box: '<path d="M3 7h7l2 2h9v10H3z"/><path d="M3 7V5h6l2 2"/>'
+  };
+  function ico(k) { return '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">' + ICO[k] + '</svg>'; }
+  function icoFlow() {
+    var t = [['cam', 'Фото крила'], ['pts', '19 точок'], ['res', 'Результат'], ['box', 'Кабінет']];
+    return '<ol class="ico-flow">' + t.map(function (x) { return '<li>' + ico(x[0]) + '<span>' + x[1] + '</span></li>'; }).join('') + '</ol>';
+  }
   function installBlock() {
     var standalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone;
     if (standalone) return '';
@@ -382,7 +405,7 @@
     // Компактний рядок, другорядна кнопка: не сперечається з головною дією сторінки.
     var ic = '<span class="inst-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v7m-3-3 3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 18.5h4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>';
     if (ios) return '<div class="inst">' + ic + '<div class="inst-t"><b>Встановити як застосунок</b><span>У Safari: «Поділитися» ⬆, потім «На початковий екран».</span></div></div>';
-    return '<div id="install" class="inst' + (S.installEvt ? '' : ' hidden') + '">' + ic + '<div class="inst-t"><b>Встановити як застосунок</b><span>Без магазину: значок на екрані, відкривається на весь екран.</span></div>' +
+    return '<div id="install" class="inst' + (S.installEvt ? '' : ' hidden') + '">' + ic + '<div class="inst-t"><b>Встановити як застосунок</b></div>' +
       '<button class="btn sm" id="install-btn">Встановити</button></div>';
   }
   function bindInstall() {
@@ -707,12 +730,10 @@
   function quick() {
     if (single() && Q.items.length > 1) Q.items = Q.items.slice(-1);
     set('<h1>' + L('Морфометрія крила', 'Wing morphometry') + '</h1>' + (single() ? '<div class="callout info">' + esc(SINGLE_NOTE) + ' <a href="' + loginHref() + '">Увійти й попросити доступ</a></div>' : '') + '<div id="q-start">' +
-      '<p class="muted">' + (single() ? 'Завантажте фото правого переднього крила. Точки ставляться автоматично, результат зʼявляється одразу. Фото не залишають ваш пристрій.' : L('Завантажте одне чи кілька фото правого переднього крила. Точки ставляться автоматично, ' +
-      'результат зʼявляється одразу. Фото не залишають ваш пристрій.', 'Upload one or more photos of the right forewing. The 19 landmarks are placed automatically and results appear at once. Photos never leave your device.')) + '</p>' +
-      (single() ? '' : '<p class="small q-slide">Одне крило або ціле скельце: крила чи хоботки рядами, номер вулика внизу по центру. <button type="button" class="linkbtn" id="q-howlay">Як розкласти</button></p>') +
+      (single() ? '' : '<p class="small q-slide"><button type="button" class="linkbtn" id="q-howlay">Як розкласти скельце</button></p>') +
       verTag() +
       (autoAvailable() ? '' : '<div class="callout">' + L('Модуль розпізнавання крила не завантажився. Оновіть сторінку.', 'The wing recognition module did not load. Reload the page.') + '</div>') +
-      '<div class="drop" id="q-drop"><p><b>' + L('Перетягніть фото сюди', 'Drop photos here') + '</b><br><span class="small muted">' + (single() ? 'JPG або PNG, одне фото' : L('JPG або PNG, можна багато фото або цілу папку', 'JPG or PNG, many photos or a whole folder')) + '</span> <button type="button" class="hd-i" id="q-tips" title="Як фотографувати" aria-label="Як фотографувати">i</button></p>' +
+      '<div class="drop" id="q-drop">' + ico('cam') + '<p><b>' + L('Перетягніть фото сюди', 'Drop photos here') + '</b><br><span class="small muted">' + (single() ? 'JPG або PNG, одне фото' : L('JPG або PNG, можна багато фото або цілу папку', 'JPG or PNG, many photos or a whole folder')) + '</span> <button type="button" class="hd-i" id="q-tips" title="Як фотографувати" aria-label="Як фотографувати">i</button></p>' +
       '<div class="btns" style="justify-content:center">' +
       '<label class="btn primary">' + (single() ? 'Обрати фото крила' : L('Обрати фото', 'Choose photos')) + '<input type="file" accept="image/*"' + (single() ? '' : ' multiple') + ' id="q-file" hidden></label>' +
       '<label class="btn"' + (single() ? ' style="display:none"' : '') + '>' + L('Вибрати папку', 'Choose folder') + '<input type="file" webkitdirectory directory multiple id="q-dir" hidden></label>' +
@@ -1276,9 +1297,11 @@
   function statsBox() {
     var raw = S.rawOn === false ? '' : S.me ? 'Координати 19 точок кожного крила, розмір і назва файлу зберігаються у вашому кабінеті: за методикою сирі дані мають бути завжди, щоб результат можна було перерахувати. Саме фото не надсилається. '
       : 'Координати точок лишаються у вашому браузері та у файлах вивантаження (Excel, CSV, TPS) - збережіть їх, щоб потім перерахувати. ';
-    if (S.statsOn === false) return raw ? '<div class="q-stat small muted">' + raw + '</div>' : '';
-    return '<div class="q-stat small muted">' + raw + (statOff() ? 'Анонімну статистику вимкнено. <button type="button" class="linkbtn" id="q-nostat">Увімкнути</button>'
-      : 'Збираємо анонімну статистику: дата, країна (за часовим поясом пристрою), кількість фото, результат. Без фото, назв файлів, пошти й IP. <button type="button" class="linkbtn" id="q-nostat">Вимкнути</button>') + '</div>';
+    // 1.49.0: пояснення про дані згорнуте; рядок-заголовок лишається, щоб знайти перемикач статистики.
+    var o = '<details class="q-stat small muted"><summary>Дані й приватність</summary>';
+    if (S.statsOn === false) return raw ? o + raw + '</details>' : '';
+    return o + raw + (statOff() ? 'Анонімну статистику вимкнено. <button type="button" class="linkbtn" id="q-nostat">Увімкнути</button>'
+      : 'Збираємо анонімну статистику: дата, країна (за часовим поясом пристрою), кількість фото, результат. Без фото, назв файлів, пошти й IP. <button type="button" class="linkbtn" id="q-nostat">Вимкнути</button>') + '</details>';
   }
   function qDone() { return Q.items.filter(function (x) { return x.r && !rough(x); }); }
   // «Швидка перевірка» в середнє й висновок про расу не входить (рівень з модуля; виправлені вручну точки - входять).
@@ -1904,6 +1927,7 @@
     var ly = e.target.closest && e.target.closest('[data-lay]'); if (ly) { e.preventDefault(); e.stopPropagation(); return layHelp(); }
     var b = e.target.closest && e.target.closest('[data-hdi]'); if (!b) return;
     if (b.getAttribute('data-hdi') === 'form') return alertBox('Що таке форма крила', FORM_INFO);
+    if (b.getAttribute('data-hdi') === 'note') return alertBox(b.getAttribute('data-ttl') || 'Пояснення', '<p>' + esc(b.getAttribute('data-t') || '') + '</p>');   // 1.49.0: пояснення за «i»
     if (b.getAttribute('data-hdi') === 'why') return alertBox('Чому не виміряно', '<p>' + esc(b.getAttribute('data-t') || '') + '</p>');
     if (b.getAttribute('data-hdi') === 'det') return alertBox('Подробиці результату', HD_DET || '<p>Немає даних.</p>');
     if (b.getAttribute('data-hdi') === 'pts') { alertBox('19 точок на крилі', '<div id="pts-pop"></div>'); var pp = qs('#pts-pop'); if (pp && window.BMPoints) try { BMPoints.mount(pp); } catch (e2) {} return; }
@@ -3861,7 +3885,7 @@
     BMApi.get('/analytics/colonies').then(function (d) {
       if (!d.items.length) return;
       var h = qs('#fam-all'); if (!h) return;
-      h.innerHTML = '<h2>Мої бджолині сімʼї</h2><p class="small muted">Скільки бджіл поточної матки вже виміряно. Для висновку про расу потрібно ' + d.min_bees + ' бджіл однієї сімʼї.</p>' +
+      h.innerHTML = '<h2>Мої бджолині сімʼї <button type="button" class="hd-i" data-hdi="note" data-ttl="Мої бджолині сімʼї" data-t="' + esc('Скільки бджіл поточної матки вже виміряно. Для висновку про расу потрібно ' + d.min_bees + ' бджіл однієї сімʼї.') + '" aria-label="Що тут показано">i</button></h2>' +
         '<ul class="list">' + d.items.map(function (c) {
           var cls = c.size.k === 'ok' ? 'ok' : c.size.k === 'low' ? 'warn' : '';
           return '<li><a href="#/colony/' + c.id + '"><div class="grow"><div class="title">Сімʼя № ' + esc(c.code) + ' <span class="small muted">' + esc(c.apiary) + '</span></div>' +
@@ -3884,7 +3908,7 @@
     if (!host) return;
     host.innerHTML = '<div class="card fam-pick"><label for="fp-q"><b>Сімʼя за номером</b></label>' +
       '<input id="fp-q" type="search" autocomplete="off" placeholder="Введіть номер сімʼї, наприклад 15" aria-describedby="fp-help">' +
-      '<div id="fp-list" class="fp-list" role="listbox"></div><p class="small muted" id="fp-help">Почніть вводити номер. Enter відкриває сімʼю, якщо збіг один.</p></div>';
+      '<div id="fp-list" class="fp-list" role="listbox"></div><p class="sr-only" id="fp-help">Почніть вводити номер. Enter відкриває сімʼю, якщо збіг один.</p></div>';
     var inp = qs('#fp-q', host), list = qs('#fp-list', host), cols = [], aps = [];
     var norm = function (v) { return String(v || '').toLowerCase().replace(/[\s№#-]+/g, ''); };
     var row = function (c) {
@@ -5442,16 +5466,17 @@
     var draw = function () {
       var o = PB.obj;
       var h = '<h1>Хоботок <span class="badge warn">пробна версія</span></h1>' +
-        '<div class="card meas"><p>Одне фото: хоботок або кілька хоботків на скельці, лінійка в тому самому кадрі. Сайт сам знайде хоботки й масштаб. <button type="button" class="linkbtn" data-lay="1">Як розкласти</button></p>' +
+        '<div class="card meas"><p class="small">Хоботок + лінійка в одному кадрі. <button type="button" class="linkbtn" data-lay="1">Як розкласти</button></p>' +
         '<div class="btns"><label class="btn primary"><input type="file" id="pb-file" accept="image/*" hidden>' + (PB.last ? 'Інше фото' : 'Додати фото') + '</label></div>' +
         '<details class="small"><summary><b>Як підготувати й зняти</b></summary><ol>' +
           '<li>Довжина хоботка: від основи підборіддя до кінця ложечки (наказ № 234/2015, п. 2.10).</li>' +
           '<li>Розпряміть препарат нижньої губи на склі, без бульбашок і перегинів.</li>' +
-          '<li>На фото мають бути і хоботок, і шкала: лінійка поруч, обʼєкт-мікрометр або шкала окуляра.</li></ol></details>' +
+          '<li>На фото мають бути і хоботок, і шкала: лінійка поруч, обʼєкт-мікрометр або шкала окуляра.</li>' +
+          '<li>Можна кілька хоботків на скельці: сайт сам знайде хоботки й масштаб. Фото на сервер не надсилається, обробка йде на цьому пристрої, також без інтернету.</li></ol></details>' +
         '<details class="small"><summary><b>Інші способи</b></summary><p>Якщо шкалу не видно на фото препарату, можна додати окремий знімок шкали при тому самому збільшенні й розмірі кадру.</p>' +
           '<div class="btns"><label class="btn sm"><input type="file" id="pb-scale" accept="image/*" hidden>' + (PB.scale ? 'Шкала: ' + esc(PB.scale.name) : 'Окремий знімок шкали') + '</label>' +
           (PB.scale ? '<button type="button" class="btn sm" id="pb-scale-x">Прибрати</button>' : '') + '</div></details>' +
-        '<p class="small muted">Фото на сервер не надсилається, обробка йде на цьому пристрої, також без інтернету.</p></div>';
+        '</div>';
       if (o && o.busy) h += '<div class="card"><p>Шукаю хоботки й шкалу…</p></div>';
       else if (o && o.error) h += '<div class="card"><p class="bad-t">Не вдалося обробити фото: ' + esc(o.error) + '.</p><p class="small">Спробуйте інше фото: різке, з рівним світлом, хоботки окремо один від одного.</p></div>';
       else if (o && o.r && o.r.error) h += '<div class="card"><p class="bad-t">' + esc(OBJ_ERR[o.r.error] || o.r.error) + '.</p></div>';
@@ -7321,7 +7346,7 @@
     set('<h1>Умови користування</h1><div class="card terms"><p class="muted">Завантаження…</p></div>');
     fetch(BMApi.base + 'assets/data/terms.html', { cache: 'no-cache' }).then(function (r) { return r.text(); }).then(function (t) { var c = qs('.terms'); if (c) c.innerHTML = t; });
   }
-  function termsLine() { return '<p class="small muted">Входячи, ви приймаєте <a href="' + BMApi.base + 'terms">умови користування</a>: точки й виміри, збережені в базу, стають частиною бази BeeMorf (без ваших імен), фото лишаються вашими.</p>'; }
+  function termsLine() { return '<p class="small muted">Входячи, ви приймаєте <a href="' + BMApi.base + 'terms">умови користування</a>: виміри без імен ідуть у базу, фото лишаються у вас.</p>'; }
   function help() {
     set('<h1>Довідка</h1><p><a class="btn" href="' + PUB('criteria') + '">Параметри визначення раси і джерела</a></p>' +
       '<h2>19 точок на крилі</h2><div id="pts"></div>' +
