@@ -1506,3 +1506,6 @@ details.more h3 { font-size: 1rem; margin: .8rem 0 .4rem; }
 .inst-t b { font-size: .95rem; font-weight: 600; }
 .hero p.small { font-size: .82rem; }
 h1 .hd-i, h2 .hd-i { font-size: .55em; vertical-align: .2em; }
+/* 1.49.1 (Євген: «кнопку зробити теж білою, ободок тільки помаранчевим»): головна кнопка - біла з помаранчевим ободком і помаранчевим написом. */
+.btn.primary { background: var(--card); color: var(--accent-ink); border: 1.5px solid var(--accent); box-shadow: none; }
+.btn.primary:hover { background: var(--accent-soft); filter: none; }
